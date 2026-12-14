@@ -1,0 +1,65 @@
+{
+  "wubi86": {
+    "sources": [
+      {
+        "file": "wubi86_jidian.dict.yaml",
+        "version": "4.3",
+        "sha256": "7cd612856c72f517fbf6e141253aedec4832b9d94a72a8848b80e4efed68dad8"
+      }
+    ],
+    "entries": 89256,
+    "sha256": "1faf0e5e2e7c2e0016befbfa182e1f62fb328a2c82a95d6c813357f63e71d10c"
+  },
+  "pinyin": {
+    "sources": [
+      {
+        "file": "8105.dict.yaml",
+        "version": "2024-05-21",
+        "sha256": "5a6bb545d07140406208728aeed70706e84279daeee132f10b069cd6387a042a"
+      },
+      {
+        "file": "41448.dict.yaml",
+        "version": "2024-05-16",
+        "sha256": "b2115eae3aea58190424c22825f6aea12f781ae23ea82b62cd951c41f6d576d5"
+      },
+      {
+        "file": "GB18030-2022.dict.yaml",
+        "version": "2026-06-05",
+        "sha256": "cb1b9cb35eeb06dd04264b87d1312be7141209b118ba811e5298a9fd70e77acd"
+      },
+      {
+        "file": "base.dict.yaml",
+        "version": "2024-05-21",
+        "sha256": "db5825b653107eb349627d39ae74833208e06d52eb0231ce10c3bb59b94e4f86"
+      },
+      {
+        "file": "ext.dict.yaml",
+        "version": "2024-05-21",
+        "sha256": "be99d72f2155e45ef57aeb7936a58d44f90e7d4000925e949934f9d7b334ab5e"
+      },
+      {
+        "file": "others.dict.yaml",
+        "version": "2024-05-21",
+        "sha256": "6817d8dccbe6108c0b3eefcfa984a6969fc81ef348cf65f945d5fc73650696de"
+      },
+      {
+        "file": "corrections.dict.yaml",
+        "version": "2024-08-29",
+        "sha256": "18161a6286a8751da2cae0777eafba3b8b4957dbacbe31ce2b3bfac90478cc2a"
+      }
+    ],
+    "entries": 1323894,
+    "sha256": "c781523e9dc8a1cbfec8b34dc885d49991da96d580b9a146da4601b84f0c6909"
+  },
+  "english": {
+    "sources": [
+      {
+        "file": "en.dict.yaml",
+        "version": "2026-10-01",
+        "sha256": "1049164da983c1c5a933d6401df9a8e5f8a378b0c67b102e0f75f0a65226ec44"
+      }
+    ],
+    "entries": 21288,
+    "sha256": "d5a9a7864f3abbcc598d8afd7a3ec955b3735d0f96a3839334982a921428fcd7"
+  }
+}

@@ -1,0 +1,8 @@
+<resources>
+    <color name="fuxi_icon_background">#078DE4</color>
+    <string name="fuxi_name" translatable="false">伏羲鹅</string>
+    <string name="fuxi_keyboard" translatable="false">伏羲键盘</string>
+    <string name="fuxi_description" translatable="false">白霜全拼、五笔 86 与英文混输，支持上下滑和空格四向移动</string>
+    <string name="fuxi_student_title" translatable="false">伏羲本地小模型</string>
+    <string name="fuxi_student_summary" translatable="false">用 Student 在本机为整句候选重新排序</string>
+</resources>
