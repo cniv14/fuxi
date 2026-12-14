@@ -1,0 +1,65 @@
+package cn.fuxi.input.fuxi
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+
+internal class FuxiPrefs(context: Context) {
+    companion object {
+        val palettes = listOf(
+            "潮汐 152934 192f3b eff7fa 254955 60e1c7 efc486 72e4ce 9abdff a9bfca",
+            "玉兰 fffdf7 fffefb 352d26 f8ead9 9b501b 8c491a 147262 4967a6 74665d",
+            "松间 eff8f0 f7fcf7 162f2b d9ede1 08765d 80510d 126b58 33589d 546f66",
+            "樱雪 fff6f8 fffafb 482a3b f9e0ea a82a60 944d16 ac3363 5650a6 846374",
+            "暮紫 28253e 302d49 f9f5ff 494265 dac1ff ffce9d b8e7df aec5ff c2b9d7",
+            "墨绿 1e1e20 262629 f5f5f5 345c56 6ec8aa f0b060 6edcb4 82aaff c6c6c6",
+            "白瓷 f8f7f3 ffffff 233038 d9ece6 008064 92500b 00705b 2d53a3 526372",
+            "靛蓝 181b2a 22263b f3f5fc 3b4974 91a6ee a0deca a2b9fa d0d8ec c6c6c6",
+        ).map { it.split(" ") }
+        val fonts = listOf("系统默认", "中黑", "细体", "衬线", "等宽")
+        val colors = listOf("整句背景","候选背景","候选文字","选中底色","强调色","五笔","拼音","英文","原文")
+    }
+    val store = context.getSharedPreferences("fuxi", Context.MODE_PRIVATE)
+    fun flag(key: String, default: Boolean = true) = store.getBoolean(key, default)
+    fun number(key: String, default: Int) = store.getInt(key, default)
+    fun string(key: String, default: String = "") = store.getString(key, default) ?: default
+    fun set(key: String, value: Any) {
+        with(store.edit()) {
+            when (value) {
+                is Boolean -> putBoolean(key, value)
+                is Int -> putInt(key, value)
+                is String -> putString(key, value)
+                else -> error("Unsupported preference")
+            }
+            apply()
+        }
+    }
+    fun palette(index: Int) {
+        with(store.edit()) {
+            colors.indices.forEach { putInt("color$it", Color.parseColor("#"+palettes[index][it+1])) }
+            apply()
+        }
+    }
+    fun color(i: Int) = number("color$i", Color.parseColor("#"+palettes.first()[i+1]))
+    fun font(key: String): Typeface = when (number(key, 0)) {
+        1 -> Typeface.create("sans-serif-medium", 0)
+        2 -> Typeface.create("sans-serif-light", 0)
+        3 -> Typeface.SERIF
+        4 -> Typeface.MONOSPACE
+        else -> Typeface.DEFAULT
+    }
+    var full: Boolean
+        get() = flag("full", false)
+        set(value) = set("full", value)
+    var active: String
+        get() = string("active", Scheme.Mixed.name)
+        set(value) = set("active", value)
+    val mask get() = number("mask", 7)
+    val student get() = flag("model_enabled")
+    val modelId get() = string("model", "builtin")
+    val namespace get() = when(active) {
+        "Mixed" -> "Mixed$mask-"+number("english_case",4)
+        "English" -> "English-"+number("english_case",4)
+        else -> active
+    }
+}

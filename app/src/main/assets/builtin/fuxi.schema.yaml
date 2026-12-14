@@ -1,0 +1,35 @@
+# Rime schema settings
+schema:
+  schema_id: fuxi
+  name: 伏羲
+  version: '0.2.1'
+  description: |
+    伏羲：极爽版五笔整句 + 拼音 + 英语并行候选。
+
+switches:
+  - name: ascii_mode
+    reset: 0
+    states: [中文, 西文]
+
+engine:
+  processors:
+    - recognizer
+    - speller
+    - selector
+    - navigator
+    - fluency_editor
+  segmentors:
+    - ascii_segmentor
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - fuxi_parallel_translator
+
+speller:
+  alphabet: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789`+.-_@:/?=&#%'
+  initials: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  delimiter: ''
+  auto_select: false
+
+menu:
+  page_size: 7

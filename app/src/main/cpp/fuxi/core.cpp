@@ -295,6 +295,9 @@ struct CachedEdges {
 
 struct Engine {
     int english_case=0;
+    int mixed_mask=7;
+    struct Suggestion { std::string text, scheme; size_t end; };
+    std::vector<Suggestion> suggestions;
     std::string format_english(std::string text,std::string_view typed) const {
         if(!english_case)return text;
         bool first=true;
@@ -537,12 +540,14 @@ struct Engine {
             // EXCLUSIVE mode applies to the whole input area, not just its first position.
             const bool exclusive_only = *exclusive != '\0';
             for (auto edge : item.edges) {
+                const int bit = edge.scheme == "wubi86" ? 1 : edge.scheme == "pinyin" ? 2 : 4;
+                if (!exclusive_only && !(mixed_mask & bit)) continue;
                 if (edge.end > word_end || !boundary[edge.end] ||
                     (exclusive_only && edge.scheme != exclusive)) continue;
                 edge.score += scheme_bonus(edge.scheme);
                 edges.push_back(std::move(edge));
             }
-            if (i + 1 < word_end && (!exclusive_only || std::string_view(exclusive) == "wubi86"))
+            if (i + 1 < word_end && (!exclusive_only ? (mixed_mask & 1) : std::string_view(exclusive) == "wubi86"))
                 join_characters(graph, i);
             // Personal words are real paths at every offset, not just extra
             // menu rows. Never store them in the shared dictionary cache.
@@ -805,7 +810,7 @@ struct Engine {
             if (short_wubi != menu.end() && short_wubi > visible) std::rotate(visible, short_wubi, short_wubi + 1);
         }
         std::vector<Edge> completions;
-        if (complete && (exclusive[0] == '\0' || std::string_view(exclusive) == "wubi86")) {
+        if (complete && (exclusive[0] == '\0' ? (mixed_mask & 1) : std::string_view(exclusive) == "wubi86")) {
             for (const auto& dictionary : dictionaries) {
                 if (dictionary.id == "wubi86") completions = dictionary.complete_wubi(raw, start);
             }
@@ -836,6 +841,8 @@ struct Engine {
             if (!seen.empty()) out << ',';
             write_path(out, *raw_option);
         }
+        suggestions.clear();
+        for (const auto* e : seen) suggestions.push_back({e->text, e->scheme, e->end});
         out << "],\"last\":[";
         for (size_t i = 0; i < trailing_menu.size(); ++i) {
             const auto& item = *trailing_menu[i];

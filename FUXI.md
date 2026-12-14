@@ -1,33 +1,35 @@
-# 伏羲鹅 · Android
+# 伏羲鹅使用与开发说明
 
-基于 [fxliang/fcitx5-android](https://github.com/fxliang/fcitx5-android) 的 57cb3517dc4da3c03030df84ce19188fc9b356e9。主应用直接加载伏羲 C++ 解码器、离线词库和本地模型，无需安装 Rime 插件。桌面图标沿用伏羲 `windows/brand.rc` 指定的青蓝后天八卦。
+## 引擎
 
-## 安装与使用
+伏羲的内置方案位于 `app/src/main/assets/builtin`。启动时注册 `fuxi_parallel_translator`，librime 调用伏羲候选图译码器，由同一次查询产生 Rime 候选和带分段信息的整句预览。外部方案也使用这个 librime 实例，按方案切换会话。候选刷新使用输入快照和请求序号，过期请求不能覆盖当前编码。
 
-在 Android 6.0 及以上的 ARM64 设备安装 APK，在系统键盘设置中启用「伏羲鹅」，再切换到它。此调试包使用 `org.fcitx.fcitx5.android.fx.debug`。同包名、不同签名的安装包无法覆盖安装，请先备份已有数据。
+内置白霜索引采用 FXP1 格式，APK 中不压缩，加载时用只读内存映射。内置方案无需在手机上重新编译大型拼音表。伏羲混输可以指定参与的词库，也可以单独选用五笔、全拼或英文。
 
-- 默认「全拼五笔」支持混输。点击 ↻ 轮换混输、五笔、全拼、英文，长按 ↻ 直接选方案。齿轮打开虚拟键盘设置，可以关闭伏羲键盘或小模型。
-- 轻点字母打编码，上滑取上标，下滑取下标。长按字母或逗号、句号打开同组符号，滑到上方符号松手，或松手再点选。符号原样上屏。
-- 上滑逗号打开符号面板，上滑句号打开 Emoji。下滑 Z、X、C、V 对应撤销、剪切、复制、粘贴。
-- 编码小字按输入方案着色。点候选确认当前词，点已锁定的词重新选择。上滑 123 发送 Tab 锁词，上滑 H 用分号分段。回车提交原码，空格提交整句。无编码时轻点空格打空格。
-- 空格四向滑动会先提交未完成的整句，然后向编辑器发送连续方向键。不同应用对上下移动的支持不同。
-- 数字、电话、密码、网址和邮箱等输入框保留小企鹅原键盘。背景可在主题中自行选择。
+## Rime 导入与导出
 
-## 构建
+1. 在「输入方案」选择「导入方案或词表」。可导入可信的 ZIP，或同时选择同目录的 `demo.schema.yaml`、`demo.dict.yaml` 和相关 YAML。方案文件名要和 `schema_id` 一致。主方案放在 ZIP 根目录，导入表的子目录按原路径保留。支持一层或多层单独的外包装目录。
+2. 使用原生表码或拼音方案。单独导入 .dict.yaml 时会生成表码方案。TSV 第一列是字母或数字编码，第二列是词条，使用 UTF-8。TSV 导入会转换成 Rime 表码，不保留伏羲专用的评分和分词规则。
+3. 部署成功后自动切换到导入的方案。选择「导出 ZIP」导出这个包里的源配置和词表。移除整包会删除同包的方案，建议先导出。
+4. 每包至多 32 个方案、1500 个文件项，解压总量至多 192 MiB。仅接收 YAML、TXT 和 TSV。只提供 librime 标准组件，依赖 Lua、OpenCC 外部文件、特定桌面按键处理器或其他插件的方案功能可能不完整。不要导入来源不明的配置。导出的方案不含用户词库、缓存或打字记录。
 
-源码归档包含主应用使用的 lib 子模块、预编译依赖及生成后的词库和模型。若在 Git 检出目录中操作，可用 `git submodule update --init --recursive -- lib` 补齐主应用依赖。独立的非必需插件未打包其子模块。
+## 模型与隐私
 
-Linux 需要 JDK 17、Android SDK 36、Build Tools 36.1.0、NDK 28.0.13004108、CMake 3.31.6、extra-cmake-modules、gettext 和 AppStream 的 ITS 规则。解压后在项目根目录执行以下命令。显式指定版本和提交号可在没有 .git 的源码归档中构建。
+- 内置 Student 来自用户提供的 `run-20261214-133100-943615/student.npz`。本地 CPU 默认开启，可选 OpenGL ES 3.1 计算着色器，无法使用时回退 CPU。候选分数只用于伏羲译码结果。模型页可选择或删除导入的模型，自动释放的秒数从键盘收起时计算。
+- 支持训练脚本生成的四元 Student、五元 FuxiLang NPZ，要求小端 uint32 排序 keys、uint16 counts、float32 参数、32 个隐藏单元。移动端未集成桌面 Qwen GGUF、CUDA 服务和训练环境。
+- 应用不申请互联网、麦克风或广泛存储权限。词频学习和打字统计默认开启。密码、邮箱、网址、数字等输入框直接输入，隐私模式和要求禁止个性化的编辑器跳过学习、统计、样本记录和个人排序。键盘不会为采样读取输入框中的上文。
+- 两类原文样本默认关闭。开启后可在「数据导出」分别保存 JSONL。选择样本含 created_at、context（空）、input、scheme、candidates、chosen、committed。chosen 从零开始，无法匹配时为 -1。整句文件只含时间、空上下文、编码、方案和上屏文字。导出文件可能含私人信息，按需清除并妥善保管。
+- 统计记录候选上屏字数、码长、有效时间、回删及常用字词等汇总数据，超过 5 秒的按键间隔不计入有效时间。词频、统计和两类样本可以独立清除。应用关闭 Android 自动备份。
 
-```bash
-./gradlew -PbuildABI=arm64-v8a -PbuildVersionName=0.1.3-fuxi -PbuildCommitHash=57cb351 :app:assembleFxDebug
-```
+## 验证
 
-APK 输出到 `app/build/outputs/apk/fx/debug/`。本机构建使用 Gradle 9.6.1。可在 Linux 设置 JAVA_HOME、GRADLE_HOME 和 JSON_JAR（org.json:json:20250517）后运行 `tools/fuxi/smoke.sh`，测试真实 JNI、词库、模型和手势逻辑。
+在安装 librime 的 Linux 主机上运行 `tools/fuxi/smoke.sh`。设置 JAVA_HOME 为 JDK 17，GRADLE_HOME 为 Gradle 9.6.1 解压路径，JSON_JAR 为 org.json:json:20250517 的 JAR 文件，RIME_LIB 指向含 librime.so.1 的目录。CHECKPOINT 可指定原始 student.npz。另设 GPU_TEST=1 和 GLES_INCLUDE（包含 EGL、GLES3、KHR 头文件）可用 Mesa 检查计算着色器。
 
-## 数据和移植范围
+测试覆盖实际译码器注册、混输、独占方案、大小写、词库开关、模型分数、TSV 部署、ZIP 重新导入、方案切换、路径拦截、滑动和空格方向判定。桌面 JNI 测试不能验证安卓设备上的窗口、触感、文件选择器或厂商图形驱动。
 
-- 伏羲核心来自 fuxi..7z 中的 core.cpp、style_model.h 和 fork/learned_phrases.h。Android 适配层在 app/src/main/cpp/fuxi 与 input/fuxi 下。手机端采用原生候选栏和设置页。Windows TSF、WPF 配置中心、个人学习库、训练器和 Qwen 服务不包含在 APK 中。
-- 极点五笔 86 来自附件 vendor/wubi86-jidian（MIT）。[白霜拼音](https://github.com/gaboolic/rime-frost/tree/fa324e58fc2df99e19c903c33b37c98ab6cc0132) 使用 cn_dicts 下的 8105、41448、GB18030-2022、base、ext、others 和 corrections 七张表。未包含可选的腾讯和细胞词库。英文来自 [Rime Ice](https://github.com/iDvel/rime-ice/blob/main/en_dicts/en.dict.yaml)。白霜和 Rime Ice 的 GPLv3 许可文本及五笔许可文本在 app/src/main/res/raw 下。
-- 用 `python tools/fuxi/compile_dicts.py 伏羲源码目录 en.dict.yaml 白霜目录` 可以重建词表。源文件和生成结果的校验值在 tools/fuxi/manifest.json。白霜索引含 1,323,894 条编码记录，含带音节边界的编码变体，按需映射读取。
-- 本机模型来自第二个附件 run-20261214-133100-943615/student.npz，SHA-256 为 cb2037934bd6c97b934c2cf03b6caadc5236242f52f6022d4ac129ec2da35c77。使用 `python tools/fuxi/convert_student.py student.npz`（需要 NumPy）转换为四阶 Student 参数。Kotlin 移植了 student.py 的特征提取和前向计算，对最多八个整句候选排序。模型参数随 APK 本地加载，不在手机上训练。
+## 来源与许可
+
+- Android 输入法生命周期和部分工具图标源自 [Fcitx5 Android](https://github.com/fxliang/fcitx5-android/tree/57cb3517dc4da3c03030df84ce19188fc9b356e9)，沿用 LGPL 许可，见 LICENSE。已移除原设置页、插件工程、联网更新和旧候选窗口。
+- 伏羲候选图、译码器设计、图标和模型来自提供的伏羲 Windows 工程及模型归档。应用图标使用原版青蓝后天八卦。
+- librime 的 C++ 接口头文件取自 [1.16.1](https://github.com/rime/librime/tree/1.16.1)，许可见 app/src/main/cpp/include/LICENSE。Android 静态库与 Boost 头文件由 [prebuilt](https://github.com/fcitx5-android/prebuilt/tree/86ce2c95d42f1132746fbf60c278193aa1f4b758) 提供。
+- 五笔来自极点五笔 86 主表 4.3（MIT）。[白霜拼音](https://github.com/gaboolic/rime-frost/tree/fa324e58fc2df99e19c903c33b37c98ab6cc0132) 使用 8105、41448、GB18030-2022、base、ext、others、corrections 七张表和通用配置，不含腾讯及可选细胞词库。英文来自 [Rime Ice](https://github.com/iDvel/rime-ice/blob/main/en_dicts/en.dict.yaml)。白霜、英文与五笔各自许可文本见 app/src/main/res/raw。文件来源及散列值见 tools/fuxi/manifest.json。

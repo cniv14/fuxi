@@ -7,13 +7,22 @@ cd "$(dirname "$0")/../.."
 : "${JSON_JAR:?Set JSON_JAR to org.json:json:20250517}"
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT
-src=app/src/main/java/org/fcitx/fcitx5/android/input/fuxi
+src=app/src/main/java/cn/fuxi/input/fuxi
 lib="$GRADLE_HOME/lib"
 classpath="$JSON_JAR:$lib/kotlin-stdlib-2.3.21.jar:$lib/kotlinx-coroutines-core-jvm-1.10.2.jar"
-g++ -std=c++17 -O2 -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-    app/src/main/cpp/fuxi/android.cpp -o "$tmpdir/libfuxi.so"
+pre=lib/fcitx5/src/main/cpp/prebuilt
+: "${RIME_LIB:=/usr/lib/x86_64-linux-gnu}"
+export LD_LIBRARY_PATH="$RIME_LIB:${LD_LIBRARY_PATH:-}"
+extra=()
+if [[ "${GPU_TEST:-0}" = 1 ]]; then
+    extra=(app/src/main/cpp/compute.cpp -I"$GLES_INCLUDE" -l:libEGL.so.1 -l:libGL.so.1)
+    export EGL_PLATFORM=surfaceless
+fi
+g++ -std=c++17 "${extra[@]}" -O2 -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+    -I"$pre/boost/include" -I"$pre/librime/arm64-v8a/include" -Iapp/src/main/cpp/include \
+    app/src/main/cpp/fuxi/android.cpp app/src/main/cpp/rime.cpp "$RIME_LIB/librime.so.1" -o "$tmpdir/libfuxi.so"
 "$JAVA_HOME/bin/java" -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-    -no-stdlib -no-reflect -classpath "$classpath" "$src"/{FuxiLayout,Student,FuxiEngine}.kt \
+    -no-stdlib -no-reflect -classpath "$classpath" "$src"/{FuxiLayout,Student,FuxiEngine,NativeRime,SchemeFiles,Checkpoint}.kt \
     tools/fuxi/Smoke.kt -d "$tmpdir/smoke.jar"
 "$JAVA_HOME/bin/java" -Djava.library.path="$tmpdir" -cp "$classpath:$tmpdir/smoke.jar" \
-    org.fcitx.fcitx5.android.input.fuxi.SmokeKt
+    cn.fuxi.input.fuxi.SmokeKt "$tmpdir"

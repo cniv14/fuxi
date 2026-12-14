@@ -1,0 +1,5 @@
+config_version: "0.2"
+schema_list:
+  - schema: fuxi
+menu:
+  page_size: 9
