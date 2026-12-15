@@ -10,7 +10,7 @@ import kotlin.math.abs
 import cn.fuxi.R
 import android.view.HapticFeedbackConstants
 
-internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key) : View(board.context) {
+internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key,private val usage:KeyUsage) : View(board.context) {
     private val d = resources.displayMetrics.density
     private var startX = 0f
     private var startY = 0f
@@ -20,10 +20,11 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private val hold = object : Runnable {
         override fun run() {
             if (!isPressed || drag.moved || swipe.isNotEmpty()) return
-            if (key.hold.isNotEmpty()) {
+            if(key.holdAction=="disabled") return
+            if (key.holdAction.isNotEmpty()) {
                 held=true
                 if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                board.action(key.hold)
+                board.action(key.holdAction)
             } else if (key.main == "⌫" && key.more.isEmpty()) {
                 held = true
                 board.action("⌫")
@@ -43,7 +44,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 
     override fun onDraw(canvas:Canvas) {
-        board.painter.drawKey(canvas,key,key.caption.ifEmpty { board.label(key.main) },
+        val title=if(key.main==" " && key.caption=="空格" && board.label(" ")=="EN") "EN" else key.caption.ifEmpty { board.label(key.main) }
+        board.painter.drawKey(canvas,key,title,
             board.hint(key.up),board.hint(key.down),width,height,isPressed,board.shifted,swipe)
     }
 
@@ -56,7 +58,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         }
         if (key.cursor) {
             drag.move(dx, dy, board::cursor)
-            if (drag.moved) removeCallbacks(hold)
+            if (drag.moved || maxOf(abs(dx),abs(dy))>8*d) removeCallbacks(hold)
         } else {
             val next = key.swipe(dx,dy,d,board.upLevel,board.downLevel)
             if (next.isNotEmpty()) {
@@ -70,6 +72,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                board.keyDown(usage)
                 startX = event.x
                 startY = event.y
                 held = false
@@ -113,11 +116,15 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
 
 internal class KeyPainter(context:android.content.Context) {
     private val d=context.resources.displayMetrics.density
+    private val prefs=FuxiPrefs(context)
+    private val accent=prefs.color(4)
+    private val active=prefs.color(3)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val icons=mapOf("⌫" to R.drawable.ic_baseline_backspace_24,"↵" to R.drawable.ic_baseline_keyboard_return_24)
         .mapValues { context.getDrawable(it.value)?.mutate()?.apply { setTint(Color.WHITE) } }
     fun drawKey(canvas: Canvas,key:Key,mainText:String,upText:String,downText:String,
                 width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="") {
+        val navigation=key.main=="Left" || key.main=="Right" || key.main=="Up" || key.main=="Down" || key.main=="Clipboard"
         val icon=if(key.caption.isEmpty()) icons[key.main] else null
         val w = width.toFloat()
         val h = height.toFloat()
@@ -129,6 +136,7 @@ internal class KeyPainter(context:android.content.Context) {
         canvas.drawRoundRect(gap, gap + d, w - gap, h - gap + d, radius, radius, paint)
         paint.color = when {
             isPressed || (key.main == "⇧" && shifted) -> 0xff397dbb.toInt()
+            navigation -> active
             key.main == "↵" -> 0xff6097f6.toInt()
             key.main in listOf("⌫", "123", "ABC") -> 0xf0333540.toInt()
             else -> 0x98132243.toInt()
@@ -136,7 +144,12 @@ internal class KeyPainter(context:android.content.Context) {
         canvas.drawRoundRect(gap, gap, w - gap, h - gap, radius, radius, paint)
         fun draw(text: String, x: Float, y: Float, size: Float, bright: Boolean = false) {
             if (text.isEmpty()) return
-            paint.color = if (bright) 0xff6ef5de.toInt() else Color.WHITE
+            paint.color=when {
+                bright -> 0xff6ef5de.toInt()
+                navigation && !isPressed -> accent
+                y==cy || key.main in listOf("分词","锁定") -> Color.WHITE
+                else -> 0xffc6d7ee.toInt()
+            }
             paint.textSize = size
             val tw = paint.measureText(text)
             val available=(w-2*gap-if(key.cursor && key.caption.isEmpty() && w>52*d && x==cx) 32*d else 2*d).coerceAtLeast(d)
@@ -144,7 +157,7 @@ internal class KeyPainter(context:android.content.Context) {
             canvas.drawText(text, x, y - (paint.ascent() + paint.descent()) / 2, paint)
         }
         val hint = minOf(10f * d, h * .148f)
-        val main = minOf(25f * d, h * .405f)
+        val main = if(key.caption.isNotEmpty() && mainText.length>1) minOf(17f*d,h*.34f) else minOf(25f*d,h*.405f)
         if(key.main in listOf("分词","锁定") && mainText.length==2 && w<32*d) {
             draw(mainText.take(1),cx,h*.36f,main*.52f)
             draw(mainText.takeLast(1),cx,h*.64f,main*.52f)

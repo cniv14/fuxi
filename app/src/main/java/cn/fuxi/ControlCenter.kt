@@ -27,7 +27,7 @@ class ControlCenter : ComponentActivity() {
     private val files by lazy { FuxiFiles(this) }
     private val db by lazy { Profile.get(this) }
     private val titles=listOf("主题外观","字体与布局","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
-    private val notes=listOf("八套配色 · 自定义背景","编码、整句与候选","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","样本与上屏记录","小模型与内存管理","候选大小写")
+    private val notes=listOf("八套配色 · 自定义背景","编码、整句与候选","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
     private val ink=Color.rgb(21,48,55)
     private val muted=Color.rgb(80,106,111)
     private val accent=Color.rgb(0,112,103)
@@ -43,6 +43,7 @@ class ControlCenter : ComponentActivity() {
     private var search=""
     private var custom=false
     private val timeline=Timeline()
+    private var heatTab=0
     private val picker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val kind=action
         action=""
@@ -80,7 +81,7 @@ class ControlCenter : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
-        if(page==8) show()
+        if(page==8 || page==5 && !busy) show()
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
@@ -242,7 +243,7 @@ class ControlCenter : ComponentActivity() {
         }
         card {
             item("候选设置","单列或双列 · 悬浮编码 · 上下边距") { go(13) }
-            item("自定义键盘","保存预设 · 拖动对齐 · 绑定功能和 Rime 方案") { openEditor() }
+            item("自定义键盘","字母页、数字页和编辑页 · 拖动对齐 · 保存预设") { openEditor() }
             item("使用引导","启用、选方案、试打、手势和键盘预设") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
             note("上滑或下滑输入键帽上的符号，长按选同类标点。按住空格向四个方向滑动可移动光标。")
@@ -253,7 +254,7 @@ class ControlCenter : ComponentActivity() {
                 ids.forEach { i -> item(titles[i],notes[i]) { go(i) } }
             }
         }
-        body.put(label("伏羲输入法   0.2.0   ·   cn.fuxi   ·   离线运行",12,muted).apply { gravity=Gravity.CENTER },20)
+        body.put(label("伏羲输入法   0.2.0-alpha.6   ·   cn.fuxi   ·   离线运行",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private var token=""
@@ -490,6 +491,18 @@ class ControlCenter : ComponentActivity() {
                 slider("圆角","radius",0,40,9)
                 slider("键区高度","height",180,340,236)
             }
+            card("全半角与标点") {
+                val mode=p.typingMode
+                line {
+                    button("半角  Ab 123",!mode.wide) { p.typingMode=TypingMode(); show() }
+                    button("全角  Ａｂ１２３",mode.wide) { p.typingMode=TypingMode(true); show() }
+                }
+                line {
+                    button("英符  , . ! ?",!mode.chinese) { p.typingMode=mode.copy(chinese=false); show() }
+                    button("中符  ，。！？",mode.chinese) { p.typingMode=mode.copy(chinese=true); show() }
+                }
+                note("选择宽度会同步切换标点。也可以单独切换中英符号。数字页的小数点跟随数字宽度。")
+            }
             card("按键手势") {
                 note("数值越大，滑动越短就能触发。默认 5，空格移动光标的距离不变。")
                 slider("上滑灵敏度","swipe_up",1,9,5)
@@ -702,7 +715,7 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(48),dp(48)))
                 put(label(headings[step],22,Color.WHITE,true),12,1f)
             }
-            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。","调节上下滑距离，试试标点全半角。","数字页、字母页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。","调节上下滑距离，试试标点全半角。","字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
         }
         when(step) {
             0 -> {
@@ -760,16 +773,18 @@ class ControlCenter : ComponentActivity() {
                         },0,1f)
                     }
                 }
-                note("点按或长按伏羲图标切换标点。A / Ａ 单独切换字母和数字。换方案不影响符号。")
+                note("点伏羲图标切换全半角。半角用 Ab 123 和英文标点，全角用 Ａｂ　１２３ 和中文标点。点右侧「中符／英符」或长按伏羲图标可单独切换标点。")
                 slider("上滑灵敏度","swipe_up",1,9,5)
                 slider("下滑灵敏度","swipe_down",1,9,5)
                 note("越大越灵敏。之后可到「字体与布局」调整。")
                 for((title,hint) in listOf(
+                    "剪贴板与编辑" to "工具栏第 4 个按钮打开剪贴板，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「自定义键盘」里重新布局。",
+                    "打字日志" to "需要调整候选时，在「数据导出」开启打字日志，试打后导出 JSONL。默认关闭。",
                     "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",
                     "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
-                    "移动光标" to "按住空格向左、右、上、下滑动可以连续移动。",
+                    "移动光标" to "长按空格切换中英文，标点跟随切换。按住空格向左、右、上、下滑动可以连续移动。",
                     "表情与符号" to "上滑句号打开 Emoji，上滑逗号打开符号。点 ABC 返回。",
-                    "切换方案" to "点工具栏 ↻ 重新勾选。所有方案共用模型排序设置。"
+                    "切换方案" to "点工具栏第 2 个按钮 ↻ 强制刷新，长按重新勾选。所有方案共用模型排序设置。"
                 )) {
                     put(label(title,16,ink,true),13)
                     note(hint)
@@ -787,7 +802,7 @@ class ControlCenter : ComponentActivity() {
                 card("制作预设") {
                     note("长按全键盘的 123 临时切到九宫格。要常用，选「预设 → 九宫格字母」并保存。输入 64426 试打「你好」，长按可以指定单个字母。")
                     note("选中按键后可拖动、复制或修改功能。向下滚动可调整键宽、行高和留白。")
-                    note("点「预设」把当前两页另存为一个名字。载入后可继续编辑，点右上角「保存」应用到键盘。")
+                    note("点「预设」把字母、数字和编辑三页保存为同一个预设。载入后可继续编辑，点右上角「保存」应用到键盘。")
                     button("打开自定义键盘",true) { openEditor() }
                 }
             }
@@ -808,7 +823,7 @@ class ControlCenter : ComponentActivity() {
     private fun learning() {
         card("本机学习") {
             toggle("隐私模式","private",false)
-            note("开启后暂停词频学习、个人排序、打字统计和样本采集。密码、网址和邮箱输入框直接输入。")
+            note("开启后暂停词频学习、个人排序、打字统计和样本采集。密码和邮箱输入框直接输入。网址或浏览器搜索框可以用方案输入，不保存记录。")
             toggle("学习词频与自造词","learn")
             note("自动按编码方案切分。五笔、全拼、自然码和各导入方案独立组词，标点与英文会断开。")
             toggle("本地模型排序","model_enabled")
@@ -852,7 +867,27 @@ class ControlCenter : ComponentActivity() {
         }
     }
     private fun samples() {
-        card("保存范围") {
+        card("打字日志") {
+            note("仅在开启后记录，最近 5000 次上屏保存在本机。包括时间、方案、编码、候选、实际输出、耗时、退格和全半角状态。")
+            toggle("记录打字日志","typing_log",false,true)
+            note("不记录密码、隐私模式、禁止学习的输入框、剪贴板和自定义固定文字。日志含输入原文，分享前请检查。")
+            query(this,{ db.rows("SELECT count(*) FROM samples WHERE kind='typing'") }) { list ->
+                val count=list.first().first()
+                line {
+                    put(label(if(p.flag("typing_log",false)) "记录中   ·   $count 条" else "已暂停   ·   $count 条",14,accent,true),0,1f)
+                    put(chip(" 刷新 ") { show() })
+                }
+                if(count!="0") line {
+                    button("导出打字日志",true) { pick("typing","fuxi-typing-${System.currentTimeMillis()}.jsonl") }
+                    button("清空日志",red=true) {
+                        confirm("删除本机所有打字日志？已导出的文件会保留。") {
+                            work("正在清空…") { db.writableDatabase.delete("samples","kind='typing'",null) }
+                        }
+                    }
+                }
+            }
+        }
+        card("选择样本与上屏整句") {
             note("默认关闭。启用后会在本机保存输入内容。导出的 JSONL 可能含敏感文字，请妥善保管。")
             toggle("保存编码、候选和选择","collect_trials",false)
             toggle("保存上屏整句","collect_sentences",false)
@@ -922,6 +957,88 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
+    private fun keyStatistics(range:Timeline.Range) {
+        val layout=CustomLayout.read(p.string("key_layout"))
+        val other=if(layout.letters==CustomLayout.nine.letters) CustomLayout.default.letters else CustomLayout.nine.letters
+        val pages=listOf(layout.letters,other,layout.numbers,layout.edit)
+        val tab=listOf(KeyboardPage.Letters,KeyboardPage.Letters,KeyboardPage.Numbers,KeyboardPage.Edit)[heatTab]
+        val current=pages[heatTab]
+        val kind=current.usageKind(tab)
+        val titles=files.modes().associate { it.key to it.label }
+        val scale=intArrayOf(0xffedf1f4.toInt(),0xffd9f2ef.toInt(),0xff9be2d4.toInt(),0xff58c7b5.toInt(),
+            0xff188679.toInt(),0xff09615f.toInt(),0xff083c4a.toInt())
+        card("按键热力图") {
+            line {
+                val first=when(layout.letters) {
+                    CustomLayout.default.letters -> "全键盘"
+                    CustomLayout.nine.letters -> "九宫格"
+                    else -> "自定义"
+                }
+                val second=if(other==CustomLayout.nine.letters) "九宫格" else "全键盘"
+                listOf(first,second,"数字","编辑").forEachIndexed { i,name ->
+                    button(name,i==heatTab) { heatTab=i; show() }
+                }
+            }
+            query(this,{ db.rows("SELECT label,sum(n) FROM ranks WHERE day>=? AND day<? AND kind=? GROUP BY label",
+                range.start,range.end,kind) }) { rows ->
+                val counts=rows.associate { it[0] to it[1].toLong() }
+                val peak=counts.values.maxOrNull() ?: 0L
+                val total=counts.values.sum()
+                val grid=KeyboardGrid(this@ControlCenter,current)
+                val detail=label("",15,ink,true).apply {
+                    background=tile(pale,12)
+                    gravity=Gravity.CENTER
+                    setPadding(dp(6),dp(9),dp(6),dp(9))
+                    visibility=View.GONE
+                }
+                var selected:View?=null
+                for((r,row) in current.rows.withIndex()) for((c,key) in row.keys.withIndex()) {
+                    val count=counts[Position(r,c).slotId()] ?: 0L
+                    val level=heatLevel(count,peak)
+                    val name=key.caption.ifEmpty { Bindings.name(key.main,titles) }
+                    val face=if(key.caption.isEmpty() && key.main!=" ") Bindings.face(key.main,titles) else name
+                    val card=label(face,14,if(level>=4) Color.WHITE else ink,true).apply {
+                        gravity=Gravity.CENTER
+                        includeFontPadding=false
+                        maxLines=if(face.length<3) 2 else 1
+                        ellipsize=android.text.TextUtils.TruncateAt.END
+                        androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                            this,8,17,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                        background=tile(scale[level],7)
+                    }
+                    grid.addView(FrameLayout(this@ControlCenter).apply {
+                        val pad=dp(1)
+                        setPadding(pad,pad,pad,pad)
+                        addView(card,FrameLayout.LayoutParams(-1,-1))
+                        contentDescription="$name，$count 次"
+                        setOnClickListener {
+                            val close=selected===card
+                            (selected?.background as? GradientDrawable)?.setStroke(0,0)
+                            selected=if(close) null else card
+                            detail.visibility=if(close) View.GONE else View.VISIBLE
+                            if(!close) {
+                                (card.background as GradientDrawable).setStroke(dp(2),0xffee9441.toInt())
+                                val percent="%.1f".format(100.0*count/total.coerceAtLeast(1))
+                                detail.text="$name    ·    $count 次    ·    本页 $percent%"
+                            }
+                        }
+                    })
+                }
+                addView(grid,LinearLayout.LayoutParams(-1,dp(48*current.rows.size)).apply { topMargin=dp(10) })
+                line(9) {
+                    put(label("未按",12,muted))
+                    for(color in scale) addView(View(this@ControlCenter).apply { background=tile(color,4) },
+                        LinearLayout.LayoutParams(0,dp(12),1f).apply { marginStart=dp(3) })
+                    put(label("最多 $peak 次",12,muted),5)
+                }
+                put(detail,10)
+                note(if(total>0) "本页共 $total 次，颜色越深越常用。点按查看次数与占比。"
+                    else "此时段没有按键记录。启用统计后开始计数，旧版上屏记录不会折算为按键。")
+                note("按物理位置统计，滑动和长按均计一次。按键排布不同的预设分开计算。")
+            }
+        }
+    }
+
     private fun statistics() {
         val range=timeline.range()
         card {
@@ -938,6 +1055,7 @@ class ControlCenter : ComponentActivity() {
                 if(range.period!=4) put(chip("  ›  ") { timeline.move(1); show() },6)
             }
         }
+        keyStatistics(range)
         card("输入概览") {
             query(this,{ db.rows("SELECT * FROM hours WHERE hour>=? AND hour<? ORDER BY hour",range.start,range.end) }) { rows ->
                 val total=Timeline.Counts()

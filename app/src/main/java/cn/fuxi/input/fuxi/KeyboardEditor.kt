@@ -20,11 +20,11 @@ class KeyboardEditor : ComponentActivity() {
     private val titles by lazy { modes.associate { it.key to it.label } }
     private val saved by lazy { CustomLayout.read(prefs.string("key_layout")) }
     private var draft=CustomLayout.default
-    private var numeric=false
+    private var tab=KeyboardPage.Letters
     private var pos=Position(0,0)
-    private val page get()=if(numeric) draft.numbers else draft.letters
+    private val page get()=draft[tab]
     private val key get()=page[pos]
-    private data class Snapshot(val draft:CustomLayout,val numeric:Boolean,val pos:Position)
+    private data class Snapshot(val draft:CustomLayout,val tab:KeyboardPage,val pos:Position)
     private val undo=ArrayDeque<Snapshot>()
     private val ink=0xff153037.toInt()
     private val accent=0xff007067.toInt()
@@ -67,9 +67,9 @@ class KeyboardEditor : ComponentActivity() {
         val state=savedInstanceState
         super.onCreate(state)
         draft=state?.getString("draft")?.let(CustomLayout::read) ?: saved
-        numeric=state?.getBoolean("numbers") ?: false
+        tab=KeyboardPage.entries.getOrElse(state?.getInt("tab") ?: 0) { KeyboardPage.Letters }
         if(state!=null) pos=Position(state.getInt("row"),state.getInt("column"))
-        val root=column()
+        val root=column().apply { setBackgroundColor(0xfff3f7f7.toInt()) }
         ViewCompat.setOnApplyWindowInsetsListener(root) { v,ins ->
             val edges=ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.setPadding(edges.left+dp(10),edges.top+dp(6),edges.right+dp(10),edges.bottom)
@@ -88,16 +88,16 @@ class KeyboardEditor : ComponentActivity() {
         root.addView(tabs)
         preview=Preview()
         root.addView(preview,LinearLayout.LayoutParams(-1,dp((resources.configuration.screenHeightDp*0.32f).toInt().coerceIn(108,260))))
-        details=column().apply { setPadding(dp(5),dp(6),dp(5),dp(16)) }
+        details=column().apply { background=tile(Color.WHITE); setPadding(dp(9),dp(8),dp(9),dp(16)) }
         scroll=ScrollView(this).apply { addView(details) }
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f).apply { topMargin=dp(8) })
         setContentView(root)
         onBackPressedDispatcher.addCallback(this) { exitEditor() }
         render()
     }
     override fun onSaveInstanceState(outState:Bundle) {
         outState.putString("draft",draft.encode())
-        outState.putBoolean("numbers",numeric)
+        outState.putInt("tab",tab.ordinal)
         outState.putInt("row",pos.row)
         outState.putInt("column",pos.column)
         super.onSaveInstanceState(outState)
@@ -112,8 +112,8 @@ class KeyboardEditor : ComponentActivity() {
     private fun applyPage(value:KeyPage,selected:Position=pos) {
         if(value!=page) {
             if(undo.size==50) undo.removeFirst()
-            undo.addLast(Snapshot(draft,numeric,pos))
-            draft=if(numeric) draft.copy(numbers=value) else draft.copy(letters=value)
+            undo.addLast(Snapshot(draft,tab,pos))
+            draft=draft.replace(tab,value)
         }
         pos=selected
         render()
@@ -148,7 +148,7 @@ class KeyboardEditor : ComponentActivity() {
     private fun loadPreset(layout:CustomLayout) {
         if(layout!=draft) {
             if(undo.size==50) undo.removeFirst()
-            undo.addLast(Snapshot(draft,numeric,pos))
+            undo.addLast(Snapshot(draft,tab,pos))
             draft=layout
         }
         pos=Position(0,0)
@@ -159,10 +159,10 @@ class KeyboardEditor : ComponentActivity() {
 
     private fun presetMenu() {
         val names=presets.all.keys.sorted()
-        val labels=listOf("＋  将当前两页另存为预设","全键盘 · 九宫格数字","九宫格字母 · ABC、DEF","经典布局 · 横排数字")+names.map { "我的预设  ·  $it" }
+        val labels=listOf("＋  将当前三页另存为预设","全键盘 · 九宫格数字","九宫格字母 · ABC、DEF","经典布局 · 横排数字")+names.map { "我的预设  ·  $it" }
         choose("键盘预设",labels) { i ->
             when(i) {
-                0 -> input("保存字母页与数字页","",28) {
+                0 -> input("保存字母、数字与编辑页","",28) {
                     val name=it.trim()
                     require(name.isNotEmpty()) { "请输入预设名称" }
                     fun saveCopy() {
@@ -180,7 +180,7 @@ class KeyboardEditor : ComponentActivity() {
                     choose(name,listOf("载入并编辑","用当前布局覆盖","重命名","删除预设")) { action ->
                         when(action) {
                             0 -> loadPreset(CustomLayout.read(value))
-                            1 -> confirm("用当前两页覆盖「$name」？") {
+                            1 -> confirm("用当前三页覆盖「$name」？") {
                                 presets.edit().putString(name,draft.encode()).apply()
                                 message("已更新预设")
                             }
@@ -204,14 +204,14 @@ class KeyboardEditor : ComponentActivity() {
         preview.invalidate()
         tabs.removeAllViews()
         tabs.line {
-            for(n in listOf(false,true)) button(if(n) "数字页" else "字母页",numeric==n) {
-                if(numeric!=n) { numeric=n; pos=Position(0,0); render(); scroll.scrollTo(0,0) }
+            for(n in KeyboardPage.entries) button(n.title,tab==n) {
+                if(tab!=n) { tab=n; pos=Position(0,0); render(); scroll.scrollTo(0,0) }
             }
             button("预设") { presetMenu() }
             button("撤销") {
                 val last=undo.removeLastOrNull() ?: return@button message("还没有修改")
                 draft=last.draft
-                numeric=last.numeric
+                tab=last.tab
                 pos=last.pos
                 render()
             }
@@ -220,7 +220,7 @@ class KeyboardEditor : ComponentActivity() {
         val row=page.rows[pos.row]
         with(details) {
             line {
-                cell(label("第 ${pos.row+1} 行 · 第 ${pos.column+1} 键",14,accent))
+                cell(label(key.caption.ifEmpty { Bindings.name(key.main,titles) }+"   ·   ${pos.row+1} 行 ${pos.column+1} 列",14,accent).apply { typeface=Typeface.DEFAULT_BOLD },1.4f)
                 cell(label("点选按键，拖动自动对齐",13).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },1.5f)
             }
             line {
@@ -263,6 +263,8 @@ class KeyboardEditor : ComponentActivity() {
             listOf(key.main,key.up,key.down,key.hold).forEachIndexed { index,action ->
                 val title=listOf("轻点","上滑","下滑","长按")[index]
                 val value=when {
+                    index==3 && key.holdAction=="disabled" -> "未绑定"
+                    index==3 && key.holdAction=="language" -> "切换中英"
                     index==3 && key.more.isNotEmpty() -> (if(key.main.startsWith("letters:")) "选字母  " else "符号组  ")+key.more
                     index==3 && key.main=="⌫" && action.isEmpty() -> "连续退格"
                     index in 1..2 && key.cursor -> "四向移动光标"
@@ -273,7 +275,12 @@ class KeyboardEditor : ComponentActivity() {
                 }
                 option(title,value) {
                     chooseAction(index) { a ->
-                        val base=if(key.cursor && index in 1..2) key.copy(up="",down="") else key
+                        val base=when {
+                            key.cursor && index in 1..2 -> key.copy(up="",down="")
+                            index==0 && (key.caption==Bindings.name(key.main,titles) || key.main=="ABC" && key.caption=="返回") ->
+                                key.copy(caption=if(tab==KeyboardPage.Edit) Bindings.name(a,titles) else "")
+                            else -> key
+                        }
                         update(when {
                             a=="cursor" -> base.copy(up="↑",down="↓")
                             index==0 && a.startsWith("letters:") -> base.withTap(a).copy(hold="",more=a.drop(8))
@@ -282,7 +289,7 @@ class KeyboardEditor : ComponentActivity() {
                             index==1 -> base.copy(up=a)
                             index==2 -> base.copy(down=a)
                             a.startsWith("group:") -> base.copy(hold="",more=a.drop(6))
-                            else -> base.copy(hold=a,more="")
+                            else -> base.copy(hold=if(a.isEmpty() && key.main==" ") "disabled" else a,more="")
                         })
                     }
                 }
@@ -302,7 +309,7 @@ class KeyboardEditor : ComponentActivity() {
                 button("恢复本页默认布局") {
                     confirm("恢复本页默认布局？") {
                         val defaults=CustomLayout.default
-                        applyPage(if(numeric) defaults.numbers else defaults.letters,Position(0,0))
+                        applyPage(defaults[tab],Position(0,0))
                     }
                 }
             }
@@ -381,7 +388,10 @@ class KeyboardEditor : ComponentActivity() {
             strokeWidth=dp(2).toFloat()
         }
         private val caption=prefs.chosen(modes).caption()
-        private fun face(binding:String)=punctuation(Bindings.face(binding,titles),prefs.flag("symbols_full",false))
+        private fun face(binding:String):String {
+            val face=Bindings.face(binding,titles)
+            return if(binding.length==1) prefs.typingMode.key(face,tab==KeyboardPage.Numbers) else face
+        }
         private var from:Position?=null
         private var target:Position?=null
         private var x0=0f

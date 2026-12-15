@@ -48,9 +48,11 @@ internal class FuxiPrefs(context: Context) {
         4 -> Typeface.MONOSPACE
         else -> Typeface.DEFAULT
     }
-    var full: Boolean
-        get() = flag("full", false)
-        set(value) = set("full", value)
+    // The previous independent "full" flag could silently widen English forever.
+    var typingMode:TypingMode
+        get() = TypingMode(flag("wide_input",false),flag("chinese_punct",false))
+        set(value) { store.edit().putBoolean("wide_input",value.wide)
+            .putBoolean("chinese_punct",value.chinese).apply() }
     val student get() = flag("model_enabled")
     val modelId get() = string("model", "builtin")
 

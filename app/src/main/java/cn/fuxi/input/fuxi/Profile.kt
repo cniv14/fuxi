@@ -135,6 +135,40 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    fun countKeys(counts:Map<KeyUsage,Int>) {
+        val time=System.currentTimeMillis()
+        writer.launch {
+            try {
+                val db=writableDatabase
+                val day=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date(time))
+                db.beginTransaction()
+                try {
+                    for((key,n) in counts) {
+                        val args=arrayOf(day,key.kind,key.slot)
+                        db.execSQL("INSERT OR IGNORE INTO ranks VALUES(?,?,?,0)",args)
+                        db.execSQL("UPDATE ranks SET n=n+? WHERE day=? AND kind=? AND label=?",arrayOf(n,*args))
+                    }
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+            } catch (_:android.database.SQLException) { /* Do not interrupt input. */ }
+        }
+    }
+
+    fun log(entry:TypingEntry) {
+        writer.launch {
+            try {
+                val db=writableDatabase
+                db.beginTransaction()
+                try {
+                    db.execSQL("INSERT INTO samples VALUES('typing',?)",arrayOf(entry.line()))
+                    db.execSQL("DELETE FROM samples WHERE kind='typing' AND rowid<=("+
+                        "SELECT rowid FROM samples WHERE kind='typing' ORDER BY rowid DESC LIMIT 1 OFFSET 5000)")
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+            } catch (_:android.database.SQLException) { /* Continue typing if storage is full. */ }
+        }
+    }
+
     fun export(kind:String,out:OutputStream) {
         out.bufferedWriter().use { w ->
             readableDatabase.rawQuery("SELECT line FROM samples WHERE kind=? ORDER BY rowid",arrayOf(kind)).use {

@@ -40,12 +40,40 @@ internal class FuxiFiles(private val context: Context) {
         FuxiEngine.Tables(bytes(R.raw.fuxi_wubi86),mapped(),mapped(R.raw.fuxi_natural),bytes(R.raw.fuxi_english),root.path)
     }
 
+    /** Close the active native session and deploy the checked schemas again from local sources. */
+    suspend fun reload(selected:List<Mode>):List<Mode> {
+        NativeRime.run("","","",false)
+        FuxiEngine.release()
+        val failures=mutableListOf<Mode>()
+        val builtins=selected.filter { it.scheme!=null }
+        if(builtins.isNotEmpty()) try {
+            val root=File(context.filesDir,"builtin_2")
+            val source=File(root,"source").apply { mkdirs() }
+            for(name in context.assets.list("builtin").orEmpty()) {
+                val file=File(source,name)
+                val bundled=context.assets.open("builtin/$name").use { it.readBytes() }
+                if(!file.exists() || !file.readBytes().contentEquals(bundled)) file.writeBytes(bundled)
+            }
+            prepare()
+            NativeRime.deploy(root,"fuxi")
+        } catch(e:kotlinx.coroutines.CancellationException) { throw e }
+          catch(_:Exception) { failures.addAll(builtins) }
+        for(mode in selected) if(mode.root!=null) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            try { NativeRime.deploy(mode.root,mode.id) }
+            catch(_:IllegalStateException) { failures.add(mode) }
+        }
+        return failures
+    }
+
     fun modes(): List<Mode> {
         val builtins = listOf(Scheme.Pinyin,Scheme.Natural,Scheme.Wubi,Scheme.English).map { Mode(it.name,it.label,it) }
         val imported=SchemeUpdate.packages(home).flatMap { folder ->
             val meta = File(folder,"ready.json")
             if (!meta.isFile) return@flatMap emptyList()
-            val json = JSONObject(meta.readText())
+            val json=try { JSONObject(meta.readText()) }
+                catch(_:org.json.JSONException) { return@flatMap emptyList() }
+                catch(_:IOException) { return@flatMap emptyList() }
             json.keys().asSequence().map { Mode(folder.name+"/"+it,json.getString(it),root=folder) }.toList()
         }
         val prefs=FuxiPrefs(context)
@@ -170,7 +198,11 @@ internal class FuxiFiles(private val context: Context) {
             val matches=mutableListOf<Choices>()
             for(spelling in spellings) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                val custom=NativeRime.lookup(m.root.path,m.id,spelling)
+                val custom=try { NativeRime.lookup(m.root.path,m.id,spelling) }
+                catch(e:IllegalStateException) {
+                    if(selected.size==1) throw e
+                    break
+                }
                 if(custom.words.isNotEmpty()) {
                     val mapped=custom.words.map { it.copy(scheme=m.key) }
                     matches.add(Choices(listOf(mapped.first()),mapped))

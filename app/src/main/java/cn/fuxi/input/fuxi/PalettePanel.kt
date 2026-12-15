@@ -57,7 +57,7 @@ internal class PalettePanel(context:Context, private val prefs:FuxiPrefs, privat
         val bottom=LinearLayout(context)
         for((label,weight) in listOf("ABC" to 1.4f,"空格" to 3f,"⌫" to 1.3f,"↵" to 1.3f)) {
             bottom.addView(key(label,if(label=="⌫" || label=="↵") 21 else 14,label=="ABC") {
-                when(label) { "ABC" -> exit(); "空格" -> insert(" "); else -> edit(label) }
+                when(label) { "ABC" -> exit(); "空格" -> insert(symbol(" ")); else -> edit(label) }
             },LayoutParams(0,-1,weight).apply { setMargins(dp(2),dp(2),dp(2),dp(2)) })
         }
         addView(bottom,LayoutParams(-1,dp(42)))

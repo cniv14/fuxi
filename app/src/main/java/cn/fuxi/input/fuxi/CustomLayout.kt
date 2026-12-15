@@ -68,7 +68,19 @@ internal data class KeyPage(val rows:List<KeyRow>) {
     }
 }
 
-internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
+internal enum class KeyboardPage(val title:String) { Letters("字母页"), Numbers("数字页"), Edit("编辑页") }
+
+internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edit:KeyPage=defaultEdit) {
+    operator fun get(page:KeyboardPage)=when(page) {
+        KeyboardPage.Letters -> letters
+        KeyboardPage.Numbers -> numbers
+        KeyboardPage.Edit -> edit
+    }
+    fun replace(page:KeyboardPage,keys:KeyPage)=when(page) {
+        KeyboardPage.Letters -> copy(letters=keys)
+        KeyboardPage.Numbers -> copy(numbers=keys)
+        KeyboardPage.Edit -> copy(edit=keys)
+    }
     fun encode():String {
         fun pack(page:KeyPage)=JSONArray().apply {
             for(row in page.rows) {
@@ -78,9 +90,22 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
                 put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble()))
             }
         }
-        return JSONObject().put("version",3).put("letters",pack(letters)).put("numbers",pack(numbers)).toString()
+        return JSONObject().put("version",4).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit)).toString()
     }
     companion object {
+        private val defaultEdit=KeyPage(listOf(
+            listOf("Sel","Copy","Cut","Paste","Clipboard"),
+            listOf("Home","Left","Up","Right","End"),
+            listOf("Undo","Redo","Down","Del","⌫"),
+            listOf("ABC","Tab","Esc"," ","↵")
+        ).map { row -> KeyRow(row.map { action ->
+            Key(action,caption=when(action) {
+                "ABC" -> "返回"
+                " " -> "空格"
+                "⌫","↵" -> ""
+                else -> Bindings.name(action,emptyMap())
+            }).withTap(action)
+        }) })
         private fun initial(rows:List<List<Key>>)=KeyPage(rows.mapIndexed { i,keys ->
             KeyRow(keys,if(i==1) .5f else 0f)
         })
@@ -117,7 +142,7 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
                 val oldBottom=Position(3,0)
                 val stock=extended.replace(oldBottom,extended[oldBottom].copy(hold=""))
                 CustomLayout(if(upgrade && migrated==stock) extended else migrated,
-                    if(unchanged) default.numbers else numbers)
+                    if(unchanged) default.numbers else numbers,if(root.has("edit")) page("edit") else defaultEdit)
             } catch(_:Exception) { default }
         }
     }
@@ -129,7 +154,7 @@ internal object Bindings {
         "输入与候选" to linkedMapOf("分词" to "分词","锁定" to "锁定"," " to "空格","⌫" to "退格","↵" to "回车","⇧" to "Shift","Tab" to "Tab",
             "Esc" to "取消编码","nextPage" to "下一页","prevPage" to "上一页","，" to "逗号","。" to "句号"),
         "键盘与面板" to linkedMapOf("t9" to "九宫格","qwerty" to "全键盘","123" to "数字键盘","ABC" to "字母键盘","Emoji" to "表情","符号" to "符号",
-            "Edit" to "编辑面板","punct" to "标点全半角","width" to "字母全半角","schemes" to "选择方案",
+            "Edit" to "编辑面板","Clipboard" to "剪贴板","language" to "切换中英","reload" to "刷新方案","punct" to "中英符号","width" to "全角半角","schemes" to "选择方案",
             "settings" to "设置","hide" to "收起键盘","picker" to "系统输入法"),
         "光标与编辑" to linkedMapOf("Left" to "←","Right" to "→","Up" to "↑","Down" to "↓","Home" to "行首",
             "End" to "行尾","Del" to "向后删除","Sel" to "全选","Copy" to "复制","Paste" to "粘贴","Cut" to "剪切",

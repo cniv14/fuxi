@@ -208,13 +208,59 @@ fun main(args: Array<String>) = runBlocking {
     check(revealWord(120,320,200,0,80,true)==0)
     check(revealWord(0,320,640,100,530,true)==210)
     check(revealWord(0,320,640,100,530,false)==100)
-    for(full in listOf(true,false)) {
-        for((half,wide) in listOf("," to "，","." to "。","?" to "？",";" to "；","'" to "＇","`" to "｀")) {
-            check(keyOutput(half,true,full)==wide && keyOutput(wide,false,full)==half)
+    val halfMode=TypingMode()
+    val wideMode=halfMode.toggleWidth()
+    check(!halfMode.chinese && wideMode.chinese && wideMode.toggleWidth()==halfMode)
+    check(wideMode.togglePunctuation().toggleWidth()==halfMode)
+    check(halfMode.togglePunctuation().toggleWidth()==wideMode)
+    for(wide in listOf(true,false)) {
+        val english=TypingMode(wide,false)
+        val chinese=english.togglePunctuation()
+        for((half,full) in listOf("," to "，","." to "。","?" to "？",";" to "；","'" to "‘","\"" to "“",
+            "[" to "【","]" to "】","<" to "《",">" to "》","`" to "｀")) {
+            check(chinese.key(half)==full && english.key(full)==half)
         }
-        check(keyOutput("a2",full,true)=="ａ２" && keyOutput("a2",full,false)=="a2")
-        check(keyOutput("😀",full,true)=="😀")
+        for(mode in listOf(english,chinese)) {
+            val expected=if(wide) "伏羲Ａｂ　０１２３４５６７８９" else "伏羲Ab 0123456789"
+            check(mode.text("伏羲Ab 0123456789")==expected && mode.text("伏羲Ａｂ　０１２３４５６７８９")==expected)
+            check(mode.key("😀")=="😀")
+            val decimal="3.14".map { mode.key(it.toString(),true) }.joinToString("")
+            check(decimal==if(wide) "３．１４" else "3.14")
+            check(mode.text(FuxiEngine.lookup("Python",Scheme.English,true).text)==if(wide) "Ｐｙｔｈｏｎ" else "Python")
+            check(FuxiLayout.rows.first().map { mode.key(it.up) }.joinToString("")==mode.text("1234567890"))
+        }
     }
+    val old3=org.json.JSONObject(altered.encode()).apply { remove("edit"); put("version",3) }
+    check(CustomLayout.read(old3.toString())==altered)
+    val changed=altered.replace(KeyboardPage.Edit,altered.edit.replace(top,Key("Clipboard")))
+    check(changed.letters==altered.letters && changed.numbers==altered.numbers && changed.edit!=altered.edit)
+    check(CustomLayout.read(changed.encode())==changed)
+    check(layout.edit.rows.flatMap { it.keys }.map { it.main }.containsAll(listOf("Clipboard","Copy","ABC","Left","Right","Up","Down")))
+    var clips=ClipHistory().add("置顶",true)
+    for(i in 0..35) clips=clips.add("保存 $i")
+    check(clips.items.size==30 && clips.items.first().pinned)
+    check(clips.add("保存 35")==clips && clips.add("字".repeat(4097))==clips)
+    check(ClipHistory.read(clips.encode())==clips)
+    check(clips.remove("置顶").items.none { it.pinned })
+    val entry=TypingEntry(300L,"conversion",TypingMode(false,true),"Pinyin","你好","nihao",pair,pair,142L,11L,2,true)
+    val json=org.json.JSONObject(entry.line())
+    check(json.getString("committed")=="你好" && json.getInt("chosen")==1 && json.getInt("decode_ms")==11)
+    check(json.getJSONArray("parts").length()==2 && json.getBoolean("chinese_symbols") && !json.getBoolean("wide"))
+    check(!entry.copy(result="a\nb").line().contains('\n'))
+    check(wideMode.forLanguage(true)==TypingMode())
+    check(halfMode.forLanguage(false)==TypingMode(false,true))
+    for(page in listOf(layout.letters,nine.letters,layout.edit,layout.numbers)) {
+        val space=page.rows.flatMap { it.keys }.first { it.main==" " }
+        check(space.holdAction=="language" && space.cursor)
+        check(space.copy(hold="Clipboard").holdAction=="Clipboard")
+    }
+    val ratios=(0L..100L).map { heatLevel(it,100) }
+    check(ratios.first()==0 && ratios.last()==6 && ratios==ratios.sorted() && ratios.toSet().size==7)
+    check(heatLevel(1,4)==heatLevel(25,100) && heatLevel(1,1000)>0)
+    check(letters.usageKind(KeyboardPage.Letters)!=nine.letters.usageKind(KeyboardPage.Letters))
+    check(letters.usageKind(KeyboardPage.Letters)==CustomLayout.read(layout.encode()).letters.usageKind(KeyboardPage.Letters))
+    println("Width and punctuation matrix, edit page, clipboard history and JSONL OK")
+    println("Space language switch, cursor bindings, heat scale and layout IDs OK")
     val numeric=layout.numbers
     check(numeric.rows.map { row -> row.keys.map { it.main }.filter { it.singleOrNull()?.isDigit()==true }.joinToString("") }
         ==listOf("123","456","789","0"))
@@ -281,7 +327,7 @@ fun main(args: Array<String>) = runBlocking {
     check(phraseSpans(listOf(example[2].copy(scheme="one/test"),example[3].copy(scheme="one/test"))).single().segment.text=="你好")
     check(phraseSpans(List(6) { example[2] }).maxOf { it.end-it.start }==4)
     check(punctuation("?",true)=="？" && punctuation("？",false)=="?")
-    check(wideText("a2!你")=="ａ２!你")
+    check(TypingMode(true).text("a2!你")=="ａ２!你")
     val packDir=File(args.first(),"multiple")
     val source=File(packDir,"source").apply { mkdirs() }
     File(packDir,"user").mkdirs()
@@ -406,6 +452,15 @@ fun main(args: Array<String>) = runBlocking {
     check(again.prepare()==mapOf("second" to "乙方案"))
     println("Rime edit, rollback, individual deletion and ZIP round-trip OK")
     println("ZIP + Student + focus: $detected / ${last.map { it.text }}")
+    repeat(2) {
+        NativeRime.run("","","",false)
+        NativeRime.deploy(root,"fuxi")
+        check(FuxiEngine.lookup("nihao",Scheme.Pinyin,true).text=="你好")
+        NativeRime.deploy(packDir,"second")
+        check(NativeRime.lookup(packDir.path,"second","fx").words.any { it.text=="乙方案" })
+        check(FuxiEngine.lookup("wqvb",Scheme.Wubi,true).text=="你好")
+    }
+    println("Forced close, redeploy and mixed built-in/imported reactivation OK")
     NativeRime.run("","","",false)
     println("OK")
 }

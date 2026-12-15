@@ -7,6 +7,7 @@ internal data class Key(
     val width: Float = 1f, val more: String = "",
     val caption:String = "", val hold:String = "", val before:Float=0f
 ) {
+    val holdAction get()=if(main==" " && hold.isEmpty() && more.isEmpty()) "language" else hold
     val cursor get()=main==" " && up=="↑" && down=="↓"
     fun withTap(action:String)=when {
         action==" " -> copy(main=action,up="↑",down="↓")
