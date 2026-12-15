@@ -1,6 +1,6 @@
 <resources>
     <color name="fuxi_icon_background">#078DE4</color>
-    <string name="fuxi_name">伏羲鹅</string>
+    <string name="fuxi_name">伏羲输入法</string>
     <style name="Fuxi" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowBackground">#F3F6F6</item>

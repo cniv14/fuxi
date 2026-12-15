@@ -42,7 +42,7 @@ void fx::registerTranslator() {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_cn_fuxi_input_fuxi_FuxiEngine_initialize(
-    JNIEnv *env, jobject, jbyteArray wubi, jobject pinyin, jbyteArray english, jstring root) {
+    JNIEnv *env, jobject, jbyteArray wubi, jobject pinyin, jobject natural, jbyteArray english, jstring root) {
     std::lock_guard<std::mutex> guard(fx::gate);
     if (decoder) return JNI_TRUE;
     try {
@@ -55,6 +55,8 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_initialize(
         loadTable(env, *engine, "wubi86", wubi);
         engine->frost.emplace(static_cast<const char *>(env->GetDirectBufferAddress(pinyin)),
                               env->GetDirectBufferCapacity(pinyin));
+        engine->natural.emplace(static_cast<const char *>(env->GetDirectBufferAddress(natural)),
+                                env->GetDirectBufferCapacity(natural), &engine->frost.value());
         engine->build_prior();
         loadTable(env, *engine, "english", english);
         engine->english_case = 4; // Preserve the case of typed English.
@@ -69,9 +71,9 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_initialize(
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_cn_fuxi_input_fuxi_FuxiEngine_decode(
     JNIEnv *env, jobject, jstring input, jint mode, jint mask, jint englishCase) {
-    static const char *const schemes[] = {"", "wubi86", "pinyin", "english"};
+    static const char *const schemes[] = {"", "wubi86", "pinyin", "english", "natural"};
     std::lock_guard<std::mutex> guard(fx::gate);
-    if (!decoder || mode < 0 || mode >= 4) return nullptr;
+    if (!decoder || mode < 0 || mode >= 5) return nullptr;
     const char *raw = env->GetStringUTFChars(input, nullptr);
     if (!raw) return nullptr;
     decoder->mixed_mask = mask;

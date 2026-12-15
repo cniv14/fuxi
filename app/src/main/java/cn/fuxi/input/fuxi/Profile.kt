@@ -12,11 +12,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class Record(val time: Long, val elapsed: Long, val mode: String, val code: String,
-    val parts: List<Segment>, val candidates: List<Segment>, val edits: Int) {
+    val parts: List<Segment>, val candidates: List<Segment>, val edits: Int,val prior:List<Segment>,val englishCase:Int) {
     val text get() = parts.joinToString("") { it.text }
 }
 
-internal class Profile private constructor(context: Context) : SQLiteOpenHelper(context,"local.db",null,1) {
+internal class Profile private constructor(context: Context) : SQLiteOpenHelper(context,"local.db",null,2) {
     companion object {
         @Volatile private var instance: Profile? = null
         fun get(context: Context) = instance ?: synchronized(this) {
@@ -31,17 +31,43 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE TABLE ranks(day TEXT,kind TEXT,label TEXT,n INTEGER,PRIMARY KEY(day,kind,label))")
         db.execSQL("CREATE TABLE samples(kind TEXT,line TEXT)")
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) = Unit
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
+        if(oldVersion>=2) return
+        // v1 stored "phrase" for a whole commit, losing its sources. Only recover
+        // a source when it is certain. Unknown rows stay inspectable, never ranked.
+        db.execSQL("ALTER TABLE words RENAME TO old_words")
+        db.execSQL("CREATE TABLE words(mode TEXT,code TEXT,word TEXT,scheme TEXT,custom INTEGER,n INTEGER,PRIMARY KEY(mode,code,word))")
+        db.execSQL("""
+            INSERT INTO words
+            SELECT bucket,code,word,source,max(flag),sum(n) FROM (
+                SELECT code,word,n,source,
+                    CASE WHEN source='phrase' THEN 2 ELSE custom END AS flag,
+                    CASE WHEN source='phrase' THEN 'legacy:'||mode
+                         WHEN source='english' THEN 'english-'||substr(mode,-1)
+                         ELSE source END AS bucket
+                FROM (
+                    SELECT *,CASE WHEN instr(mode,'/')>0 THEN mode
+                        WHEN scheme!='phrase' THEN scheme
+                        WHEN mode='Wubi' OR mode LIKE 'Mixed1-%' THEN 'wubi86'
+                        WHEN mode='Pinyin' OR mode LIKE 'Mixed2-%' THEN 'pinyin'
+                        ELSE 'phrase' END AS source FROM old_words
+                )
+            ) GROUP BY bucket,code,word,source
+        """.trimIndent())
+        db.execSQL("DROP TABLE old_words")
+    }
 
     fun rows(sql:String, vararg args:String) = readableDatabase.rawQuery(sql,args).use { cursor ->
         buildList { while (cursor.moveToNext()) add(List(cursor.columnCount) { cursor.getString(it) ?: "" }) }
     }
-    fun rank(mode:String,code:String,choices:Choices): Choices {
-        val learned = rows("SELECT word,scheme,n FROM words WHERE mode=? AND code=? ORDER BY n DESC LIMIT 6",mode,code)
-        if (learned.isEmpty()) return choices
-        val extras = learned.map { Segment(it[0],code,it[1]) }
-        val preferred = if (learned.first()[2].toInt()>=2) listOf(extras.first()) else choices.sentence
-        return Choices(preferred,(preferred.take(1)+extras+choices.words).distinctBy { it.text to it.code })
+    fun rank(encoders:List<String>,code:String,choices:Choices):Choices {
+        val spans=phraseSpans(choices.sentence)
+        val codes=(listOf(code)+spans.map { it.segment.code }).distinct()
+        fun placeholders(items:List<String>)=items.joinToString(",") { "?" }
+        val learned=rows("SELECT word,code,scheme,n,custom FROM words WHERE mode IN (${placeholders(encoders)}) "+
+            "AND code IN (${placeholders(codes)}) AND custom!=2 ORDER BY n DESC LIMIT 120",
+            *(encoders+codes).toTypedArray()).map { Learned(Segment(it[0],it[1],it[2]),it[3].toInt(),it[4]=="1") }
+        return personalize(code,choices,learned,spans)
     }
 
     fun record(p:FuxiPrefs, r:Record) {
@@ -79,13 +105,16 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
                             if(it.text.codePointCount(0,it.text.length)>1) bump("word",it.text)
                         }
                     }
-                    if (learn && r.parts.isNotEmpty() && r.parts.none { it.scheme=="raw" }) {
-                        fun add(s:Segment, custom:Int) {
-                            db.execSQL("INSERT OR IGNORE INTO words VALUES(?,?,?,?,?,0)", arrayOf<Any>(r.mode,s.code,s.text,s.scheme,custom))
-                            db.execSQL("UPDATE words SET n=n+1 WHERE mode=? AND code=? AND word=?",arrayOf(r.mode,s.code,s.text))
+                    if(learn && r.parts.isNotEmpty()) {
+                        fun add(s:Segment,custom:Int) {
+                            val bucket=if(s.scheme=="english") "english-"+r.englishCase else s.scheme
+                            db.execSQL("INSERT OR IGNORE INTO words VALUES(?,?,?,?,?,0)",
+                                arrayOf<Any>(bucket,s.code,s.text,s.scheme,custom))
+                            db.execSQL("UPDATE words SET n=n+1 WHERE mode=? AND code=? AND word=?",
+                                arrayOf(bucket,s.code,s.text))
                         }
-                        r.parts.forEach { add(it,0) }
-                        if(r.parts.size>1) add(Segment(text,r.code,"phrase"),1)
+                        r.parts.filter { it.scheme!="raw" && it.scheme!="literal" }.forEach { add(it,0) }
+                        phraseSpans(r.prior+r.parts,r.prior.size).forEach { add(it.segment,1) }
                     }
                     if (text.isNotEmpty() && (trials || sentences) && r.parts.none { it.scheme=="raw" }) {
                         val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date(r.time))
@@ -95,7 +124,7 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
                         if(trials) {
                             val list = JSONArray()
                             r.candidates.forEach { list.put(JSONObject().put("text",it.text).put("code",it.code).put("scheme",it.scheme)) }
-                            obj.put("candidates",list).put("chosen",r.candidates.indexOf(r.parts.first()))
+                            obj.put("candidates",list).put("chosen",r.candidates.indexOf(r.parts.last()))
                             db.execSQL("INSERT INTO samples VALUES('trials',?)",arrayOf(obj.toString()))
                         }
                     }

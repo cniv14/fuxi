@@ -296,6 +296,7 @@ struct CachedEdges {
 struct Engine {
     int english_case=0;
     int mixed_mask=7;
+    bool match_natural=false;
     struct Suggestion { std::string text, scheme; size_t end; };
     std::vector<Suggestion> suggestions;
     std::string format_english(std::string text,std::string_view typed) const {
@@ -311,7 +312,7 @@ struct Engine {
         return text;
     }
     std::vector<Dictionary> dictionaries;
-    std::optional<Frost> frost;
+    std::optional<Frost> frost, natural;
     std::unordered_map<std::string, double> personal;
     std::unordered_map<std::string, double> ranking;
     std::vector<CachedEdges> cache;
@@ -477,6 +478,12 @@ struct Engine {
             throw std::runtime_error("Invalid composition range (limit: 2048 UTF-8 bytes)");
         }
         size_t shared = 0;
+        const bool use_natural = *exclusive ? std::string_view(exclusive)=="natural" : (mixed_mask & 8)!=0;
+        if (match_natural!=use_natural) {
+            match_natural=use_natural;
+            cache.clear();
+            previous.clear();
+        }
         while (shared < n && shared < previous.size() && raw[shared] == previous[shared]) ++shared;
         const bool same = raw == previous;
         cache.resize(n);
@@ -535,12 +542,15 @@ struct Engine {
                     item.edges.push_back({i, end, std::string(row.text), "pinyin",
                                           row.correction ? "correction" : "full", row.score});
                 });
+                if (match_natural && natural) natural->match(raw, i, item.inspected, [&](size_t end, const Frost::Row &row) {
+                    item.edges.push_back({i, end, std::string(row.text), "natural", "full", row.score});
+                });
                 for (const auto& dict : dictionaries) dict.match(raw, i, item.inspected, item.edges);
             }
             // EXCLUSIVE mode applies to the whole input area, not just its first position.
             const bool exclusive_only = *exclusive != '\0';
             for (auto edge : item.edges) {
-                const int bit = edge.scheme == "wubi86" ? 1 : edge.scheme == "pinyin" ? 2 : 4;
+                const int bit = edge.scheme == "wubi86" ? 1 : edge.scheme == "pinyin" ? 2 : edge.scheme == "natural" ? 8 : 4;
                 if (!exclusive_only && !(mixed_mask & bit)) continue;
                 if (edge.end > word_end || !boundary[edge.end] ||
                     (exclusive_only && edge.scheme != exclusive)) continue;
@@ -790,7 +800,7 @@ struct Engine {
                 size_t words = 0;
                 bool chinese = true;
                 for (const Path* p = &best; p && p->edge; p = p->tail) {
-                    chinese &= p->edge->scheme == "wubi86" || p->edge->scheme == "pinyin";
+                    chinese &= p->edge->scheme == "wubi86" || p->edge->scheme == "pinyin" || p->edge->scheme == "natural";
                     ++words;
                 }
                 if (chinese && words >= 3 && best.score > baseline + 2.0) {

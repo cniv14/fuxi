@@ -52,7 +52,8 @@ class ControlCenter : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)
-        page=state?.getInt("page") ?: intent.getIntExtra("page",-1).coerceIn(-1,7)
+        page=state?.getInt("page") ?: if(!intent.hasExtra("page") && !p.flag("guide_seen",false)) 8
+            else intent.getIntExtra("page",-1).coerceIn(-1,7)
         action=state?.getString("action") ?: ""
         scroll=ScrollView(this).apply { isFillViewport=true; isVerticalScrollBarEnabled=false }
         body=column()
@@ -63,8 +64,12 @@ class ControlCenter : ComponentActivity() {
             v.setPadding(edge.left,edge.top,edge.right,edge.bottom)
             ins
         }
-        onBackPressedDispatcher.addCallback(this) { if(page==-1) finish() else go(-1) }
+        onBackPressedDispatcher.addCallback(this) { when(page) { -1 -> finish(); 8 -> closeGuide(); in 9..11 -> go(page-1); else -> go(-1) } }
         show()
+    }
+    override fun onResume() {
+        super.onResume()
+        if(page==8) show()
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
@@ -179,7 +184,7 @@ class ControlCenter : ComponentActivity() {
         body.removeAllViews()
         val margin=maxOf(dp(16),(resources.displayMetrics.widthPixels-dp(680))/2)
         body.setPadding(margin,dp(14),margin,dp(32))
-        if(page>=0) body.line(0) {
+        if(page in titles.indices) body.line(0) {
             put(chip(" ‹ 返回 ") { go(-1) })
             put(label(titles[page],22,ink,true),14,1f)
             put(label("自动保存",12,muted))
@@ -192,6 +197,7 @@ class ControlCenter : ComponentActivity() {
             5 -> samples()
             6 -> models()
             7 -> english()
+            in 8..11 -> guide(page-8)
             else -> home()
         }
         scroll.post { scroll.scrollTo(0,y) }
@@ -202,16 +208,17 @@ class ControlCenter : ComponentActivity() {
                 addView(ImageView(this@ControlCenter).apply { setImageResource(R.drawable.fuxi_mark) },
                     LinearLayout.LayoutParams(dp(58),dp(58)))
                 put(column().apply {
-                    put(label("伏羲鹅",26,Color.WHITE,true))
-                    put(label("RIME    /    "+(files.modes().find { it.key==p.active }?.label ?: "全拼五笔"),13,0xff91e0ce.toInt()),3)
+                    put(label("伏羲输入法",26,Color.WHITE,true))
+                    put(label("RIME    /    "+p.chosen(files.modes()).caption(),13,0xff91e0ce.toInt()),3)
                 },14,1f)
             }
             line(18) {
                 button("启用输入法") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-                button("切换到伏羲鹅",true) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
+                button("切换到伏羲输入法",true) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
             }
         }
         card {
+            item("使用引导","启用、选方案、试打和键盘手势") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
             note("上滑或下滑输入键帽上的符号，长按选同类标点。按住空格向四个方向滑动可移动光标。")
         }
@@ -221,7 +228,7 @@ class ControlCenter : ComponentActivity() {
                 ids.forEach { i -> item(titles[i],notes[i]) { go(i) } }
             }
         }
-        body.put(label("伏羲鹅   0.2.0   ·   cn.fuxi   ·   离线运行",12,muted).apply { gravity=Gravity.CENTER },20)
+        body.put(label("伏羲输入法   0.2.0   ·   cn.fuxi   ·   离线运行",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private fun pick(kind:String,title:String?=null) {
@@ -235,7 +242,8 @@ class ControlCenter : ComponentActivity() {
                 title.endsWith(".tsv") -> "text/tab-separated-values"
                 else -> "application/octet-stream"
             }
-            if(kind=="import") putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true)
+            if(kind=="import") putExtra(Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))
             if(title!=null) putExtra(Intent.EXTRA_TITLE,title)
         })
     }
@@ -247,7 +255,16 @@ class ControlCenter : ComponentActivity() {
     }) {
         val uri=list.first()
         when(kind) {
-            "import" -> p.active=files.install(list)
+            "import" -> {
+                val ids=files.install(uri)
+                val available=files.modes()
+                val labels=available.filter { it.key in ids }.map { it.label }
+                withContext(Dispatchers.Main) {
+                    AlertDialog.Builder(this@ControlCenter).setTitle("识别到 ${ids.size} 个方案")
+                        .setMessage(labels.joinToString("、")+"\n\n已加入列表，勾选后即可使用。")
+                        .setPositiveButton("知道了",null).show()
+                }
+            }
             "model" -> {
                 val bytes=contentResolver.openInputStream(uri)!!.use { Checkpoint.convert(it) }
                 Student(bytes)
@@ -338,7 +355,7 @@ class ControlCenter : ComponentActivity() {
             }
             card("显示内容") {
                 toggle("显示整句编码","show_code",true,true)
-                toggle("显示候选编码提示","show_tips",false,true)
+                toggle("显示候选编码提示","show_tips",true,true)
                 toggle("按输入方案着色","color_text",true,true)
             }
             card("键盘背景") {
@@ -356,15 +373,15 @@ class ControlCenter : ComponentActivity() {
                         AlertDialog.Builder(this@ControlCenter).setTitle(title+"字体")
                             .setItems(FuxiPrefs.fonts.toTypedArray()) { _,n -> p.set(font,n); show() }.show()
                     }
-                    slider(title+"字号",key+"_size",if(i==0) 8 else 10,if(i==1) 60 else 40,listOf(15,21,20)[i])
+                    slider(title+"字号",key+"_size",if(i==0) 8 else 10,if(i==1) 60 else 40,listOf(11,18,18)[i])
                 }
             }
             card("布局") {
                 slider("每页候选数","menu_rows",3,12,7)
-                slider("词组间距","gap",0,60,6)
-                slider("圆角","radius",0,40,10)
+                slider("词组间距","gap",0,60,4)
+                slider("圆角","radius",0,40,9)
                 slider("键区高度","height",180,340,236)
-                toggle("按键振动","haptics")
+                toggle("按键与选词振动","haptics")
             }
         }
         card("自定义颜色") {
@@ -388,38 +405,49 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
-    private fun schemes() {
-        val modes=files.modes()
-        card("当前方案") {
-            note("轻点选择，键盘上点 ↻ 轮换，长按 ↻ 展开方案列表。")
+    private fun choose(modes:List<Mode>,exports:Boolean) {
+        val selected=p.chosen(modes)
+        card("输入方案  ·  已选 ${selected.size} 项") {
+            note("勾选一项就只用这项。勾选多项时，候选会合并显示。")
             modes.forEach { m ->
-                button(m.label+if(m.key==p.active) "   ✓" else "",m.key==p.active) { p.active=m.key; show() }
-            }
-        }
-        card("参与伏羲混输的词库") {
-            listOf("五笔 86","白霜拼音","英文").forEachIndexed { i,name ->
-                val bit=1 shl i
-                val mode=modes[i+1]
-                line {
-                    put(Switch(this@ControlCenter).apply {
-                        text=name
-                        textSize=15f
-                        setTextColor(ink)
-                        isChecked=p.mask and bit!=0
+                line(3) {
+                    val checked=m in selected
+                    val title=when(m.scheme) {
+                        Scheme.Natural -> "自然码双拼"
+                        null -> m.label+"  ·  "+m.id
+                        else -> m.label
+                    }
+                    val box=CheckBox(this@ControlCenter).apply {
+                        text=title
+                        textSize=16f
+                        minHeight=dp(46)
+                        setTextColor(if(checked) accent else ink)
+                        isChecked=checked
                         setOnClickListener {
-                            val mask=p.mask xor bit
-                            if(mask==0) { isChecked=true; toast("至少保留一个混输词库") }
-                            else p.set("mask",mask)
+                            val next=if(checked) selected-m else selected+m
+                            if(next.isEmpty()) {
+                                isChecked=true
+                                toast("请至少勾选一个方案")
+                            } else {
+                                p.save(next)
+                                show()
+                            }
                         }
-                    },0,1f)
-                    put(chip(" 导出 TSV ") { pick("scheme/"+mode.key,mode.key+".tsv") },14)
+                    }
+                    put(box,0,1f)
+                    if(exports && m.scheme!=null) put(chip(" 导出 ") { pick("scheme/"+m.key,m.key+".tsv") },6)
                 }
             }
+            if(selected.any { it.scheme==Scheme.Natural }) note("自然码双拼    nihk 你好    vsgo 中国    uijx 世界")
         }
-        card("Rime 方案") {
-            note("选择 ZIP，或多选 .schema.yaml、.dict.yaml 和相关配置。含子目录请用 ZIP。也可单独导入码表或「编码 + 制表符 + 词条」的 TSV。")
-            button("导入方案或词表",true) { pick("import") }
-            note("请只导入可信文件。支持原生表码与拼音方案，不执行 Lua。导出包含同包的方案和词典，不含个人数据。")
+    }
+
+    private fun schemes() {
+        val modes=files.modes()
+        choose(modes,true)
+        card("自定义方案") {
+            note("选择一个可信的 Rime ZIP。自动查找方案、词典和子目录，识别后在上方勾选。支持原生表码和拼音，扩展脚本不会执行。")
+            button("导入 ZIP",true) { pick("import") }
         }
         modes.filter { it.root!=null }.groupBy { it.root }.values.forEach { group ->
             val m=group.first()
@@ -430,9 +458,10 @@ class ControlCenter : ComponentActivity() {
                     button("移除整包",red=true) {
                         confirm("移除此包内的 ${group.size} 个方案和词表？") {
                             work("正在移除…") {
-                                if(group.any { it.key==p.active }) p.active="Mixed"
+                                val next=p.chosen(modes)-group.toSet()
                                 files.remove(m)
-                                group.forEach { db.writableDatabase.delete("words","mode=?",arrayOf(it.key)) }
+                                p.save(next.ifEmpty { listOf(modes.first { it.scheme==Scheme.Pinyin }) })
+                                group.forEach { db.writableDatabase.delete("words","mode=? OR instr(mode,?)>0",arrayOf(it.key,"|"+it.key)) }
                             }
                         }
                     }
@@ -440,11 +469,107 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
+
+    private fun closeGuide() {
+        p.set("guide_seen",true)
+        go(-1)
+    }
+    private fun guide(step:Int) {
+        val headings=listOf("启用伏羲输入法","挑选输入方案","试试分词选字","熟悉键盘手势")
+        body.line(2) {
+            put(label("使用引导    ${step+1} / 4",15,accent,true),0,1f)
+            put(chip("  跳过  ") { closeGuide() })
+        }
+        body.line(12) {
+            for(i in 0 until 4) put(View(this@ControlCenter).apply {
+                background=tile(if(i<=step) accent else 0xffd6e3e1.toInt())
+                minimumHeight=dp(4)
+            },if(i==0) 0 else 5,1f)
+        }
+        card(color=ink) {
+            line {
+                addView(ImageView(this@ControlCenter).apply { setImageResource(R.drawable.fuxi_mark) },
+                    LinearLayout.LayoutParams(dp(48),dp(48)))
+                put(label(headings[step],22,Color.WHITE,true),12,1f)
+            }
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","单选和混输只用这一组勾选框。","点词语上面的编码，切换下方候选。","轻点、滑动和长按都有不同用法。")[step],14,0xffbcf2e5.toInt()),14)
+        }
+        when(step) {
+            0 -> {
+                val manager=getSystemService(InputMethodManager::class.java)
+                val enabled=manager.enabledInputMethodList.firstOrNull { it.packageName==packageName }
+                val active=enabled!=null && Settings.Secure.getString(contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)==enabled.id
+                card {
+                    button(if(enabled!=null) "✓  已启用" else "1   打开系统输入法设置",enabled==null) {
+                        startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                    }
+                    button(if(active) "✓  已选中伏羲输入法" else "2   选择伏羲输入法",enabled!=null) { manager.showInputMethodPicker() }
+                    note("输入法可接触你输入的内容。伏羲在本机运行，个人词频和打字统计默认开启，原文样本默认关闭。")
+                    toggle("开启隐私模式","private",false)
+                }
+            }
+            1 -> {
+                choose(files.modes(),false)
+                card {
+                    button("从 ZIP 导入 Rime 方案") { pick("import") }
+                }
+            }
+            2 -> {
+                card("点一点上面的编码") {
+                    var selected=1
+                    val demoView=CompositionView(this@ControlCenter,p)
+                    val tip=label("",14,accent)
+                    val parts=listOf(Segment("世界","anlw","wubi86"),Segment("你好","nihk","natural"))
+                    fun update() {
+                        val current=parts[selected]
+                        val candidates=if(selected==0) listOf("世界","世") else listOf("你好","你号")
+                        demoView.render(emptyList(),"anlwnihk",Choices(parts,candidates.map { current.copy(text=it) }),
+                            focus=selected,edit={ selected=it; update() },pick={ tip.text="选中了「${it.text}」" },
+                            cancel={ selected=1; update() })
+                        tip.text="当前词  ·  ${current.text}     编码  ·  ${current.code}"
+                    }
+                    put(demoView,10)
+                    put(tip,10)
+                    update()
+                    note("默认跟随最后一个词。点前面的编码可以改词。空格上屏整句，回车输入原码。")
+                }
+                card {
+                    put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
+                    note("全拼 nihao   ·   自然码 nihk   ·   五笔 wqvb")
+                }
+            }
+            3 -> card {
+                for((title,hint) in listOf(
+                    "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
+                    "标点全半角" to "长按工具栏的全角或半角键，切换 ，。 和 , . 。轻点切换字母和数字的宽度。",
+                    "移动光标" to "按住空格向左、右、上、下滑动可以连续移动。",
+                    "表情与符号" to "上滑句号打开 Emoji，上滑逗号打开符号。点 ABC 返回。",
+                    "切换方案" to "点工具栏 ↻ 重新勾选。所有方案共用模型排序设置。"
+                )) {
+                    put(label(title,16,ink,true),13)
+                    note(hint)
+                }
+            }
+        }
+        body.line(18) {
+            if(step>0) button("上一步") { go(page-1) }
+            button(if(step==3) "开始使用" else "下一步",true) { if(step==3) closeGuide() else go(page+1) }
+        }
+    }
+    private fun encoderLabel(id:String)=when(id) {
+        "pinyin" -> "全拼"
+        "wubi86" -> "五笔 86"
+        "natural" -> "自然码"
+        "english" -> "英文"
+        "phrase" -> "旧版"
+        else -> id.substringAfterLast('/')
+    }
     private fun learning() {
         card("本机学习") {
             toggle("隐私模式","private",false)
             note("开启后暂停词频学习、个人排序、打字统计和样本采集。密码、网址和邮箱输入框直接输入。")
             toggle("学习词频与自造词","learn")
+            note("自动按编码方案切分。五笔、全拼、自然码和各导入方案独立组词，标点与英文会断开。")
             toggle("本地模型排序","model_enabled")
             toggle("在本机保存选择样本","collect_trials",false)
             line {
@@ -462,11 +587,15 @@ class ControlCenter : ComponentActivity() {
             val word=search
             val condition=if(custom) " AND custom=1" else ""
             query(this,{
-                db.rows("SELECT word,code,mode,n,custom FROM words WHERE (instr(word,?)>0 OR instr(code,?)>0)$condition ORDER BY n DESC LIMIT 100",word,word)
+                db.rows("SELECT word,code,mode,n,custom,scheme FROM words WHERE (instr(word,?)>0 OR instr(code,?)>0)$condition ORDER BY n DESC LIMIT 100",word,word)
             }) { list ->
                 if(list.isEmpty()) note("暂无匹配词条。选择过的词会在这里显示。")
                 else note("按词频显示前 100 条，轻点词条可忘记。")
-                for(r in list) item(r[0]+"   ·   "+r[3]+" 次",r[1]+if(r[4]=="1") "    自造词" else "") {
+                for(r in list) item(r[0]+"   ·   "+r[3]+" 次",r[1]+"   ·   "+encoderLabel(r[5])+when(r[4]) {
+                    "1" -> "  自造词"
+                    "2" -> "  旧版来源不明，已停用"
+                    else -> ""
+                }) {
                     confirm("忘记「${r[0]}」的个人词频？") {
                         work("正在更新…") { db.writableDatabase.delete("words","word=? AND code=? AND mode=?",arrayOf(r[0],r[1],r[2])) }
                     }
@@ -514,7 +643,7 @@ class ControlCenter : ComponentActivity() {
                 null -> "下次排序时检测 GPU"
             }
             note("计算设备 · "+device)
-            note(if(p.student) "伏羲候选整句在设备上评分。外部方案沿用方案自己的排序。" else "已关闭 · 使用译码器原始顺序")
+            note(if(p.student) "所有已勾选方案在本机排序，包括导入的 Rime 方案。" else "已关闭 · 使用译码器原始顺序")
         }
         card("选择推理模型") {
             val ids=listOf("builtin")+files.models.listFiles().orEmpty().filter { it.extension=="bin" }.map { it.name }
@@ -612,7 +741,7 @@ class ControlCenter : ComponentActivity() {
                     if(rows.isEmpty()) note("这段时间没有记录")
                     rows.forEach { (value,count) ->
                         line {
-                            val label=if(id=="scheme") mapOf("pinyin" to "白霜拼音","wubi86" to "五笔 86","english" to "英文","phrase" to "自造词","raw" to "原文")[value] ?: value else value
+                            val label=if(id=="scheme") mapOf("natural" to "自然码双拼","pinyin" to "白霜拼音","wubi86" to "五笔 86","english" to "英文","phrase" to "自造词","raw" to "原文")[value] ?: encoderLabel(value) else value
                             put(label(label),0,1f)
                             put(label("$count 次",14,accent))
                         }

@@ -54,6 +54,52 @@ internal class SchemeFiles(private val dir: File) {
         }
     }
 
+    private fun schemaField(file:File, key:String):String? {
+        require(file.length()<=2_000_000) { "方案配置过大" }
+        val pattern=Regex("^ +$key:[ \t]*([^#\r\n]+)")
+        return file.useLines { lines ->
+            lines.mapNotNull { pattern.find(it)?.groupValues?.get(1) }.firstOrNull()?.trim()?.trim('"','\'')
+        }
+    }
+
+    private fun normalizeNames() {
+        val schemas=dir.walkTopDown().filter { it.isFile && it.name.endsWith(".schema.yaml") }.toList()
+        require(schemas.size<=32) { "一个 ZIP 最多含 32 个方案" }
+        for(file in schemas) {
+            val id=schemaField(file,"schema_id") ?: error("未识别到 schema_id · ${file.name}")
+            require(idPattern.matches(id)) { "无效的方案标识 · $id" }
+            val target=File(file.parentFile,"$id.schema.yaml")
+            if(file!=target) require(!target.exists() && file.renameTo(target)) { "方案标识重复 · $id" }
+        }
+    }
+
+    /** GitHub archives often wrap each scheme in its own directory.
+     * Promote only directories that actually contain schemas. Dictionary
+     * subdirectories stay relative to the schema that references them. */
+    private fun discover() {
+        val roots=dir.walkTopDown().filter { it.isFile && it.name.endsWith(".schema.yaml") }
+            .map { it.parentFile!! }.distinct().filterNot { it==dir }
+            .sortedByDescending { it.path.length }.toList()
+        fun move(source:File,target:File) {
+            if(!target.exists()) {
+                check(source.renameTo(target))
+            } else if(source.isDirectory && target.isDirectory) {
+                source.listFiles().orEmpty().forEach { move(it,File(target,it.name)) }
+            } else if(source.isFile && target.isFile && source.length()==target.length() &&
+                source.length()<1_000_000 && source.readBytes().contentEquals(target.readBytes())) {
+                check(source.delete())
+            } else error("多个方案含同名配置，请分包导入 · ${source.name}")
+        }
+        for(folder in roots) {
+            folder.listFiles().orEmpty().forEach { source ->
+                val target=File(dir,source.name)
+                require(!folder.toPathCompat().startsWith(target.toPathCompat())) { "方案目录重名" }
+                move(source,target)
+            }
+        }
+    }
+    private fun File.toPathCompat()=absolutePath+File.separator
+
     private fun table(id: String, label: String) {
         require(idPattern.matches(id))
         File(dir,"$id.schema.yaml").writeText("""
@@ -97,8 +143,10 @@ internal class SchemeFiles(private val dir: File) {
 
     fun prepare(): Map<String,String> {
         unnest()
+        normalizeNames()
+        discover()
         fun files(suffix: String) = dir.listFiles().orEmpty().filter { it.name.endsWith(suffix) && it.isFile }
-        files(".tsv").forEachIndexed { i,file -> convert(file,i) }
+        if(files(".schema.yaml").isEmpty()) files(".tsv").forEachIndexed { i,file -> convert(file,i) }
         if (files(".schema.yaml").isEmpty()) {
             for (file in files(".dict.yaml")) {
                 val id = file.name.removeSuffix(".dict.yaml")
@@ -106,7 +154,7 @@ internal class SchemeFiles(private val dir: File) {
             }
         }
         val schemas = files(".schema.yaml")
-        require(schemas.size in 1..32) { "请将方案和词典放在 ZIP 根目录，最多 32 个方案" }
+        require(schemas.size in 1..32) { "ZIP 中需要 1 至 32 个 Rime 方案或码表" }
         dir.walkTopDown().filter { it.isFile && it.extension=="yaml" }.forEach { file ->
             file.bufferedReader().use { reader ->
                 var size = 0
@@ -119,13 +167,9 @@ internal class SchemeFiles(private val dir: File) {
                 }
             }
         }
-        val result = schemas.associate { file ->
-            val id = file.name.removeSuffix(".schema.yaml")
-            val yaml = file.readText()
-            fun field(key: String) = Regex("(?m)^ +$key:[ \\t]*([^#\\r\\n]+)").find(yaml)
-                ?.groupValues?.get(1)?.trim()?.trim('"','\'')
-            require(idPattern.matches(id) && field("schema_id")==id) { "schema_id 应与文件名一致 · $id" }
-            id to (field("name") ?: id).take(36)
+        val result = schemas.sortedBy { it.name }.associate { file ->
+            val id=file.name.removeSuffix(".schema.yaml")
+            id to (schemaField(file,"name") ?: id).take(36)
         }
         val defaults = File(dir,"default.yaml")
         if (!defaults.exists()) defaults.writeText("config_version: '1'\nschema_list:\n"+

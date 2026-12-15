@@ -51,15 +51,20 @@ internal class FuxiPrefs(context: Context) {
     var full: Boolean
         get() = flag("full", false)
         set(value) = set("full", value)
-    var active: String
-        get() = string("active", Scheme.Mixed.name)
-        set(value) = set("active", value)
-    val mask get() = number("mask", 7)
     val student get() = flag("model_enabled")
     val modelId get() = string("model", "builtin")
-    val namespace get() = when(active) {
-        "Mixed" -> "Mixed$mask-"+number("english_case",4)
-        "English" -> "English-"+number("english_case",4)
-        else -> active
+
+    fun chosen(modes:List<Mode>):List<Mode> {
+        val legacy=string("active","Mixed")
+        val checked=store.getStringSet("checked",null)
+        return modes.filter { m ->
+            checked?.contains(m.key) ?: if(legacy=="Mixed") {
+                (m.scheme?.bit ?: 0) and number("mask",7)!=0
+            } else m.key==legacy
+        }.ifEmpty { listOf(modes.first { it.scheme==Scheme.Pinyin }) }
+    }
+    fun save(modes:List<Mode>) {
+        require(modes.isNotEmpty())
+        store.edit().putStringSet("checked",modes.map { it.key }.toSet()).apply()
     }
 }

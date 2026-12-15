@@ -129,3 +129,5 @@ if __name__ == "__main__":
     parser.add_argument("frost", type=Path)
     args = parser.parse_args()
     compile_all(Path(__file__).resolve().parents[2] / "app/src/main/res/raw", args.archive, args.english, args.frost)
+    from natural import build
+    build(Path(__file__).resolve().parents[2] / "app/src/main/res/raw")

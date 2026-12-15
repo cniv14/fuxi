@@ -9,6 +9,7 @@ class Frost {
     const char *data;
     size_t size;
     size_t pool;
+    const Frost *base;
 
     template <typename T> T read(size_t pos) const {
         T value;
@@ -24,16 +25,30 @@ public:
     };
     size_t count;
 
-    Frost(const char *bytes, size_t length) : data(bytes), size(length) {
-        if (!data || size < 8 || std::memcmp(data, "FXP1", 4))
+    Frost(const char *bytes, size_t length,const Frost *source = nullptr) : data(bytes), size(length), base(source) {
+        if (!data || size < 8 || std::memcmp(data, base ? "FXZ1" : "FXP1", 4))
             throw std::runtime_error("Invalid Frost header");
         count = read<uint32_t>(4);
-        if (!count || count > (size - 8) / 12)
+        const size_t stride = base ? 8 : 12;
+        if (!count || count > (size - 8) / stride)
             throw std::runtime_error("Invalid Frost index");
-        pool = 8 + count * 12;
+        pool = 8 + count * stride;
     }
 
     Row at(size_t i) const {
+        if (base) {
+            const size_t pos = 8 + 8*i;
+            const size_t offset = read<uint32_t>(pos);
+            const size_t id = read<uint32_t>(pos+4);
+            const size_t end = i+1<count ? read<uint32_t>(pos+8) : size-pool;
+            if (id>=base->count || end<=offset || end>size-pool)
+                throw std::runtime_error("Invalid Natural Code index");
+            auto row = base->at(id);
+            const size_t original = row.key.size() - ((end-offset)/2-1);
+            row.score += .30f*(std::min<size_t>(end-offset,12)-float(std::min<size_t>(original,12)));
+            row.key = {data+pool+offset, end-offset};
+            return row;
+        }
         const size_t pos = 8 + i * 12;
         const size_t offset = read<uint32_t>(pos);
         const size_t n = read<uint8_t>(pos + 8);

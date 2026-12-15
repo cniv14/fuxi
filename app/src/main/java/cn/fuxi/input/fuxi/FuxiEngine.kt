@@ -8,7 +8,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal enum class Scheme(val label: String) {
-    Mixed("全拼五笔"), Wubi("五笔 86"), Pinyin("全拼"), English("英文")
+    Mixed("全拼五笔"), Wubi("五笔 86"), Pinyin("白霜全拼"), English("英文"), Natural("自然码双拼");
+    val bit get() = if (this==Mixed) 0 else 1 shl (ordinal-1)
 }
 
 internal data class Segment(val text: String, val code: String, val scheme: String)
@@ -36,11 +37,12 @@ internal object FuxiEngine {
     }
     // Retain the mapping for the lifetime of the native engine.
     private lateinit var frost: ByteBuffer
+    private lateinit var natural: ByteBuffer
 
-    private external fun initialize(wubi: ByteArray, pinyin: ByteBuffer, english: ByteArray, root: String): Boolean
+    private external fun initialize(wubi: ByteArray, pinyin: ByteBuffer, natural: ByteBuffer, english: ByteArray, root: String): Boolean
     private external fun decode(input: String, mode: Int, mask: Int, englishCase: Int): ByteArray?
 
-    data class Tables(val wubi: ByteArray, val pinyin: ByteBuffer, val english: ByteArray, val root: String, val model: ByteArray? = null)
+    data class Tables(val wubi: ByteArray, val pinyin: ByteBuffer, val natural: ByteBuffer, val english: ByteArray, val root: String, val model: ByteArray? = null)
 
     suspend fun prepare(load: () -> Tables) = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -48,8 +50,9 @@ internal object FuxiEngine {
                 System.loadLibrary("fuxi")
                 val tables = load()
                 frost = tables.pinyin
+                natural = tables.natural
                 tables.model?.let { student = Student(it) }
-                ready = initialize(tables.wubi, frost, tables.english, tables.root)
+                ready = initialize(tables.wubi, frost, natural, tables.english, tables.root)
                 check(ready)
             }
         }
@@ -62,6 +65,40 @@ internal object FuxiEngine {
         val result = decode(code, scheme.ordinal, mask, englishCase) ?: return fallback
         return parse(code, result, if (rerank) student else null,gpu)
     }
+
+    // External Rime translators expose rank but no comparable numeric decoder
+    // score. Use a conservative rank prior and score complete paths only.
+    fun rankSources(code:String,groups:List<Choices>,enabled:Boolean,gpu:Boolean):Choices {
+        val merged=mergeChoices(code,groups)
+        val model=student ?: return merged
+        if(!enabled) return merged
+        val paths=buildList {
+            if(merged.sentence.none { it.scheme=="raw" } && merged.sentence.joinToString("") { it.code }==code)
+                add(merged.sentence)
+            for(word in merged.words) if(word.code==code && word.scheme!="raw") add(listOf(word))
+        }.distinctBy { path -> path.joinToString("") { it.text } }.take(8)
+        if(paths.size<2) return merged
+        val scores=model.score(paths.mapIndexed { i,path -> path.scoreInput(i) },gpu)
+        val order=paths.indices.sortedByDescending { scores[it] }.map { paths[it] }
+        return Choices(order.first(),(order.map { it.first() }+merged.words).distinctBy { it.text to it.code })
+    }
+
+    fun focusWords(parts:List<Segment>,at:Int,candidates:List<Segment>,enabled:Boolean,gpu:Boolean):List<Segment> {
+        val word=parts.getOrNull(at) ?: return emptyList()
+        val words=(listOf(word)+candidates).filter { it.scheme!="raw" && it.code.isNotEmpty() &&
+            word.code.startsWith(it.code) }.distinctBy { it.text to it.code }
+        val model=student ?: return words
+        if(!enabled || parts.size==1) return words
+        val exact=words.filter { it.code==word.code }.take(8)
+        if(exact.size<2) return words
+        val scores=model.score(exact.mapIndexed { rank,candidate ->
+            parts.mapIndexed { i,part -> if(i==at) candidate else part }.scoreInput(rank)
+        },gpu)
+        return exact.indices.sortedByDescending { scores[it] }.map { exact[it] }+words.filterNot { it in exact }
+    }
+    private fun List<Segment>.scoreInput(rank:Int) = PathScore(
+        joinToString("") { it.text }, -0.55f*rank, size, count { it.scheme=="raw" },
+        count { it.scheme=="english" },count { it.scheme=="wubi86" })
 
     internal fun parse(code: String, result: ByteArray, model: Student?,gpu:Boolean=false): Choices {
         val json = JSONObject(result.decodeToString())
@@ -96,4 +133,32 @@ internal object FuxiEngine {
         }
         return Choices(sentence, (ranked.map { it.first() } + words).distinctBy { it.text to it.code })
     }
+}
+
+/** Interleave by source and preserve each source's order. Prefer a complete conversion. */
+internal fun mergeChoices(code:String,groups:List<Choices>):Choices {
+    val raw=Segment(code,code,"raw")
+    if(groups.isEmpty()) return Choices(listOf(raw),emptyList())
+    if(groups.size==1) return groups.first()
+    val ordered=groups.sortedByDescending { result ->
+        result.sentence.sumOf { if(it.scheme=="raw") 0 else it.code.length }
+    }
+    val interleaved=buildList {
+        for(i in 0 until ordered.maxOf { it.words.size })
+            for(group in ordered) group.words.getOrNull(i)?.let { add(it) }
+    }
+    return Choices(ordered.first().sentence,interleaved.distinctBy { it.text to it.code })
+}
+
+/** A full replacement keeps the following words. A shorter match re-decodes the remaining code. */
+internal data class Revision(val confirmed:List<Segment>,val pending:String,val keep:List<Segment>)
+internal fun revise(parts:List<Segment>,raw:String,index:Int,word:Segment):Revision? {
+    val target=parts.getOrNull(index) ?: return null
+    if(word.code.isEmpty() || !target.code.startsWith(word.code)) return null
+    val confirmed=parts.take(index)+word
+    val prefix=confirmed.joinToString("") { it.code }
+    if(!raw.startsWith(prefix)) return null
+    val remaining=raw.drop(prefix.length)
+    val keep=if(target.code==word.code) parts.drop(index+1) else emptyList()
+    return Revision(confirmed,remaining,keep)
 }
