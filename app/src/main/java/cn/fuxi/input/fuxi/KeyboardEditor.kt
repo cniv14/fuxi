@@ -125,7 +125,7 @@ class KeyboardEditor : ComponentActivity() {
         if(newRow && page.rows.size==7) return message("最多 7 行")
         if(!newRow && row.keys.size==14) return message("每行最多 14 个键")
         chooseAction(0) { action ->
-            val added=Key(action).withTap(action)
+            val added=if(action.startsWith("letters:")) FuxiLayout.group(action.drop(8)) else Key(action).withTap(action)
             if(newRow) applyPage(KeyPage(page.rows.toMutableList().apply { add(r+1,KeyRow(listOf(added))) }),Position(r+1,0))
             else applyPage(page.change(r,row.copy(keys=row.keys.toMutableList().apply { add(pos.column+1,added) })),
                 Position(r,pos.column+1))
@@ -159,7 +159,7 @@ class KeyboardEditor : ComponentActivity() {
 
     private fun presetMenu() {
         val names=presets.all.keys.sorted()
-        val labels=listOf("＋  将当前两页另存为预设","默认布局 · 九宫格数字","经典布局 · 横排数字")+names.map { "我的预设  ·  $it" }
+        val labels=listOf("＋  将当前两页另存为预设","全键盘 · 九宫格数字","九宫格字母 · ABC、DEF","经典布局 · 横排数字")+names.map { "我的预设  ·  $it" }
         choose("键盘预设",labels) { i ->
             when(i) {
                 0 -> input("保存字母页与数字页","",28) {
@@ -172,9 +172,10 @@ class KeyboardEditor : ComponentActivity() {
                     if(presets.contains(name)) confirm("覆盖预设「$name」？") { saveCopy() } else saveCopy()
                 }
                 1 -> loadPreset(CustomLayout.default)
-                2 -> loadPreset(CustomLayout.classic)
+                2 -> loadPreset(CustomLayout.nine)
+                3 -> loadPreset(CustomLayout.classic)
                 else -> {
-                    val name=names[i-3]
+                    val name=names[i-4]
                     val value=presets.getString(name,null) ?: return@choose
                     choose(name,listOf("载入并编辑","用当前布局覆盖","重命名","删除预设")) { action ->
                         when(action) {
@@ -262,7 +263,7 @@ class KeyboardEditor : ComponentActivity() {
             listOf(key.main,key.up,key.down,key.hold).forEachIndexed { index,action ->
                 val title=listOf("轻点","上滑","下滑","长按")[index]
                 val value=when {
-                    index==3 && key.more.isNotEmpty() -> "符号组  "+key.more
+                    index==3 && key.more.isNotEmpty() -> (if(key.main.startsWith("letters:")) "选字母  " else "符号组  ")+key.more
                     index==3 && key.main=="⌫" && action.isEmpty() -> "连续退格"
                     index in 1..2 && key.cursor -> "四向移动光标"
                     action.startsWith("mode:") -> "切换至 "+Bindings.name(action,titles)
@@ -275,6 +276,8 @@ class KeyboardEditor : ComponentActivity() {
                         val base=if(key.cursor && index in 1..2) key.copy(up="",down="") else key
                         update(when {
                             a=="cursor" -> base.copy(up="↑",down="↓")
+                            index==0 && a.startsWith("letters:") -> base.withTap(a).copy(hold="",more=a.drop(8))
+                            index==0 && key.main.startsWith("letters:") -> base.withTap(a).copy(more="")
                             index==0 -> base.withTap(a)
                             index==1 -> base.copy(up=a)
                             index==2 -> base.copy(down=a)
@@ -329,6 +332,7 @@ class KeyboardEditor : ComponentActivity() {
     private fun chooseAction(index:Int,accept:(String)->Unit) {
         val choices=buildList {
             add("字母键")
+            add("多字母键")
             addAll(Bindings.categories.keys)
             add("切换 Rime 方案")
             add("输入 Rime 编码")
@@ -341,6 +345,11 @@ class KeyboardEditor : ComponentActivity() {
         choose("选择按键功能",choices) { i ->
             when(val category=choices[i]) {
                 "字母键" -> choose(category,('a'..'z').map { it.toString() }) { accept(('a'+it).toString()) }
+                "多字母键" -> input("同一按键可匹配的字母",old.substringAfter("letters:",""),26) {
+                    val group=it.lowercase().toList().distinct().joinToString("")
+                    require(group.length in 2..8 && group.all { c -> c in 'a'..'z' }) { "请输入 2 至 8 个不同的英文字母" }
+                    accept("letters:"+group)
+                }
                 "切换 Rime 方案" -> choose("切换并仅启用所选方案",modes.map { it.label }) { accept("mode:"+modes[it].key) }
                 "输入 Rime 编码" -> input("追加到当前编码",old.substringAfter("code:",""),48) {
                     require(it.isNotEmpty() && it.all { c -> c in '!'..'~' }) { "请输入半角字母、数字或符号" }

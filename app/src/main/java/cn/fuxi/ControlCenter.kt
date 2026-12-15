@@ -206,6 +206,14 @@ class ControlCenter : ComponentActivity() {
         }
         when(page) {
             0,1 -> appearance()
+            13 -> {
+                body.line(0) {
+                    put(chip(" ‹ 返回 ") { go(-1) })
+                    put(label("候选设置",22,ink,true),14,1f)
+                    put(label("自动保存",12,muted))
+                }
+                appearance()
+            }
             2 -> schemes()
             3 -> learning()
             4 -> statistics()
@@ -233,6 +241,7 @@ class ControlCenter : ComponentActivity() {
             }
         }
         card {
+            item("候选设置","单列或双列 · 悬浮编码 · 上下边距") { go(13) }
             item("自定义键盘","保存预设 · 拖动对齐 · 绑定功能和 Rime 方案") { openEditor() }
             item("使用引导","启用、选方案、试打、手势和键盘预设") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
@@ -414,7 +423,26 @@ class ControlCenter : ComponentActivity() {
                 render(sample.dropLast(1),word.code,Choices(listOf(word),menu.map { word.copy(text=it) }))
             },12)
         }
-        if(page==0) {
+        if(page==13) {
+            card("候选栏布局") {
+                val single=p.flag("candidate_single",false)
+                line {
+                    button("单列",single) { p.set("candidate_single",true); show() }
+                    button("双列",!single) { p.set("candidate_single",false); show() }
+                }
+                note(if(single) "一行横排候选，首选项可提交整句。点上方的蓝色编码切换选词位置。"
+                    else "上排整句，下排选词。空闲时保留两行高度。")
+                toggle("显示整句编码","show_code",true,true)
+                if(!single) {
+                    toggle("在键盘上方悬浮显示分段编码","floating_code",true,true)
+                    toggle("显示候选编码提示","show_tips",true,true)
+                }
+                slider("每页候选数","menu_rows",3,12,7)
+                slider("上边距（dp）","candidate_top",0,16,p.number("candidate_inset",2))
+                slider("下边距（dp）","candidate_bottom",0,16,p.number("candidate_inset",2))
+                slider("词组间距","gap",0,60,4)
+            }
+        } else if(page==0) {
             card("主题配色") {
                 FuxiPrefs.palettes.chunked(2).forEachIndexed { row,palettes ->
                     line(9) {
@@ -455,7 +483,9 @@ class ControlCenter : ComponentActivity() {
             }
             card("布局") {
                 slider("每页候选数","menu_rows",3,12,7)
-                slider("候选上下留白（dp）","candidate_inset",0,8,2)
+                item("候选设置","切换单双列和调整候选边距") { go(13) }
+                slider("键盘上边距（dp）","keyboard_top",0,40,2)
+                slider("键盘下边距（dp）","keyboard_bottom",0,60,3)
                 slider("词组间距","gap",0,60,4)
                 slider("圆角","radius",0,40,9)
                 slider("键区高度","height",180,340,236)
@@ -712,7 +742,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("上下两行高度固定，候选跟随最后一个词。点前面的编码可以改词。空格上屏整句，回车输入原码。")
+                    note("候选默认跟随最后一个词，首页「候选设置」可以切换单列和双列。点前面的编码可以改词。空格上屏整句，回车输入原码。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -735,6 +765,7 @@ class ControlCenter : ComponentActivity() {
                 slider("下滑灵敏度","swipe_down",1,9,5)
                 note("越大越灵敏。之后可到「字体与布局」调整。")
                 for((title,hint) in listOf(
+                    "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",
                     "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
                     "移动光标" to "按住空格向左、右、上、下滑动可以连续移动。",
                     "表情与符号" to "上滑句号打开 Emoji，上滑逗号打开符号。点 ABC 返回。",
@@ -754,6 +785,7 @@ class ControlCenter : ComponentActivity() {
                     },8)
                 }
                 card("制作预设") {
+                    note("长按全键盘的 123 临时切到九宫格。要常用，选「预设 → 九宫格字母」并保存。输入 64426 试打「你好」，长按可以指定单个字母。")
                     note("选中按键后可拖动、复制或修改功能。向下滚动可调整键宽、行高和留白。")
                     note("点「预设」把当前两页另存为一个名字。载入后可继续编辑，点右上角「保存」应用到键盘。")
                     button("打开自定义键盘",true) { openEditor() }

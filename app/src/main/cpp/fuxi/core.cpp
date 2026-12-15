@@ -214,11 +214,11 @@ void write_path(std::ostream& out, const Path& path) {
     for (size_t i = 0; i < phrases.size(); ++i) {
         if (i) out << ',';
         const auto& chars = phrases[i].chars;
-        std::string text;
-        for (const auto* edge : chars) text += edge->text;
+        std::string text,spelling;
+        for (const auto* edge : chars) { text += edge->text; spelling += edge->hint; }
         out << "{\"begin\":" << chars.front()->begin << ",\"end\":" << chars.back()->end
             << ",\"text\":" << quote(text) << ",\"scheme\":" << quote(chars.front()->scheme)
-            << ",\"type\":" << quote(chars.front()->type) << ",\"hint\":" << quote(chars.front()->hint)
+            << ",\"type\":" << quote(chars.front()->type) << ",\"hint\":" << quote(spelling)
             << ",\"chars\":[";
         if (const auto* learned = chars.front()->learned) {
             size_t at = chars.front()->begin;
@@ -489,6 +489,82 @@ struct Engine {
         previous.clear();
     }
 
+    // A key supplies a set of letters. Walk only prefixes present in a
+    // dictionary, with a bounded search per position, instead of 4^n strings.
+    std::vector<std::string> groups;
+    void grouped_edges(size_t start,size_t end,const char* exclusive,std::vector<Edge>& out) {
+        const auto enabled=[&](const std::string& id,int bit) {
+            return *exclusive ? id==exclusive : (mixed_mask&bit)!=0;
+        };
+        auto frost_edges=[&](const Frost& table,const char* id) {
+            size_t budget=2400;
+            auto walk=[&](auto&& self,size_t pos,size_t lo,size_t hi)->void {
+                if(pos>=end || lo>=hi || pos-start>=24) return;
+                const size_t depth=pos-start;
+                auto symbol=[&](size_t index) {
+                    auto key=table.at(index).key;
+                    return key.size()<=depth ? char(0) : key[depth];
+                };
+                auto bound=[&](int target) {
+                    size_t a=lo,b=hi;
+                    while(a<b) {
+                        size_t m=a+(b-a)/2;
+                        if(symbol(m)<target) a=m+1;
+                        else b=m;
+                    }
+                    return a;
+                };
+                for(char c:groups[pos]) {
+                    if(budget==0) return;
+                    --budget;
+                    const auto a=bound(lower(c)),b=bound(lower(c)+1);
+                    if(a==b) continue;
+                    for(size_t k=a;k<b && k<a+40;++k) {
+                        const auto row=table.at(k);
+                        if(row.key.size()!=depth+1) break;
+                        out.push_back({start,pos+1,std::string(row.text),id,
+                            row.correction?"correction":"full",row.score,std::string(row.key)});
+                    }
+                    self(self,pos+1,a,b);
+                }
+            };
+            walk(walk,start,0,table.count);
+        };
+        if(frost && enabled("pinyin",2)) frost_edges(*frost,"pinyin");
+        if(natural && enabled("natural",8)) frost_edges(*natural,"natural");
+        for(const auto& d:dictionaries) {
+            if(!enabled(d.id,d.id=="wubi86"?1:4)) continue;
+            std::string code;
+            size_t budget=2400;
+            auto walk=[&](auto&& self,size_t pos,uint32_t node)->void {
+                if(pos>=end || pos-start>=24) return;
+                const auto& children=d.trie[node].children;
+                for(char c:groups[pos]) {
+                    if(budget==0) return;
+                    --budget;
+                    const auto found=std::lower_bound(children.begin(),children.end(),lower(c),
+                        [](const auto& pair,char value){ return pair.first<value; });
+                    if(found==children.end() || found->first!=lower(c)) continue;
+                    code+=c;
+                    const auto& entries=d.trie[found->second].entries;
+                    for(size_t k=0;k<entries.size() && k<40;++k) {
+                        const auto& entry=entries[k];
+                        out.push_back({start,pos+1,entry.text,d.id,entry.type,entry.score,code});
+                    }
+                    self(self,pos+1,found->second);
+                    code.pop_back();
+                }
+            };
+            walk(walk,start,0);
+        }
+        if(out.size()>160) {
+            std::partial_sort(out.begin(),out.begin()+160,out.end(),[](const Edge& a,const Edge& b) {
+                return a.score>b.score;
+            });
+            out.resize(160);
+        }
+    }
+
     void decode(const char* input, size_t start, const char* exclusive, size_t position = SIZE_MAX,
                 bool complete = false, const fuxi::PhraseIndex* phrases = nullptr) {
         const std::string raw = input;
@@ -497,6 +573,7 @@ struct Engine {
             throw std::runtime_error("Invalid composition range (limit: 2048 UTF-8 bytes)");
         }
         size_t shared = 0;
+        const bool grouped=!groups.empty() && groups.size()==n;
         const bool use_natural = *exclusive ? std::string_view(exclusive)=="natural" : (mixed_mask & 8)!=0;
         if (match_natural!=use_natural) {
             match_natural=use_natural;
@@ -554,8 +631,10 @@ struct Engine {
             push_literal(word_end, "raw", -2.0 - 0.45 * (word_end - i));
             if (i + 1 < word_end && raw[i + 1] != '`') push_literal(i + 1, "raw", -3.3);
 
-            auto& item = cache[i];
-            if (!item.inspected) {
+            CachedEdges ambiguous;
+            auto& item = grouped ? ambiguous : cache[i];
+            if (grouped) grouped_edges(i,word_end,exclusive,item.edges);
+            else if (!item.inspected) {
                 item.inspected = i + 1;
                 if (frost) frost->match(raw, i, item.inspected, [&](size_t end, const Frost::Row &row) {
                     item.edges.push_back({i, end, std::string(row.text), "pinyin",
@@ -582,11 +661,14 @@ struct Engine {
                 size_t begin=i;
                 while (begin>start && letter(raw[begin-1])) --begin;
                 if ((i-begin)%2==0) {
-                    for (const auto& row : initial_candidates(ch))
-                        edges.push_back({i,n,std::string(row.text),"natural","completion",row.score-0.4});
+                    for (char initial : grouped ? groups[i] : std::string(1,ch)) {
+                        if(!letter(initial)) continue;
+                        for (const auto& row : initial_candidates(initial))
+                            edges.push_back({i,n,std::string(row.text),"natural","completion",row.score-0.4,std::string(1,initial)});
+                    }
                 }
             }
-            if (i + 1 < word_end && (!exclusive_only ? (mixed_mask & 1) : std::string_view(exclusive) == "wubi86"))
+            if (!grouped && i + 1 < word_end && (!exclusive_only ? (mixed_mask & 1) : std::string_view(exclusive) == "wubi86"))
                 join_characters(graph, i);
             // Personal words are real paths at every offset, not just extra
             // menu rows. Never store them in the shared dictionary cache.
@@ -849,7 +931,7 @@ struct Engine {
             if (short_wubi != menu.end() && short_wubi > visible) std::rotate(visible, short_wubi, short_wubi + 1);
         }
         std::vector<Edge> completions;
-        if (complete && (exclusive[0] == '\0' ? (mixed_mask & 1) : std::string_view(exclusive) == "wubi86")) {
+        if (!grouped && complete && (exclusive[0] == '\0' ? (mixed_mask & 1) : std::string_view(exclusive) == "wubi86")) {
             for (const auto& dictionary : dictionaries) {
                 if (dictionary.id == "wubi86") completions = dictionary.complete_wubi(raw, start);
             }

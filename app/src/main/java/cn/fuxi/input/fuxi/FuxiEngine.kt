@@ -42,7 +42,7 @@ internal object FuxiEngine {
     private lateinit var natural: ByteBuffer
 
     private external fun initialize(wubi: ByteArray, pinyin: ByteBuffer, natural: ByteBuffer, english: ByteArray, root: String): Boolean
-    private external fun decode(input: String, mode: Int, mask: Int, englishCase: Int): ByteArray?
+    private external fun decode(input: String, mode: Int, mask: Int, englishCase: Int,alternatives:String?): ByteArray?
 
     data class Tables(val wubi: ByteArray, val pinyin: ByteBuffer, val natural: ByteBuffer, val english: ByteArray, val root: String, val model: ByteArray? = null)
 
@@ -60,24 +60,26 @@ internal object FuxiEngine {
         }
     }
 
-    fun lookup(code: String, scheme: Scheme, rerank: Boolean, mask: Int = 7, englishCase: Int = 4, gpu:Boolean=false): Choices {
+    fun lookup(code: String, scheme: Scheme, rerank: Boolean, mask: Int = 7, englishCase: Int = 4, gpu:Boolean=false,keys:List<String> = emptyList()): Choices {
         val literal = Segment(code, code, "raw")
         val fallback = Choices(listOf(literal), listOf(literal))
         if (!ready || code.isEmpty()) return fallback
-        val result = decode(code, scheme.ordinal, mask, englishCase) ?: return fallback
+        val alternatives=keys.takeIf { it.size==code.length && it.any { group -> group.length>1 } }?.joinToString(" ")
+        val result = decode(code, scheme.ordinal, mask, englishCase,alternatives) ?: return fallback
         return parse(code, result, if (rerank) student else null,gpu)
     }
 
     // External Rime translators expose rank but no comparable numeric decoder
     // score. Use a conservative rank prior and score complete paths only.
-    fun rankSources(code:String,groups:List<Choices>,enabled:Boolean,gpu:Boolean):Choices {
+    fun rankSources(code:String,groups:List<Choices>,enabled:Boolean,gpu:Boolean,keys:List<String> = emptyList()):Choices {
+        fun complete(spelling:String)=spelling==code || spelling.length==code.length && keys.accepts(spelling)
         val merged=mergeChoices(code,groups)
         val model=student ?: return merged
         if(!enabled) return merged
         val paths=buildList {
-            if(merged.sentence.none { it.scheme=="raw" } && merged.sentence.joinToString("") { it.code }==code)
+            if(merged.sentence.none { it.scheme=="raw" } && complete(merged.sentence.joinToString("") { it.code }))
                 add(merged.sentence)
-            for(word in merged.words) if(word.code==code && word.scheme!="raw") add(listOf(word))
+            for(word in merged.words) if(complete(word.code) && word.scheme!="raw") add(listOf(word))
         }.distinctBy { path -> path.joinToString("") { it.text } }.take(8)
         if(paths.size<2) return merged
         val scores=model.score(paths.mapIndexed { i,path -> path.scoreInput(i) },gpu)
@@ -85,10 +87,10 @@ internal object FuxiEngine {
         return Choices(order.first(),(order.map { it.first() }+merged.words).distinctBy { it.text to it.code })
     }
 
-    fun focusWords(parts:List<Segment>,at:Int,candidates:List<Segment>,enabled:Boolean,gpu:Boolean):List<Segment> {
+    fun focusWords(parts:List<Segment>,at:Int,candidates:List<Segment>,enabled:Boolean,gpu:Boolean,keys:List<String> = emptyList()):List<Segment> {
         val word=parts.getOrNull(at) ?: return emptyList()
         val words=(listOf(word)+candidates).filter { it.scheme!="raw" && it.code.isNotEmpty() &&
-            word.code.startsWith(it.code) }.distinctBy { it.text to it.code }
+            (word.code.startsWith(it.code) || keys.accepts(it.code)) }.distinctBy { it.text to it.code }
         val model=student ?: return words
         if(!enabled || parts.size==1) return words
         val exact=words.filter { it.code==word.code }.take(8)
@@ -109,10 +111,11 @@ internal object FuxiEngine {
             val literal = Segment(code, code, "raw")
             return Choices(listOf(literal), listOf(literal))
         }
-        fun segment(obj: JSONObject) = Segment(
-            obj.getString("text"), code.substring(obj.getInt("begin"), obj.getInt("end")),
-            obj.getString("scheme")
-        )
+        fun segment(obj:JSONObject):Segment {
+            val literal=code.substring(obj.getInt("begin"),obj.getInt("end"))
+            val resolved=obj.optString("hint").takeIf { it.length==literal.length } ?: literal
+            return Segment(obj.getString("text"),resolved,obj.getString("scheme"))
+        }
         fun parts(path: JSONObject): List<Segment> {
             val a = path.getJSONArray("segments")
             return List(a.length()) { segment(a.getJSONObject(it)) }
@@ -154,14 +157,16 @@ internal fun mergeChoices(code:String,groups:List<Choices>):Choices {
 
 /** A full replacement keeps the following words. A shorter match re-decodes the remaining code. */
 internal data class Revision(val confirmed:List<Segment>,val pending:String,val keep:List<Segment>)
-internal fun revise(parts:List<Segment>,raw:String,index:Int,word:Segment):Revision? {
+internal fun revise(parts:List<Segment>,raw:String,index:Int,word:Segment,keys:List<String> = emptyList()):Revision? {
     val target=parts.getOrNull(index) ?: return null
-    if(word.code.isEmpty() || !target.code.startsWith(word.code)) return null
+    if(word.code.isEmpty() || word.code.length>target.code.length) return null
+    val accepted=keys.accepts(word.code)
+    if(!target.code.startsWith(word.code) && !accepted) return null
     val confirmed=parts.take(index)+word
     val prefix=confirmed.joinToString("") { it.code }
-    if(!raw.startsWith(prefix)) return null
+    if(!raw.startsWith(prefix) && !(accepted && raw.startsWith(prefix.dropLast(word.code.length)))) return null
     val remaining=raw.drop(prefix.length)
-    val keep=if(target.code==word.code) parts.drop(index+1) else emptyList()
+    val keep=if(target.code.length==word.code.length) parts.drop(index+1) else emptyList()
     return Revision(confirmed,remaining,keep)
 }
 
@@ -185,4 +190,36 @@ internal fun shortLabel(scheme:Scheme?,name:String)=when(scheme) {
     Scheme.Natural -> "双拼"
     Scheme.English -> "英语"
     else -> name.take(name.offsetByCodePoints(0,minOf(2,name.codePointCount(0,name.length))))
+}
+
+internal fun List<String>.accepts(code:String):Boolean =
+    code.isNotEmpty() && code.length<=size && code.indices.all { i ->
+        this[i].contains(code[i],ignoreCase=true)
+    }
+
+// Try resolved spellings before bounded enumeration for external Rime schemas.
+internal fun List<String>.spellings(primary:String,known:Choices?,limit:Int=64):List<String> {
+    if(none { it.length>1 }) return listOf(primary)
+    val seeds=linkedSetOf(primary)
+    if(known!=null) {
+        val options=listOf(known.sentence.joinToString("") { it.code })+known.words.map { it.code }
+        for(option in options) if(option.length==size && accepts(option)) seeds.add(option)
+    }
+    var paths=listOf("")
+    for(group in this) paths=paths.asSequence().flatMap { path ->
+        group.asSequence().map { path+it }
+    }.take(limit).toList()
+    return (seeds+paths).take(limit)
+}
+
+/** Boundaries use the original key positions and never become part of committed text. */
+internal fun splitRanges(length:Int,cuts:Set<Int>):List<IntRange> =
+    (listOf(0)+cuts.filter { it in 1 until length }.sorted()+length).zipWithNext { a,b -> a until b }
+
+internal fun lockPrefix(parts:List<Segment>,index:Int,raw:String):Pair<List<Segment>,String>? {
+    if(index !in parts.indices) return null
+    val accepted=parts.take(index+1)
+    val code=accepted.joinToString("") { it.code }
+    if(code.isEmpty() || !raw.startsWith(code)) return null
+    return accepted to raw.drop(code.length)
 }

@@ -31,7 +31,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             } else if (key.more.isNotEmpty()) {
                 held = true
                 if (board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                board.showGroup(key.more)
+                board.showGroup(key.more,key.main.startsWith("letters:") && key.more==key.main.drop(8))
             }
         }
     }
@@ -145,7 +145,10 @@ internal class KeyPainter(context:android.content.Context) {
         }
         val hint = minOf(10f * d, h * .148f)
         val main = minOf(25f * d, h * .405f)
-        if (icon == null) draw(mainText, cx, cy, main) else {
+        if(key.main in listOf("分词","锁定") && mainText.length==2 && w<32*d) {
+            draw(mainText.take(1),cx,h*.36f,main*.52f)
+            draw(mainText.takeLast(1),cx,h*.64f,main*.52f)
+        } else if (icon == null) draw(mainText, cx, cy, main) else {
             val r = minOf(main * .57f, w * .34f)
             icon.setBounds((cx-r).toInt(), (cy-r).toInt(), (cx+r).toInt(), (cy+r).toInt())
             icon.draw(canvas)

@@ -78,13 +78,18 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
                 put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble()))
             }
         }
-        return JSONObject().put("version",2).put("letters",pack(letters)).put("numbers",pack(numbers)).toString()
+        return JSONObject().put("version",3).put("letters",pack(letters)).put("numbers",pack(numbers)).toString()
     }
     companion object {
         private fun initial(rows:List<List<Key>>)=KeyPage(rows.mapIndexed { i,keys ->
             KeyRow(keys,if(i==1) .5f else 0f)
         })
-        val default=CustomLayout(initial(FuxiLayout.rows),KeyPage(FuxiLayout.numbers.map { KeyRow(it) }))
+        // The new keys use exactly the two half-unit margins of the stock row.
+        private val oldLetters=initial(FuxiLayout.rows)
+        private val extended=oldLetters.change(1,KeyRow(
+            listOf(Key("分词",width=.5f))+FuxiLayout.rows[1]+Key("锁定",width=.5f)))
+        val default=CustomLayout(extended,KeyPage(FuxiLayout.numbers.map { KeyRow(it) }))
+        val nine=CustomLayout(KeyPage(FuxiLayout.nine.map { KeyRow(it) }),default.numbers)
         val classic=CustomLayout(default.letters,initial(FuxiLayout.classicNumbers))
         fun read(value:String):CustomLayout {
             if(value.isEmpty()) return default
@@ -105,7 +110,14 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
                 }
                 val numbers=page("numbers")
                 val unchanged=root.optInt("version",1)==1 && numbers==classic.numbers
-                CustomLayout(page("letters"),if(unchanged) default.numbers else numbers)
+                val letters=page("letters")
+                val upgrade=root.optInt("version",1)<3 && letters.rows.getOrNull(1)==oldLetters.rows[1] &&
+                    letters.rows.flatMap { it.keys }.none { it.main=="分词" || it.main=="锁定" }
+                val migrated=if(upgrade) letters.change(1,extended.rows[1]) else letters
+                val oldBottom=Position(3,0)
+                val stock=extended.replace(oldBottom,extended[oldBottom].copy(hold=""))
+                CustomLayout(if(upgrade && migrated==stock) extended else migrated,
+                    if(unchanged) default.numbers else numbers)
             } catch(_:Exception) { default }
         }
     }
@@ -114,9 +126,9 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
 internal object Bindings {
     val categories=linkedMapOf(
         "数字与标点" to "1234567890,.!?;:+-*/=@#%()".associate { it.toString() to it.toString() },
-        "输入与候选" to linkedMapOf(" " to "空格","⌫" to "退格","↵" to "回车","⇧" to "Shift","Tab" to "Tab",
+        "输入与候选" to linkedMapOf("分词" to "分词","锁定" to "锁定"," " to "空格","⌫" to "退格","↵" to "回车","⇧" to "Shift","Tab" to "Tab",
             "Esc" to "取消编码","nextPage" to "下一页","prevPage" to "上一页","，" to "逗号","。" to "句号"),
-        "键盘与面板" to linkedMapOf("123" to "数字键盘","ABC" to "字母键盘","Emoji" to "表情","符号" to "符号",
+        "键盘与面板" to linkedMapOf("t9" to "九宫格","qwerty" to "全键盘","123" to "数字键盘","ABC" to "字母键盘","Emoji" to "表情","符号" to "符号",
             "Edit" to "编辑面板","punct" to "标点全半角","width" to "字母全半角","schemes" to "选择方案",
             "settings" to "设置","hide" to "收起键盘","picker" to "系统输入法"),
         "光标与编辑" to linkedMapOf("Left" to "←","Right" to "→","Up" to "↑","Down" to "↓","Home" to "行首",
@@ -126,6 +138,7 @@ internal object Bindings {
     )
     val names=categories.values.flatMap { it.entries }.associate { it.key to it.value }
     fun name(action:String,titles:Map<String,String>):String=when {
+        action.startsWith("letters:") -> action.drop(8).uppercase()
         action.startsWith("mode:") -> titles[action.drop(5)] ?: "方案已移除"
         action.startsWith("text:") -> action.drop(5)
         action.startsWith("code:") -> action.drop(5)

@@ -6,6 +6,7 @@
 #include <mutex>
 namespace fx {
 extern std::mutex gate;
+std::string utf(JNIEnv* env,jstring value);
 void activate(const std::string&, const std::string&, bool);
 extern RimeApi* api;
 extern RimeSessionId session;

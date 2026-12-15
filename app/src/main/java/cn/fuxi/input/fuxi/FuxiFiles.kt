@@ -151,7 +151,7 @@ internal class FuxiFiles(private val context: Context) {
         }
     }
 
-    suspend fun lookup(code:String,selected:List<Mode>,p:FuxiPrefs):Choices {
+    suspend fun lookup(code:String,selected:List<Mode>,p:FuxiPrefs,keys:List<String> = emptyList()):Choices {
         val builtins=selected.mapNotNull { it.scheme }
         val mask=builtins.sumOf { it.bit }
         val groups=mutableListOf<Choices>()
@@ -162,19 +162,23 @@ internal class FuxiFiles(private val context: Context) {
         if(mask!=0) {
             prepare()
             groups.add(FuxiEngine.lookup(code,builtins.singleOrNull() ?: Scheme.Mixed,
-                p.student,mask,p.number("english_case",4),p.flag("gpu",false)))
+                p.student,mask,p.number("english_case",4),p.flag("gpu",false),keys))
         }
+        if(selected.none { it.root!=null }) return mergeChoices(code,groups)
+        val spellings=keys.spellings(code,groups.firstOrNull())
         for(m in selected) if(m.root!=null) {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val custom=NativeRime.lookup(m.root.path,m.id,code)
-            if(custom.words.isNotEmpty()) {
-                val mapped=custom.words.map { it.copy(scheme=m.key) }
-                groups.add(Choices(listOf(mapped.first()),mapped))
+            val matches=mutableListOf<Choices>()
+            for(spelling in spellings) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val custom=NativeRime.lookup(m.root.path,m.id,spelling)
+                if(custom.words.isNotEmpty()) {
+                    val mapped=custom.words.map { it.copy(scheme=m.key) }
+                    matches.add(Choices(listOf(mapped.first()),mapped))
+                }
             }
+            if(matches.isNotEmpty()) groups.add(mergeChoices(code,matches))
         }
-        return if(selected.any { it.root!=null })
-            FuxiEngine.rankSources(code,groups,p.student,p.flag("gpu",false))
-        else mergeChoices(code,groups)
+        return FuxiEngine.rankSources(code,groups,p.student,p.flag("gpu",false),keys)
     }
 
     val models get() = File(context.filesDir,"models")

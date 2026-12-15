@@ -94,6 +94,16 @@ fun main(args: Array<String>) = runBlocking {
     check(CustomLayout.read(layout.encode())==layout && CustomLayout.read("{")==layout)
     val top=Position(0,0)
     val letters=layout.letters
+    val home=letters.slots(1000,400).filter { it.pos.row==1 }
+    check(home.map { letters[it.pos].main }==listOf("分词","a","s","d","f","g","h","j","k","l","锁定"))
+    check(home.drop(1).dropLast(1).map { it.center.toInt() }==(100..900 step 100).toList())
+    val stock=letters.change(1,KeyRow(FuxiLayout.rows[1],.5f)).replace(Position(3,0),Key("123","Tab",width=1.5f))
+    val legacy=org.json.JSONObject(layout.copy(letters=stock).encode()).put("version",2)
+    check(CustomLayout.read(legacy.toString())==layout)
+    val nine=CustomLayout.nine
+    check(CustomLayout.read(nine.encode())==nine)
+    check(nine.letters.rows.flatMap { it.keys }.filter { it.main.startsWith("letters:") }
+        .joinToString("") { it.main.drop(8) }=="abcdefghijklmnopqrstuvwxyz")
     val customKey=Key("mode:abc/id","pick:1","code:nihk",1.25f,caption="方案",hold="text:你好")
     val altered=layout.copy(letters=letters.replace(top,customKey))
     check(CustomLayout.read(altered.encode())==altered)
@@ -103,7 +113,7 @@ fun main(args: Array<String>) = runBlocking {
     val across=letters.snap(top,0f,155f,1000,400)
     check(across==Position(1,0))
     val (moved,selected)=letters.move(top,across)
-    check(moved[selected].main=="q" && moved.rows[0].keys.size==9 && moved.rows[1].keys.size==10)
+    check(moved[selected].main=="q" && moved.rows[0].keys.size==9 && moved.rows[1].keys.size==12)
     val extra=KeyPage(listOf(KeyRow(listOf(customKey)))+letters.rows)
     val (merged,dest)=extra.move(top,Position(1,10))
     check(merged[dest]==customKey && dest==Position(0,10) && merged.rows.size==4)
@@ -113,6 +123,48 @@ fun main(args: Array<String>) = runBlocking {
         for(row in slots.groupBy { it.pos.row }.values) check(row.zipWithNext().all { (x,y) -> x.right==y.left })
     }
     println("Space captions, gesture bindings, layout save and snap OK")
+    for((digits,code) in listOf("64426" to "nihao","94664486" to "zhongguo","746946" to "pinyin","43556" to "hello")) {
+        val groups=digits.map { listOf("abc","def","ghi","jkl","mno","pqrs","tuv","wxyz")[it-'2'] }
+        check(groups.accepts(code))
+        val raw=groups.joinToString("") { it.take(1) }
+        for(mask in listOf(2,6)) {
+            val answer=FuxiEngine.lookup(raw,Scheme.Mixed,true,mask,keys=groups)
+            println("T9 $digits $mask "+answer.text)
+            if(code=="nihao") {
+                val spellings=groups.spellings(raw,answer)
+                check(code in spellings && spellings.size<=64 && spellings.all { groups.accepts(it) })
+                val menu=FuxiEngine.focusWords(answer.sentence,0,answer.words,true,false,groups)
+                val change=menu.first { it.code=="nigan" && it.text=="你敢" }
+                check(revise(answer.sentence,code,0,change,groups)?.confirmed==listOf(change))
+                check(revise(answer.sentence,code,0,change)==null)
+                check(FuxiEngine.lookup(code,Scheme.Pinyin,true).words.none { it.code=="nigan" })
+            }
+            if(code!="hello" || mask==6) check(answer.words.any { it.code==code })
+        }
+    }
+    for((scheme,code) in listOf(Scheme.Natural to "nihk",Scheme.Wubi to "wqvb",Scheme.Pinyin to "nihao")) {
+        val options=code.map { c -> listOf("abc","def","ghi","jkl","mno","pqrs","tuv","wxyz").first { c in it } }
+        var typed=""
+        for(i in (1..code.length)+(code.length-1 downTo 1)+(2..code.length)) {
+            val current=options.take(i)
+            typed=if(i>typed.length) typed+current.last().first() else typed.take(i)
+            val answer=FuxiEngine.lookup(typed,scheme,true,scheme.bit,keys=current)
+            typed=answer.sentence.joinToString("") { it.code }
+            check(typed.length==i && current.accepts(typed))
+            if(i==code.length) check(answer.words.any { it.text=="你好" && it.code==code }) { "$scheme $typed "+answer.words.take(8) }
+        }
+    }
+    val sections=splitRanges(3,setOf(2,3)).map { "yij".substring(it) }
+    check(sections==listOf("yi","j"))
+    val pair=listOf(Segment("你","ni","pinyin"),Segment("好","hao","pinyin"))
+    val locked=lockPrefix(pair,0,"nihao")!!
+    check(locked.first==pair.take(1) && locked.second=="hao")
+    check(lockPrefix(pair,1,"nihao")==(pair to ""))
+    val remaining=Choices(pair.drop(1),pair.drop(1))
+    check(candidateWords(true,locked.first,remaining).first()==Segment("你好","nihao","whole"))
+    check(candidateWords(false,locked.first,remaining)==pair.drop(1))
+    check(candidateWords(true,locked.first,null).single().text=="你")
+    println("T9 alternatives, boundaries, locks, migration and single/double menus OK")
     val all = FuxiLayout.rows.flatten().associateBy { it.main }
     System.getenv("CHECKPOINT")?.let { path ->
         val imported = File(path).inputStream().use { Checkpoint.convert(it) }

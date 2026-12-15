@@ -70,7 +70,7 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_initialize(
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_cn_fuxi_input_fuxi_FuxiEngine_decode(
-    JNIEnv *env, jobject, jstring input, jint mode, jint mask, jint englishCase) {
+    JNIEnv *env, jobject, jstring input, jint mode, jint mask, jint englishCase, jstring alternatives) {
     static const char *const schemes[] = {"", "wubi86", "pinyin", "english", "natural"};
     std::lock_guard<std::mutex> guard(fx::gate);
     if (!decoder || mode < 0 || mode >= 5) return nullptr;
@@ -80,6 +80,12 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_decode(
     decoder->english_case = englishCase;
     try {
         fx::activate(builtin, "fuxi", false);
+        decoder->groups.clear();
+        if (alternatives) {
+            std::istringstream keys(fx::utf(env,alternatives));
+            std::string key;
+            while(keys >> key) decoder->groups.push_back(key);
+        }
         exclusive = schemes[mode];
         fx::api->clear_composition(fx::session);
         queried = false;

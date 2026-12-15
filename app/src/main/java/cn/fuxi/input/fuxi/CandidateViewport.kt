@@ -12,3 +12,12 @@ internal fun revealWord(current:Int,viewport:Int,content:Int,left:Int,right:Int,
 }
 
 internal fun keepCandidates(resolving:Boolean,hasSnapshot:Boolean)=resolving && hasSnapshot
+
+internal fun candidateWords(single:Boolean,fixed:List<Segment>,result:Choices?):List<Segment> {
+    val words=result?.words.orEmpty().filter { it.scheme!="raw" }
+    if(!single) return words
+    val parts=fixed+result?.sentence.orEmpty()
+    if(parts.isEmpty() || parts.size==1 && fixed.isEmpty()) return words
+    val sentence=Segment(parts.joinToString("") { it.text },parts.joinToString("") { it.code },"whole")
+    return listOf(sentence)+words.filterNot { it.text==sentence.text && it.code==sentence.code }
+}

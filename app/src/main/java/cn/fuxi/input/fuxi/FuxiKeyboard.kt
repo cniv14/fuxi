@@ -61,6 +61,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         private set
     private var full=false
     private var numbers=false
+    private val groups=mutableListOf<String>()
+    private val cuts=mutableSetOf<Int>()
     private var pending=""
     private val fixed=mutableListOf<Segment>()
     private val composing get() = pending.isNotEmpty() || fixed.isNotEmpty()
@@ -98,13 +100,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         orientation=VERTICAL
         layoutDirection=LAYOUT_DIRECTION_LTR
         isClickable=true
-        setPadding(dp(4),dp(2),dp(4),dp(3))
+        setPadding(dp(4),dp(prefs.number("keyboard_top",2)),dp(4),dp(prefs.number("keyboard_bottom",3)))
         addView(header, LayoutParams(-1,-2))
         addView(rows,LayoutParams(-1,dp(236)))
     }
 
     fun start(info:EditorInfo) {
         finish()
+        setPadding(dp(4),dp(prefs.number("keyboard_top",2)),dp(4),dp(prefs.number("keyboard_bottom",3)))
         direct=!supports(info)
         privateField=info.imeOptions and 0x1000000 != 0
         numbers=info.inputType and InputType.TYPE_MASK_CLASS in listOf(
@@ -126,7 +129,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         header.removeAllViews()
         header.layoutParams=LayoutParams(-1,preview.reservedHeight)
         header.addView(preview,FrameLayout.LayoutParams(-1,-1))
-        header.addView(strip,FrameLayout.LayoutParams(-1,dp(52),Gravity.CENTER_VERTICAL))
+        header.addView(strip,FrameLayout.LayoutParams(-1,minOf(dp(52),preview.reservedHeight),Gravity.CENTER_VERTICAL))
         buildRows()
         refresh()
         if (!direct && selection.any { it.scheme!=null }) ime.lifecycleScope.launch {
@@ -141,6 +144,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         lookupJob?.cancel()
         deferredInput.clear()
         keys.forEach { it.cancel() }
+        groups.clear()
+        cuts.clear()
         pending=""
         fixed.clear()
         original=emptyList()
@@ -153,12 +158,15 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         previous=0
         edits=0
         panel=false
+        if(::preview.isInitialized) preview.hideBubble()
         header.removeAllViews()
         strip.removeAllViews()
     }
 
     private fun reset() {
         prior=emptyList()
+        groups.clear()
+        cuts.clear()
         pending=""
         fixed.clear()
         original=emptyList()
@@ -261,21 +269,39 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val code=pending
         val selected=selection
         val prefix=fixed.toList()
+        val prefixLength=prefix.sumOf { it.code.length }
+        val allKeys=groups.toList()
+        val options=allKeys.drop(prefixLength)
+        val boundaries=cuts.map { it-prefixLength }.filter { it>0 }.toSet()
         val learn=personal && prefs.flag("learn")
         val encoders=selected.map { it.encoder(prefs.number("english_case",4)) }
         lookupJob=ime.lifecycleScope.launch {
             val result=try {
                 withContext(Dispatchers.IO) {
-                    suspend fun decode(value:String):Choices {
-                        val raw=files.lookup(value,selected,prefs)
-                        return if(learn) profile.rank(encoders,value,raw) else raw
+                    suspend fun decode(value:String,options:List<String>):Choices {
+                        val raw=files.lookup(value,selected,prefs,options)
+                        val resolved=raw.sentence.joinToString("") { it.code }
+                        val query=if(resolved.length==value.length) resolved else value
+                        return if(learn) profile.rank(encoders,query,raw) else raw
                     }
-                    val base=if(index!=null) old ?: Choices(emptyList(),emptyList()) else decode(code)
+                    val base=if(index!=null) old ?: Choices(emptyList(),emptyList()) else {
+                        val blocks=splitRanges(code.length,boundaries).map { range ->
+                            val typed=code.substring(range)
+                            val found=decode(typed,options.drop(range.first).take(typed.length))
+                            val rest=typed.drop(found.sentence.sumOf { it.code.length })
+                            if(rest.isEmpty() || boundaries.isEmpty()) found
+                            else found.copy(sentence=found.sentence+Segment(rest,rest,"raw"))
+                        }
+                        if(blocks.size==1) blocks.first()
+                        else Choices(blocks.flatMap { it.sentence },blocks.first().words)
+                    }
                     val parts=prefix+base.sentence
                     val at=index ?: parts.lastIndex
                     val target=parts[at]
-                    val menu=if(target.code==code && index==null) base.words else decode(target.code).words
-                    val words=FuxiEngine.focusWords(parts,at,menu,prefs.student,prefs.flag("gpu",false))
+                    val offset=parts.take(at).sumOf { it.code.length }
+                    val targetKeys=allKeys.drop(offset).take(target.code.length)
+                    val menu=if(target.code.length==code.length && index==null) base.words else decode(target.code,targetKeys).words
+                    val words=FuxiEngine.focusWords(parts,at,menu,prefs.student,prefs.flag("gpu",false),targetKeys)
                     base.copy(words=words)
                 }
             } catch(e:CancellationException) { throw e }
@@ -286,6 +312,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(ticket!=serial) return@launch
             cancelFallback()
             waiting=false
+            if(index==null && options.any { it.length>1 }) {
+                val resolved=result.sentence.joinToString("") { it.code }
+                if(options.accepts(resolved)) pending=resolved+pending.drop(resolved.length)
+            }
             choices=result
             focus=index ?: (prefix.size+result.sentence.size-1)
             original=result.words
@@ -301,11 +331,15 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         lookup(index)
     }
 
+    private fun menuWords()=candidateWords(prefs.flag("candidate_single",false),fixed,choices)
+
     private fun pick(word:Segment) {
-        if(waiting || word !in choices?.words.orEmpty()) return
+        if(waiting || word !in menuWords()) return
+        if(word.scheme=="whole") { commit(); return }
         val parts=fixed+choices?.sentence.orEmpty()
         val raw=fixed.joinToString("") { it.code }+pending
-        val change=revise(parts,raw,focus,word) ?: return
+        val offset=parts.take(focus.coerceAtLeast(0)).sumOf { it.code.length }
+        val change=revise(parts,raw,focus,word,groups.drop(offset)) ?: return
         fixed.clear()
         fixed.addAll(change.confirmed)
         pending=change.pending
@@ -344,6 +378,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(raw) { prior=emptyList(); elapsed=0; edits=0; previous=0 }
         fixed.clear()
         original=emptyList()
+        groups.clear()
+        cuts.clear()
         pending=""
         refresh()
     }
@@ -372,9 +408,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun action(key: String) {
+        val groupKey=key.startsWith("letters:")
         val letter=key.length==1 && key[0] in 'a'..'z'
         if(letter && Bindings.blocked(key[0],wubiOnly,direct)) return
-        if (deferredInput.isNotEmpty() || (waiting && !(letter && pending.length<48) &&
+        if (deferredInput.isNotEmpty() || (waiting && !((letter || groupKey) && pending.length<48) &&
                 key !in listOf("⌫","Esc","↵","⇧"))) {
             deferredInput.add { action(key) }
             return
@@ -393,21 +430,58 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
         when {
             key=="nextPage" || key=="prevPage" -> {
-                val count=choices?.words?.count { it.scheme!="raw" } ?: 0
+                val count=menuWords().size
                 val last=(count-1).coerceAtLeast(0)/prefs.number("menu_rows",7)
                 page=(page+if(key=="nextPage") 1 else -1).coerceIn(0,last)
                 render()
             }
             key.startsWith("pick:") -> {
                 val n=key.drop(5).toIntOrNull() ?: return
-                if(n in 1..prefs.number("menu_rows",7)) choices?.words?.filter { it.scheme!="raw" }
-                    ?.getOrNull(page*prefs.number("menu_rows",7)+n-1)?.let(::pick)
+                if(n in 1..prefs.number("menu_rows",7)) menuWords()
+                    .getOrNull(page*prefs.number("menu_rows",7)+n-1)?.let(::pick)
+            }
+            key=="分词" -> {
+                if(pending.isEmpty()) return
+                val end=if(focus>=fixed.size) (fixed+choices?.sentence.orEmpty()).take(focus+1).sumOf { it.code.length }
+                    else groups.size
+                if(!cuts.add(end)) cuts.remove(end)
+                refresh()
+            }
+            key=="锁定" -> {
+                val locked=lockPrefix(choices?.sentence.orEmpty(),focus-fixed.size,pending) ?: return
+                fixed.addAll(locked.first)
+                pending=locked.second
+                refresh()
+            }
+            key=="qwerty" || key=="t9" -> {
+                val saved=CustomLayout.read(prefs.string("key_layout")).letters
+                val target=when {
+                    key=="t9" -> CustomLayout.nine.letters
+                    saved==CustomLayout.nine.letters -> CustomLayout.default.letters
+                    else -> saved
+                }
+                layout=layout.copy(letters=target)
+                numbers=false
+                buildRows()
+            }
+            groupKey -> {
+                val letters=key.drop(8).filter { it in 'a'..'z' && !Bindings.blocked(it,wubiOnly,direct) }
+                if(letters.isEmpty()) return
+                if(direct || shifted) {
+                    showGroup(letters,true)
+                    return
+                }
+                if(pending.length>=48) commit()
+                groups.add(letters)
+                pending+=letters.first()
+                refresh()
             }
             key.startsWith("code:") -> {
                 val value=key.drop(5)
                 if(direct) ime.commitText(value)
                 else if(value.isNotEmpty() && pending.length+value.length<=48 &&
                     value.none { Bindings.blocked(it,wubiOnly,false) }) {
+                    groups.addAll(value.map { it.toString() })
                     pending+=value
                     refresh()
                 }
@@ -421,6 +495,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             key in listOf("Left","Right","Up","Down") -> cursor(Direction.valueOf(key))
             key.length == 1 && key[0] in 'a'..'z' -> {
                 if (pending.length >= 48) commit()
+                groups.add(label(key))
                 pending += label(key)
                 shifted = false
                 refresh()
@@ -431,7 +506,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             }
             key == "⌫" -> {
                 when {
-                    pending.isNotEmpty() -> pending = pending.dropLast(1)
+                    cuts.remove(groups.size) -> Unit
+                    pending.isNotEmpty() -> {
+                        groups.removeAt(groups.lastIndex)
+                        pending = pending.dropLast(1)
+                    }
                     fixed.isNotEmpty() -> pending = fixed.removeAt(fixed.lastIndex).code
                     else -> { record(emptyList()); return ime.handleBackspaceDirectly() }
                 }
@@ -569,7 +648,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         // Retain the last complete frame until the current request wins.
         if(keepCandidates(waiting,preview.hasSnapshot)) return
         preview.render(fixed,pending,choices,page,focus,::pick,::edit,
-            { if(!waiting) { page=it; render() } },::reset)
+            { if(!waiting) { page=it; render() } },::reset,cuts)
     }
 
     private fun literal(value: String) {
@@ -582,8 +661,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
     }
 
-    fun showGroup(symbols: String) {
+    fun showGroup(symbols:String,letters:Boolean=false) {
         group = true
+        preview.hideBubble()
         preview.visibility=GONE
         strip.visibility=VISIBLE
         highlighted = null
@@ -593,9 +673,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         while(offset<symbols.length) {
             val end=symbols.offsetByCodePoints(offset,1)
             val symbol=punctuation(symbols.substring(offset,end),symbolsFull)
-            if(seen.add(symbol)) button(textButton(symbol,20f) {
+            if(seen.add(symbol)) button(textButton(if(letters) label(symbol) else symbol,20f) {
                 dismissGroup()
-                literal(symbol)
+                if(letters) action(symbol) else literal(symbol)
             })
             offset=end
         }
