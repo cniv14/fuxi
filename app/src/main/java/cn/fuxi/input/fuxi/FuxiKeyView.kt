@@ -58,7 +58,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             drag.move(dx, dy, board::cursor)
             if (drag.moved) removeCallbacks(hold)
         } else {
-            val next = key.swipe(dx, dy, d)
+            val next = key.swipe(dx,dy,d,board.upLevel,board.downLevel)
             if (next.isNotEmpty()) {
                 removeCallbacks(hold)
                 swipe = next
@@ -139,7 +139,7 @@ internal class KeyPainter(context:android.content.Context) {
             paint.color = if (bright) 0xff6ef5de.toInt() else Color.WHITE
             paint.textSize = size
             val tw = paint.measureText(text)
-            val available=(w-2*gap-if(key.cursor && w>52*d && x==cx) 32*d else 2*d).coerceAtLeast(d)
+            val available=(w-2*gap-if(key.cursor && key.caption.isEmpty() && w>52*d && x==cx) 32*d else 2*d).coerceAtLeast(d)
             if (tw>available) paint.textSize *= available/tw
             canvas.drawText(text, x, y - (paint.ascent() + paint.descent()) / 2, paint)
         }
@@ -152,7 +152,7 @@ internal class KeyPainter(context:android.content.Context) {
         }
         draw(upText, cx, .19f * h, hint, swipe == key.up && isPressed)
         draw(downText, cx, .81f * h, hint, swipe == key.down && isPressed)
-        if (key.cursor && w>52*d) {
+        if (key.cursor && key.caption.isEmpty() && w>52*d) {
             draw("←", gap + 11*d, cy, hint * 1.4f)
             draw("→", w - gap - 11*d, cy, hint * 1.4f)
         }

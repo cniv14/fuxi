@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-internal data class KeyRow(val keys:List<Key>, val inset:Float=0f)
+internal data class KeyRow(val keys:List<Key>, val inset:Float=0f,val weight:Float=1f)
 internal data class Position(val row:Int,val column:Int)
 internal data class Slot(val pos:Position,val left:Int,val top:Int,val right:Int,val bottom:Int) {
     val center get()=(left+right)/2f
@@ -14,8 +14,8 @@ internal data class Slot(val pos:Position,val left:Int,val top:Int,val right:Int
 internal data class KeyPage(val rows:List<KeyRow>) {
     init {
         require(rows.size in 1..7)
-        require(rows.all { it.keys.size in 1..14 && it.inset in 0f..3f &&
-            it.keys.all { k -> k.width in .5f..8f && k.main.isNotEmpty() } })
+        require(rows.all { it.keys.size in 1..14 && it.inset in 0f..3f && it.weight in .5f..3f &&
+            it.keys.all { k -> k.width in .5f..8f && k.before in 0f..4f && k.main.isNotEmpty() } })
     }
 
     operator fun get(pos:Position) = rows[pos.row].keys[pos.column]
@@ -26,21 +26,28 @@ internal data class KeyPage(val rows:List<KeyRow>) {
     }
 
     fun slots(width:Int,height:Int):List<Slot> = buildList {
+        val total=rows.sumOf { it.weight.toDouble() }
+        var y=0.0
         rows.forEachIndexed { r,row ->
-            val unit=width/(row.keys.sumOf { it.width.toDouble() }.toFloat()+2*row.inset)
+            val top=(height*y/total).roundToInt()
+            y+=row.weight
+            val bottom=(height*y/total).roundToInt()
+            val unit=width/(row.keys.sumOf { (it.width+it.before).toDouble() }.toFloat()+2*row.inset)
             var x=row.inset
             row.keys.forEachIndexed { c,key ->
+                x+=key.before
                 val left=(x*unit).roundToInt()
                 x+=key.width
-                add(Slot(Position(r,c),left,height*r/rows.size,(x*unit).roundToInt(),height*(r+1)/rows.size))
+                add(Slot(Position(r,c),left,top,(x*unit).roundToInt(),bottom))
             }
         }
     }
 
     fun snap(from:Position,x:Float,y:Float,width:Int,height:Int):Position {
-        val r=(y*rows.size/height.coerceAtLeast(1)).toInt().coerceIn(rows.indices)
+        val all=slots(width,height)
+        val r=all.firstOrNull { y<it.bottom }?.pos?.row ?: rows.lastIndex
         if(r!=from.row && rows[r].keys.size>=14) return from
-        val cells=slots(width,height).filter { it.pos.row==r }
+        val cells=all.filter { it.pos.row==r }
         val col=if(r==from.row) cells.minBy { kotlin.math.abs(it.center-x) }.pos.column
             else cells.count { it.center<x }
         return Position(r,col)
@@ -67,17 +74,18 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
             for(row in page.rows) {
                 val keys=JSONArray()
                 for(k in row.keys) keys.put(JSONObject().put("tap",k.main).put("width",k.width.toDouble())
-                    .put("caption",k.caption).put("up",k.up).put("down",k.down).put("hold",k.hold).put("group",k.more))
-                put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys))
+                    .put("caption",k.caption).put("up",k.up).put("down",k.down).put("hold",k.hold).put("group",k.more).put("before",k.before.toDouble()))
+                put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble()))
             }
         }
-        return JSONObject().put("letters",pack(letters)).put("numbers",pack(numbers)).toString()
+        return JSONObject().put("version",2).put("letters",pack(letters)).put("numbers",pack(numbers)).toString()
     }
     companion object {
         private fun initial(rows:List<List<Key>>)=KeyPage(rows.mapIndexed { i,keys ->
             KeyRow(keys,if(i==1) .5f else 0f)
         })
-        val default=CustomLayout(initial(FuxiLayout.rows),initial(FuxiLayout.numbers))
+        val default=CustomLayout(initial(FuxiLayout.rows),KeyPage(FuxiLayout.numbers.map { KeyRow(it) }))
+        val classic=CustomLayout(default.letters,initial(FuxiLayout.classicNumbers))
         fun read(value:String):CustomLayout {
             if(value.isEmpty()) return default
             return try {
@@ -90,11 +98,14 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
                         KeyRow(List(keys.length()) { c ->
                             val o=keys.getJSONObject(c)
                             Key(o.getString("tap"),o.optString("up"),o.optString("down"),
-                                o.getDouble("width").toFloat(),o.optString("group"),o.optString("caption"),o.optString("hold"))
-                        },row.optDouble("inset",0.0).toFloat())
+                                o.getDouble("width").toFloat(),o.optString("group"),o.optString("caption"),o.optString("hold"),
+                                o.optDouble("before",0.0).toFloat())
+                        },row.optDouble("inset",0.0).toFloat(),row.optDouble("weight",1.0).toFloat())
                     })
                 }
-                CustomLayout(page("letters"),page("numbers"))
+                val numbers=page("numbers")
+                val unchanged=root.optInt("version",1)==1 && numbers==classic.numbers
+                CustomLayout(page("letters"),if(unchanged) default.numbers else numbers)
             } catch(_:Exception) { default }
         }
     }
@@ -102,6 +113,7 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
 
 internal object Bindings {
     val categories=linkedMapOf(
+        "数字与标点" to "1234567890,.!?;:+-*/=@#%()".associate { it.toString() to it.toString() },
         "输入与候选" to linkedMapOf(" " to "空格","⌫" to "退格","↵" to "回车","⇧" to "Shift","Tab" to "Tab",
             "Esc" to "取消编码","nextPage" to "下一页","prevPage" to "上一页","，" to "逗号","。" to "句号"),
         "键盘与面板" to linkedMapOf("123" to "数字键盘","ABC" to "字母键盘","Emoji" to "表情","符号" to "符号",

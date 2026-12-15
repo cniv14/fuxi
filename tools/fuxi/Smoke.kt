@@ -140,6 +140,46 @@ fun main(args: Array<String>) = runBlocking {
         check(key.swipe(25f, 14f, 1f).isEmpty())
     }
     for (letter in 'a'..'z') check(all.getValue(letter.toString()).more.isNotEmpty())
+    val q=all.getValue("q")
+    for(density in listOf(1f,2f,3.5f)) {
+        check(q.swipe(0f,-6*density,density,9,1)=="1")
+        check(q.swipe(0f,6*density,density,9,1).isEmpty())
+        check(q.swipe(0f,6*density,density,1,9)=="!")
+        check(q.swipe(0f,-6*density,density,1,9).isEmpty())
+        check(q.swipe(0f,-21*density,density,1,1)=="1")
+        check(q.swipe(18*density,-6*density,density,9,9).isEmpty())
+    }
+    check(keepCandidates(true,true) && !keepCandidates(false,true) && !keepCandidates(true,false))
+    check(revealWord(100,320,680,230,370,false)==100)
+    check(revealWord(100,320,680,390,455,true)==135)
+    check(revealWord(230,320,680,60,112,false)==60)
+    check(revealWord(120,320,200,0,80,true)==0)
+    check(revealWord(0,320,640,100,530,true)==210)
+    check(revealWord(0,320,640,100,530,false)==100)
+    for(full in listOf(true,false)) {
+        for((half,wide) in listOf("," to "，","." to "。","?" to "？",";" to "；","'" to "＇","`" to "｀")) {
+            check(keyOutput(half,true,full)==wide && keyOutput(wide,false,full)==half)
+        }
+        check(keyOutput("a2",full,true)=="ａ２" && keyOutput("a2",full,false)=="a2")
+        check(keyOutput("😀",full,true)=="😀")
+    }
+    val numeric=layout.numbers
+    check(numeric.rows.map { row -> row.keys.map { it.main }.filter { it.singleOrNull()?.isDigit()==true }.joinToString("") }
+        ==listOf("123","456","789","0"))
+    val grid=numeric.slots(1080,800)
+    check(grid.filter { it.pos.column==2 }.all { it.center==540f })
+    val firstKey=numeric[top].copy(before=.75f)
+    val adjusted=numeric.replace(top,firstKey)
+    val weighted=adjusted.change(0,adjusted.rows.first().copy(weight=2f))
+    val geometry=weighted.slots(1080,800)
+    check(geometry.first().bottom==320 && geometry.first().left>0)
+    check(weighted.snap(top,20f,301f,1080,800).row==0 && weighted.snap(top,20f,321f,1080,800).row==1)
+    val personalized=layout.copy(numbers=weighted)
+    check(CustomLayout.read(personalized.encode())==personalized)
+    check(CustomLayout.read(CustomLayout.classic.encode())==CustomLayout.classic)
+    val oldFormat=org.json.JSONObject(CustomLayout.classic.encode()).apply { remove("version") }
+    check(CustomLayout.read(oldFormat.toString())==CustomLayout.default)
+    println("Stable viewport, independent swipes and punctuation, keypad, presets and migration OK")
     check(all.getValue("c").swipe(0f, 36f, 2f) == "Copy")
     check(all.getValue("123").swipe(2f, -36f, 2f) == "Tab")
     val directions = mutableListOf<Direction>()

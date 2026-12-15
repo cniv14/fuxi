@@ -10,7 +10,7 @@ import android.widget.*
 
 /** Browsing and insertion stay in the current panel until ABC is pressed. */
 internal class PalettePanel(context:Context, private val prefs:FuxiPrefs, private val emoji:Boolean,
-    private val personal:Boolean,private val insert:(String)->Unit,private val edit:(String)->Unit,
+    private val personal:Boolean,private val insert:(String)->Unit,private val symbol:(String)->String,private val edit:(String)->Unit,
     private val exit:()->Unit) : LinearLayout(context) {
     private val categories=if(emoji) linkedMapOf(
         "表情" to "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😚 😋 😛 😜 🤪 😎 🤩 🥳 😏 😒 😞 😔 😟 🥺 😢 😭 😤 😡 🤬 🤯 😳 🥵 🥶 😱 😰 🤗 🤔 🫡 🤭 🤫 🫠 😶 🙄 😬 🥱 😴 🤤 😵 🤒 🤢 😷 🤧 🤠 👻 💀 🤖 😺 😸 😹 😻 😿",
@@ -63,6 +63,12 @@ internal class PalettePanel(context:Context, private val prefs:FuxiPrefs, privat
         addView(bottom,LayoutParams(-1,dp(42)))
         drawGrid()
     }
+    fun refreshSymbols() {
+        if(emoji) return
+        val old=scroll.scrollY
+        drawGrid()
+        scroll.scrollTo(0,old)
+    }
     private fun drawGrid() {
         tabs.removeAllViews()
         val labels=if(personal) listOf("最近")+categories.keys else categories.keys
@@ -71,7 +77,8 @@ internal class PalettePanel(context:Context, private val prefs:FuxiPrefs, privat
             drawGrid()
         },LayoutParams(dp(55),-1).apply { setMargins(dp(2),dp(2),dp(2),dp(2)) })
         grid.removeAllViews()
-        val entries=categories[current]?.split(" ")?.distinct() ?: recents()
+        val values=categories[current]?.split(" ") ?: recents()
+        val entries=if(emoji) values else values.map(symbol).distinct()
         if(entries.isEmpty()) grid.addView(key("用过的内容会显示在这里",14) {},GridLayout.LayoutParams().apply {
             columnSpec=GridLayout.spec(0,8,1f); width=0; height=dp(60)
         })

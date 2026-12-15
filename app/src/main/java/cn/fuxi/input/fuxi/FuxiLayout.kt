@@ -5,7 +5,7 @@ import kotlin.math.abs
 internal data class Key(
     val main: String, val up: String = "", val down: String = "",
     val width: Float = 1f, val more: String = "",
-    val caption:String = "", val hold:String = ""
+    val caption:String = "", val hold:String = "", val before:Float=0f
 ) {
     val cursor get()=main==" " && up=="↑" && down=="↓"
     fun withTap(action:String)=when {
@@ -13,8 +13,10 @@ internal data class Key(
         cursor -> copy(main=action,up="",down="")
         else -> copy(main=action)
     }
-    fun swipe(dx: Float, dy: Float, density: Float): String {
-        if (abs(dy) < 13 * density || abs(dy) <= abs(dx) * .75f) return ""
+    fun swipe(dx:Float,dy:Float,density:Float,upLevel:Int=5,downLevel:Int=5):String {
+        val level=if(dy<0) upLevel else downLevel
+        val threshold=13+2*(5-level.coerceIn(1,9))
+        if (abs(dy) < threshold * density || abs(dy) <= abs(dx) * .75f) return ""
         return if (dy < 0) up else down
     }
 }
@@ -43,10 +45,20 @@ internal object FuxiLayout {
             Key("↵", width = 1.5f))
     )
 
-    val numbers = listOf("1234567890", "@#￥%&-+()", "*\"'：；！？").mapIndexed { i, row ->
+    val classicNumbers = listOf("1234567890", "@#￥%&-+()", "*\"'：；！？").mapIndexed { i, row ->
         val symbols = row.map { Key(it.toString()) }
         if (i == 2) symbols + Key("⌫", "Esc", width = 1.5f) else symbols
     } + listOf(rows.last().map { if (it.main == "123") it.copy(main = "ABC") else it })
+
+    private fun numberRow(left:Key,digits:String,right:Key)=
+        listOf(left)+digits.map { Key(it.toString(),width=1.4f) }+right
+    val numbers=listOf(
+        numberRow(Key("+","%","="),"123",Key("⌫","Esc")),
+        numberRow(Key("-","×","÷"),"456",Key("符号")),
+        numberRow(Key("/",":","@"),"789",Key(" ","↑","↓",caption="空格")),
+        listOf(Key("ABC"),Key("*",width=1.4f),Key("0",width=1.4f),
+            Key(".",",","?",1.4f),Key("↵"))
+    )
 }
 
 internal enum class Direction { Left, Right, Up, Down }

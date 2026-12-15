@@ -4,10 +4,10 @@ import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.widget.*
 
-/** Keep both rows in the input view. Some IME windows never attach a candidates view. */
 internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val interactive:Boolean=false) : LinearLayout(context) {
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
@@ -18,25 +18,25 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val codeSize=p.number("code_size",11)
     private val textSize=p.number("text_size",18)
     private val menuSize=p.number("menu_size",18)
-    private val pad=dp(p.number("gap",4)/2+3)
+    private val pad=dp(p.number("gap",4)/2+2)
     private val hints=p.flag("show_tips",true)
-    private val scale=resources.configuration.fontScale
-    val menuHeight=dp(maxOf(44,((menuSize*1.25f+if(hints) 14 else 0)*scale+5).toInt()))
-    val sentence=LinearLayout(context).apply {
-        gravity=Gravity.CENTER_VERTICAL
-        background=bg(0)
-        minimumHeight=dp(40)
-        setPadding(dp(3),dp(2),0,dp(2))
-    }
-    private val menu=LinearLayout(context).apply {
-        gravity=Gravity.CENTER_VERTICAL
-        background=bg(1)
-    }
-    init {
-        orientation=VERTICAL
-        addView(sentence,LayoutParams(-1,-2))
-        addView(menu,LayoutParams(-1,menuHeight))
-    }
+    private val codes=p.flag("show_code")
+    private val max=p.number("menu_rows",7)
+    private val tintWords=p.flag("color_text")
+    private val upper=WordStrip(context)
+    private val lower=WordStrip(context)
+    private val close=label("×",22,2).apply { contentDescription="取消输入" }
+    private val back=label("‹",21,4).apply { contentDescription="上一页" }
+    private val next=label("›",21,4).apply { contentDescription="下一页" }
+    private var previousParts=emptyList<Segment>()
+    private var previousTail=""
+    private var previousFocus=-1
+    private var previousPage=-1
+    private var previousTarget:Segment?=null
+    private var previousWords=emptyList<Segment>()
+    private var previousTip=""
+    val hasSnapshot get()=previousPage>=0
+
     private fun label(value:String,size:Int,ink:Int,font:String="menu_font")=TextView(context).apply {
         text=value
         textSize=size.toFloat()
@@ -46,83 +46,181 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         includeFontPadding=false
         setTextColor(p.color(ink))
     }
+    // Keep exactly the same two rows for raw, converted and idle states.
+    private fun lineHeight(size:Int,font:String):Int {
+        val sample=label("国Ag",size,2,font)
+        sample.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.UNSPECIFIED)
+        return sample.measuredHeight
+    }
+    private val extra=2*dp(p.number("candidate_inset",2).coerceIn(0,8))
+    private val sentenceHeight=maxOf(dp(32),lineHeight(textSize,"text_font")+
+        (if(codes) lineHeight(codeSize,"code_font") else 0)+extra,
+        lineHeight(codeSize.coerceAtLeast(14),"code_font")+extra)
+    private val menuHeight=maxOf(dp(32),lineHeight(menuSize,"menu_font")+
+        (if(hints) lineHeight(10,"code_font") else 0)+extra)
+    val reservedHeight=sentenceHeight+menuHeight
+
+    init {
+        orientation=VERTICAL
+        addView(LinearLayout(context).apply {
+            background=bg(0)
+            addView(upper,LayoutParams(0,-1,1f))
+            addView(close,LayoutParams(dp(38),-1))
+        },LayoutParams(-1,sentenceHeight))
+        addView(LinearLayout(context).apply {
+            background=bg(1)
+            addView(back,LayoutParams(dp(32),-1))
+            addView(lower,LayoutParams(0,-1,1f))
+            addView(next,LayoutParams(dp(32),-1))
+        },LayoutParams(-1,menuHeight))
+    }
     private fun View.tap(action:()->Unit) {
         setOnClickListener {
             if(interactive && p.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             action()
         }
     }
-    private fun scroller(parent:LinearLayout,end:Boolean=false):LinearLayout {
-        val line=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
-        val scroll=HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled=false
-            addView(line,FrameLayout.LayoutParams(-2,if(end) -2 else -1))
-            if(end) post { fullScroll(View.FOCUS_RIGHT) }
-        }
-        parent.addView(scroll,LayoutParams(0,if(end) -2 else -1,1f))
-        return line
-    }
     private fun cell()=LinearLayout(context).apply {
         orientation=VERTICAL
         gravity=Gravity.CENTER
         setPadding(pad,0,pad,0)
     }
+
+    fun resetPosition() {
+        if(!hasSnapshot) return
+        previousParts=emptyList()
+        previousFocus=-1
+        previousPage=-1
+        previousTail=""
+        previousTarget=null
+        previousWords=emptyList()
+        previousTip=""
+        upper.reset()
+        lower.reset()
+    }
+
     fun render(fixed:List<Segment>,pending:String,result:Choices?,page:Int=0,focus:Int=-1,
                pick:(Segment)->Unit={},edit:(Int)->Unit={},turn:(Int)->Unit={},cancel:()->Unit={}) {
-        sentence.removeAllViews()
-        menu.removeAllViews()
-        val line=scroller(sentence,true)
         val converted=result?.sentence.orEmpty()
         val parts=fixed+converted
-        parts.forEachIndexed { i,word ->
-            val active=i==(if(focus>=0) focus else parts.lastIndex)
-            val tint=if(!p.flag("color_text")) 2 else when(word.scheme) {
-                "wubi86" -> 5
-                "english" -> 7
-                "raw" -> 8
-                else -> 6
-            }
-            val block=cell().apply {
-                if(active) background=bg(3)
-                if(p.flag("show_code") && word.scheme!="raw")
-                    addView(label(word.code,codeSize,4,"code_font"))
-                addView(label(word.text,textSize,tint,"text_font"))
-                tap { edit(i) }
-            }
-            line.addView(block,LayoutParams(-2,-2))
-        }
-        if(focus>=0 && focus<parts.lastIndex) {
-            val target=line.getChildAt(focus)
-            line.post { target?.let { (line.parent as? HorizontalScrollView)?.scrollTo(it.left,0) } }
-        }
         val tail=pending.drop(converted.sumOf { it.code.length })
-        if(tail.isNotEmpty()) line.addView(label(tail+"│",codeSize.coerceAtLeast(14),4,"code_font"))
-        sentence.addView(label("×",22,2).apply {
-            contentDescription="取消输入"
-            tap(cancel)
-        },LayoutParams(dp(40),dp(40)))
-        val max=p.number("menu_rows",7)
+        val at=if(focus>=0) focus else parts.lastIndex
+        val target=parts.getOrNull(at)
+        if(parts!=previousParts || tail!=previousTail || at!=previousFocus) {
+            val common=parts.indices.firstOrNull { i ->
+                previousParts.getOrNull(i)!=parts[i] || (i==at)!=(i==previousFocus)
+            } ?: parts.size
+            val line=upper.line
+            if(line.childCount>common) line.removeViews(common,line.childCount-common)
+            for(i in common until parts.size) {
+                val word=parts[i]
+                val tint=if(!tintWords) 2 else when(word.scheme) {
+                    "wubi86" -> 5
+                    "english" -> 7
+                    "raw" -> 8
+                    else -> 6
+                }
+                val block=cell().apply {
+                    if(i==at) background=bg(3)
+                    if(codes && word.scheme!="raw") addView(label(word.code,codeSize,4,"code_font"))
+                    addView(label(word.text,textSize,tint,"text_font"))
+                    tap { edit(i) }
+                }
+                line.addView(block,LayoutParams(-2,-1))
+            }
+            if(tail.isNotEmpty()) line.addView(label(tail+"│",codeSize.coerceAtLeast(14),4,"code_font"),
+                LayoutParams(-2,-1))
+            val follow=at==parts.lastIndex
+            upper.reveal(if(follow) line.childCount-1 else at,follow)
+        }
+        close.tap(cancel)
         val words=result?.words.orEmpty().filter { it.scheme!="raw" }
-        fun arrow(next:Int) {
-            menu.addView(label(if(next>page) "›" else "‹",21,4).apply {
-                contentDescription=if(next>page) "下一页" else "上一页"
-                tap { turn(next) }
-            },LayoutParams(dp(32),-1))
+        val visible=words.drop(page*max).take(max)
+        val tip=when {
+            words.isNotEmpty() -> ""
+            result!=null && pending.isNotEmpty() -> "  回车输入原码"
+            pending.isEmpty() && fixed.isNotEmpty() -> "  空格提交整句"
+            else -> ""
         }
-        if(page>0) arrow(page-1)
-        val cells=scroller(menu)
-        words.drop(page*max).take(max).forEachIndexed { i,word ->
-            cells.addView(cell().apply {
-                minimumWidth=dp(38)
-                if(i==0 && page==0) background=bg(3)
-                if(hints) addView(label(word.code,10,4,"code_font"))
-                addView(label(word.text,menuSize,2))
-                tap { pick(word) }
-            },LayoutParams(-2,-1))
+        back.visibility=if(page>0) VISIBLE else GONE
+        next.visibility=if((page+1)*max<words.size) VISIBLE else GONE
+        back.tap { turn(page-1) }
+        next.tap { turn(page+1) }
+        val resetMenu=page!=previousPage || at!=previousFocus || target!=previousTarget
+        if(resetMenu || visible!=previousWords || tip!=previousTip) {
+            val cells=lower.line
+            cells.removeAllViews()
+            visible.forEachIndexed { i,word ->
+                cells.addView(cell().apply {
+                    minimumWidth=dp(36)
+                    if(i==0 && page==0) background=bg(3)
+                    if(hints) addView(label(word.code,10,4,"code_font"))
+                    addView(label(word.text,menuSize,2))
+                    tap { pick(word) }
+                },LayoutParams(-2,-1))
+            }
+            if(tip.isNotEmpty()) cells.addView(label(tip,13,8),LayoutParams(-2,-1))
+            if(resetMenu) lower.reveal(0,false)
         }
-        if(words.isEmpty() && result!=null && pending.isNotEmpty())
-            cells.addView(label("  回车输入原码",13,8))
-        if(pending.isEmpty() && fixed.isNotEmpty() && words.isEmpty()) cells.addView(label("  空格提交整句",13,4))
-        if((page+1)*max<words.size) arrow(page+1)
+        previousParts=parts
+        previousTail=tail
+        previousFocus=at
+        previousTarget=target
+        previousPage=page
+        previousWords=visible
+        previousTip=tip
+    }
+}
+
+/** Resolve one anchor after measurement, before drawing. Never post a second scroll. */
+private class WordStrip(context:Context):HorizontalScrollView(context) {
+    val line=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
+    private var anchor=-1
+    private var followTail=false
+    private var touching=false
+    private var allowFling=false
+    override fun fling(velocityX:Int) {
+        allowFling=true
+        super.fling(velocityX)
+    }
+    override fun computeScroll() {
+        // A previous fling must not move a newly anchored sentence or page.
+        if(allowFling) super.computeScroll()
+    }
+    init {
+        isHorizontalScrollBarEnabled=false
+        isSmoothScrollingEnabled=false
+        overScrollMode=OVER_SCROLL_NEVER
+        addView(line,FrameLayout.LayoutParams(-2,-1))
+    }
+    fun reset() {
+        touching=false
+        allowFling=false
+        anchor=-1
+        line.removeAllViews()
+        scrollTo(0,0)
+    }
+    fun reveal(index:Int,tail:Boolean) {
+        if(touching) return
+        allowFling=false
+        anchor=index
+        followTail=tail
+        requestLayout()
+    }
+    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        when(event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { touching=true; anchor=-1 }
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> touching=false
+        }
+        return super.dispatchTouchEvent(event)
+    }
+    override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
+        super.onLayout(changed,l,t,r,b)
+        val index=anchor
+        anchor=-1
+        if(index<0 || touching || width==0) return
+        val cell=line.getChildAt(index) ?: return
+        val x=revealWord(scrollX,width,line.width,cell.left,cell.right,followTail)
+        if(x!=scrollX) scrollTo(x,0)
     }
 }

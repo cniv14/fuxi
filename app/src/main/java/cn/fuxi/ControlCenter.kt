@@ -56,7 +56,7 @@ class ControlCenter : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)
-        page=state?.getInt("page") ?: if(intent.getIntExtra("page",-1)==-1 && !p.flag("guide_v3",false)) 8
+        page=state?.getInt("page") ?: if(intent.getIntExtra("page",-1)==-1 && !p.flag("guide_v4",false)) 8
             else intent.getIntExtra("page",-1).coerceIn(-1,7)
         action=state?.getString("action") ?: ""
         token=state?.getString("importId") ?: ""
@@ -75,7 +75,7 @@ class ControlCenter : ComponentActivity() {
             v.setPadding(edge.left,edge.top,edge.right,edge.bottom)
             ins
         }
-        onBackPressedDispatcher.addCallback(this) { when(page) { -1 -> finish(); 8 -> closeGuide(); in 9..11 -> go(page-1); else -> go(-1) } }
+        onBackPressedDispatcher.addCallback(this) { when(page) { -1 -> finish(); 8 -> closeGuide(); in 9..12 -> go(page-1); else -> go(-1) } }
         show()
     }
     override fun onResume() {
@@ -212,7 +212,7 @@ class ControlCenter : ComponentActivity() {
             5 -> samples()
             6 -> models()
             7 -> english()
-            in 8..11 -> guide(page-8)
+            in 8..12 -> guide(page-8)
             else -> home()
         }
         scroll.post { scroll.scrollTo(0,y) }
@@ -233,8 +233,8 @@ class ControlCenter : ComponentActivity() {
             }
         }
         card {
-            item("自定义键盘","拖动对齐 · 增删按键 · 绑定功能和 Rime 方案") { openEditor() }
-            item("使用引导","启用、选方案、试打和键盘手势") { go(8) }
+            item("自定义键盘","保存预设 · 拖动对齐 · 绑定功能和 Rime 方案") { openEditor() }
+            item("使用引导","启用、选方案、试打、手势和键盘预设") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
             note("上滑或下滑输入键帽上的符号，长按选同类标点。按住空格向四个方向滑动可移动光标。")
         }
@@ -455,9 +455,15 @@ class ControlCenter : ComponentActivity() {
             }
             card("布局") {
                 slider("每页候选数","menu_rows",3,12,7)
+                slider("候选上下留白（dp）","candidate_inset",0,8,2)
                 slider("词组间距","gap",0,60,4)
                 slider("圆角","radius",0,40,9)
                 slider("键区高度","height",180,340,236)
+            }
+            card("按键手势") {
+                note("数值越大，滑动越短就能触发。默认 5，空格移动光标的距离不变。")
+                slider("上滑灵敏度","swipe_up",1,9,5)
+                slider("下滑灵敏度","swipe_down",1,9,5)
                 toggle("按键与选词振动","haptics")
             }
         }
@@ -645,17 +651,17 @@ class ControlCenter : ComponentActivity() {
     private fun openEditor() = startActivity(Intent(this,KeyboardEditor::class.java))
 
     private fun closeGuide() {
-        p.set("guide_v3",true)
+        p.set("guide_v4",true)
         go(-1)
     }
     private fun guide(step:Int) {
-        val headings=listOf("启用伏羲输入法","挑选输入方案","试试分词选字","熟悉键盘手势")
+        val headings=listOf("启用伏羲输入法","挑选输入方案","试试分词选字","熟悉键盘手势","定制你的键盘")
         body.line(2) {
-            put(label("使用引导    ${step+1} / 4",15,accent,true),0,1f)
+            put(label("使用引导    ${step+1} / ${headings.size}",15,accent,true),0,1f)
             put(chip("  跳过  ") { closeGuide() })
         }
         body.line(12) {
-            for(i in 0 until 4) put(View(this@ControlCenter).apply {
+            for(i in headings.indices) put(View(this@ControlCenter).apply {
                 background=tile(if(i<=step) accent else 0xffd6e3e1.toInt())
                 minimumHeight=dp(4)
             },if(i==0) 0 else 5,1f)
@@ -666,7 +672,7 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(48),dp(48)))
                 put(label(headings[step],22,Color.WHITE,true),12,1f)
             }
-            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。","轻点、滑动和长按都有不同用法。")[step],14,0xffbcf2e5.toInt()),14)
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。","调节上下滑距离，试试标点全半角。","数字页、字母页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
         }
         when(step) {
             0 -> {
@@ -706,7 +712,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("默认跟随最后一个词。点前面的编码可以改词。空格上屏整句，回车输入原码。")
+                    note("上下两行高度固定，候选跟随最后一个词。点前面的编码可以改词。空格上屏整句，回车输入原码。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -714,11 +720,22 @@ class ControlCenter : ComponentActivity() {
                 }
             }
             3 -> card {
-                button("自定义键盘") { openEditor() }
-                note("拖动按键自动对齐。轻点按键可以设置上滑、下滑和长按功能，或一键切换 Rime 方案。")
+                line {
+                    for((drawable,text) in listOf(R.drawable.fuxi_xiantian to "先天 · 半角  , !",R.drawable.fuxi_houtian to "后天 · 全角  ，！")) {
+                        put(label(text,14,accent,true).apply {
+                            val icon=getDrawable(drawable)
+                            icon?.setBounds(0,0,dp(28),dp(28))
+                            setCompoundDrawables(icon,null,null,null)
+                            compoundDrawablePadding=dp(6)
+                        },0,1f)
+                    }
+                }
+                note("点按或长按伏羲图标切换标点。A / Ａ 单独切换字母和数字。换方案不影响符号。")
+                slider("上滑灵敏度","swipe_up",1,9,5)
+                slider("下滑灵敏度","swipe_down",1,9,5)
+                note("越大越灵敏。之后可到「字体与布局」调整。")
                 for((title,hint) in listOf(
                     "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
-                    "标点全半角" to "长按工具栏的伏羲图标，切换 ，。 和 , . 。轻点切换字母和数字的宽度。",
                     "移动光标" to "按住空格向左、右、上、下滑动可以连续移动。",
                     "表情与符号" to "上滑句号打开 Emoji，上滑逗号打开符号。点 ABC 返回。",
                     "切换方案" to "点工具栏 ↻ 重新勾选。所有方案共用模型排序设置。"
@@ -727,10 +744,25 @@ class ControlCenter : ComponentActivity() {
                     note(hint)
                 }
             }
+            4 -> {
+                card("数字键盘") {
+                    note("点 123 打开数字页。中间是九宫格，0 在底部，左侧是运算符，右侧有退格、符号、空格和回车。")
+                    put(EditText(this@ControlCenter).apply {
+                        inputType=android.text.InputType.TYPE_CLASS_NUMBER
+                        hint="点这里试试数字键盘"
+                        setSingleLine()
+                    },8)
+                }
+                card("制作预设") {
+                    note("选中按键后可拖动、复制或修改功能。向下滚动可调整键宽、行高和留白。")
+                    note("点「预设」把当前两页另存为一个名字。载入后可继续编辑，点右上角「保存」应用到键盘。")
+                    button("打开自定义键盘",true) { openEditor() }
+                }
+            }
         }
         body.line(18) {
             if(step>0) button("上一步") { go(page-1) }
-            button(if(step==3) "开始使用" else "下一步",true) { if(step==3) closeGuide() else go(page+1) }
+            button(if(step==headings.lastIndex) "开始使用" else "下一步",true) { if(step==headings.lastIndex) closeGuide() else go(page+1) }
         }
     }
     private fun encoderLabel(id:String)=when(id) {

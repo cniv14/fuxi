@@ -143,6 +143,62 @@ class KeyboardEditor : ComponentActivity() {
         applyPage(KeyPage(rows),Position(r,minOf(pos.column,rows[r].keys.lastIndex)))
     }
 
+    private val presets by lazy { getSharedPreferences("keyboard_presets",MODE_PRIVATE) }
+
+    private fun loadPreset(layout:CustomLayout) {
+        if(layout!=draft) {
+            if(undo.size==50) undo.removeFirst()
+            undo.addLast(Snapshot(draft,numeric,pos))
+            draft=layout
+        }
+        pos=Position(0,0)
+        render()
+        scroll.scrollTo(0,0)
+        message("已载入预览，点击保存后使用")
+    }
+
+    private fun presetMenu() {
+        val names=presets.all.keys.sorted()
+        val labels=listOf("＋  将当前两页另存为预设","默认布局 · 九宫格数字","经典布局 · 横排数字")+names.map { "我的预设  ·  $it" }
+        choose("键盘预设",labels) { i ->
+            when(i) {
+                0 -> input("保存字母页与数字页","",28) {
+                    val name=it.trim()
+                    require(name.isNotEmpty()) { "请输入预设名称" }
+                    fun saveCopy() {
+                        presets.edit().putString(name,draft.encode()).apply()
+                        message("已保存预设「$name」")
+                    }
+                    if(presets.contains(name)) confirm("覆盖预设「$name」？") { saveCopy() } else saveCopy()
+                }
+                1 -> loadPreset(CustomLayout.default)
+                2 -> loadPreset(CustomLayout.classic)
+                else -> {
+                    val name=names[i-3]
+                    val value=presets.getString(name,null) ?: return@choose
+                    choose(name,listOf("载入并编辑","用当前布局覆盖","重命名","删除预设")) { action ->
+                        when(action) {
+                            0 -> loadPreset(CustomLayout.read(value))
+                            1 -> confirm("用当前两页覆盖「$name」？") {
+                                presets.edit().putString(name,draft.encode()).apply()
+                                message("已更新预设")
+                            }
+                            2 -> input("重命名预设",name,28) { raw ->
+                                val newName=raw.trim()
+                                require(newName.isNotEmpty()) { "请输入预设名称" }
+                                require(name==newName || !presets.contains(newName)) { "名称已存在" }
+                                presets.edit().remove(name).putString(newName,value).apply()
+                            }
+                            3 -> confirm("删除「$name」？不会改变正在使用的键盘。") {
+                                presets.edit().remove(name).apply()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun render() {
         preview.invalidate()
         tabs.removeAllViews()
@@ -150,6 +206,7 @@ class KeyboardEditor : ComponentActivity() {
             for(n in listOf(false,true)) button(if(n) "数字页" else "字母页",numeric==n) {
                 if(numeric!=n) { numeric=n; pos=Position(0,0); render(); scroll.scrollTo(0,0) }
             }
+            button("预设") { presetMenu() }
             button("撤销") {
                 val last=undo.removeLastOrNull() ?: return@button message("还没有修改")
                 draft=last.draft
@@ -169,6 +226,25 @@ class KeyboardEditor : ComponentActivity() {
                 button("＋ 按键") { add(false) }
                 button("＋ 新行") { add(true) }
                 button("删除键") { removeKey() }
+            }
+            line {
+                button("复制键") {
+                    if(row.keys.size>=14) return@button message("每行最多 14 个键")
+                    val next=pos.copy(column=pos.column+1)
+                    val copy=key
+                    applyPage(page.change(pos.row,row.copy(keys=row.keys.toMutableList().apply {
+                        add(next.column,copy)
+                    })),next)
+                }
+                fun moveRow(delta:Int) {
+                    val dest=pos.row+delta
+                    if(dest !in page.rows.indices) return
+                    val reordered=page.rows.toMutableList()
+                    reordered.add(dest,reordered.removeAt(pos.row))
+                    applyPage(KeyPage(reordered),pos.copy(row=dest))
+                }
+                button("整行上移") { moveRow(-1) }
+                button("整行下移") { moveRow(1) }
             }
             fun option(title:String,value:String,click:()->Unit) {
                 line {
@@ -216,6 +292,8 @@ class KeyboardEditor : ComponentActivity() {
                 }
             }
             stepper("按键宽度",key.width,.5f,8f) { update(key.copy(width=it)) }
+            stepper("键前留白",key.before,0f,4f) { update(key.copy(before=it)) }
+            stepper("本行高度",row.weight,.5f,3f) { applyPage(page.change(pos.row,row.copy(weight=it))) }
             stepper("整行两侧留白",row.inset,0f,3f) { applyPage(page.change(pos.row,row.copy(inset=it))) }
             line {
                 button("恢复本页默认布局") {
@@ -294,6 +372,7 @@ class KeyboardEditor : ComponentActivity() {
             strokeWidth=dp(2).toFloat()
         }
         private val caption=prefs.chosen(modes).caption()
+        private fun face(binding:String)=punctuation(Bindings.face(binding,titles),prefs.flag("symbols_full",false))
         private var from:Position?=null
         private var target:Position?=null
         private var x0=0f
@@ -315,10 +394,10 @@ class KeyboardEditor : ComponentActivity() {
                 val w=cell.right-cell.left
                 val h=cell.bottom-cell.top
                 val highlight=cell.pos==selected
-                val text=k.caption.ifEmpty { if(k.main==" ") caption else Bindings.face(k.main,titles) }
+                val text=k.caption.ifEmpty { if(k.main==" ") caption else face(k.main) }
                 canvas.save()
                 canvas.translate(cell.left.toFloat(),cell.top.toFloat())
-                painter.drawKey(canvas,k,text,Bindings.face(k.up,titles),Bindings.face(k.down,titles),w,h,highlight)
+                painter.drawKey(canvas,k,text,face(k.up),face(k.down),w,h,highlight)
                 if(highlight) {
                     val pad=dp(2).toFloat()
                     canvas.drawRoundRect(pad,pad,w-pad,h-pad,4*pad,4*pad,border)
