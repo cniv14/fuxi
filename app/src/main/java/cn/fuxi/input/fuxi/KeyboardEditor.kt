@@ -1,0 +1,366 @@
+package cn.fuxi.input.fuxi
+
+import android.app.AlertDialog
+import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.InputFilter
+import android.text.TextUtils
+import android.view.*
+import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import kotlin.math.abs
+
+class KeyboardEditor : ComponentActivity() {
+    private val prefs by lazy { FuxiPrefs(this) }
+    private val modes by lazy { FuxiFiles(this).modes() }
+    private val titles by lazy { modes.associate { it.key to it.label } }
+    private val saved by lazy { CustomLayout.read(prefs.string("key_layout")) }
+    private var draft=CustomLayout.default
+    private var numeric=false
+    private var pos=Position(0,0)
+    private val page get()=if(numeric) draft.numbers else draft.letters
+    private val key get()=page[pos]
+    private data class Snapshot(val draft:CustomLayout,val numeric:Boolean,val pos:Position)
+    private val undo=ArrayDeque<Snapshot>()
+    private val ink=0xff153037.toInt()
+    private val accent=0xff007067.toInt()
+    private val pale=0xffddf3ed.toInt()
+    private lateinit var preview:Preview
+    private lateinit var details:LinearLayout
+    private lateinit var tabs:LinearLayout
+    private lateinit var scroll:ScrollView
+    private fun dp(x:Int)=(resources.displayMetrics.density*x+.5f).toInt()
+    private fun tile(tint:Int)=GradientDrawable().apply { setColor(tint); cornerRadius=dp(12).toFloat() }
+    private fun column()=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+    private fun label(s:String,size:Int=15,color:Int=ink)=TextView(this).apply {
+        text=s
+        textSize=size.toFloat()
+        setTextColor(color)
+        gravity=Gravity.CENTER_VERTICAL
+        setSingleLine()
+        ellipsize=TextUtils.TruncateAt.END
+    }
+    private fun LinearLayout.line(block:LinearLayout.()->Unit) {
+        addView(LinearLayout(this@KeyboardEditor).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            block()
+        },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(5) })
+    }
+    private fun LinearLayout.cell(v:View,weight:Float=1f) {
+        addView(v,LinearLayout.LayoutParams(0,dp(44),weight).apply { setMargins(dp(2),0,dp(2),0) })
+    }
+    private fun LinearLayout.button(name:String,active:Boolean=false,click:()->Unit) {
+        cell(label(name,14,if(active) Color.WHITE else accent).apply {
+            background=tile(if(active) accent else pale)
+            gravity=Gravity.CENTER
+            typeface=Typeface.DEFAULT_BOLD
+            setOnClickListener { click() }
+        })
+    }
+    private fun message(s:String)=Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
+
+    override fun onCreate(savedInstanceState:Bundle?) {
+        val state=savedInstanceState
+        super.onCreate(state)
+        draft=state?.getString("draft")?.let(CustomLayout::read) ?: saved
+        numeric=state?.getBoolean("numbers") ?: false
+        if(state!=null) pos=Position(state.getInt("row"),state.getInt("column"))
+        val root=column()
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v,ins ->
+            val edges=ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(edges.left+dp(10),edges.top+dp(6),edges.right+dp(10),edges.bottom)
+            ins
+        }
+        root.line {
+            button("返回") { exitEditor() }
+            cell(label("自定义键盘",19).apply { typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.CENTER },2.6f)
+            button("保存",true) {
+                prefs.set("key_layout",draft.encode())
+                message("已保存，下次打开键盘时生效")
+                finish()
+            }
+        }
+        tabs=column()
+        root.addView(tabs)
+        preview=Preview()
+        root.addView(preview,LinearLayout.LayoutParams(-1,dp((resources.configuration.screenHeightDp*0.32f).toInt().coerceIn(108,260))))
+        details=column().apply { setPadding(dp(5),dp(6),dp(5),dp(16)) }
+        scroll=ScrollView(this).apply { addView(details) }
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        setContentView(root)
+        onBackPressedDispatcher.addCallback(this) { exitEditor() }
+        render()
+    }
+    override fun onSaveInstanceState(outState:Bundle) {
+        outState.putString("draft",draft.encode())
+        outState.putBoolean("numbers",numeric)
+        outState.putInt("row",pos.row)
+        outState.putInt("column",pos.column)
+        super.onSaveInstanceState(outState)
+    }
+    private fun confirm(title:String,action:()->Unit) {
+        AlertDialog.Builder(this).setTitle(title).setNegativeButton("取消",null)
+            .setPositiveButton("确定") { _,_ -> action() }.show()
+    }
+    private fun exitEditor() {
+        if(saved==draft) finish() else confirm("放弃未保存的修改？") { finish() }
+    }
+    private fun applyPage(value:KeyPage,selected:Position=pos) {
+        if(value!=page) {
+            if(undo.size==50) undo.removeFirst()
+            undo.addLast(Snapshot(draft,numeric,pos))
+            draft=if(numeric) draft.copy(numbers=value) else draft.copy(letters=value)
+        }
+        pos=selected
+        render()
+    }
+    private fun update(k:Key)=applyPage(page.replace(pos,k))
+    private fun add(newRow:Boolean) {
+        val r=pos.row
+        val row=page.rows[r]
+        if(newRow && page.rows.size==7) return message("最多 7 行")
+        if(!newRow && row.keys.size==14) return message("每行最多 14 个键")
+        chooseAction(0) { action ->
+            val added=Key(action).withTap(action)
+            if(newRow) applyPage(KeyPage(page.rows.toMutableList().apply { add(r+1,KeyRow(listOf(added))) }),Position(r+1,0))
+            else applyPage(page.change(r,row.copy(keys=row.keys.toMutableList().apply { add(pos.column+1,added) })),
+                Position(r,pos.column+1))
+            scroll.scrollTo(0,0)
+        }
+    }
+    private fun removeKey() {
+        val rows=page.rows.toMutableList()
+        val row=rows[pos.row]
+        if(row.keys.size==1) {
+            if(rows.size==1) return message("至少保留一个按键")
+            rows.removeAt(pos.row)
+        } else rows[pos.row]=row.copy(keys=row.keys.toMutableList().apply { removeAt(pos.column) })
+        val r=minOf(pos.row,rows.lastIndex)
+        applyPage(KeyPage(rows),Position(r,minOf(pos.column,rows[r].keys.lastIndex)))
+    }
+
+    private fun render() {
+        preview.invalidate()
+        tabs.removeAllViews()
+        tabs.line {
+            for(n in listOf(false,true)) button(if(n) "数字页" else "字母页",numeric==n) {
+                if(numeric!=n) { numeric=n; pos=Position(0,0); render(); scroll.scrollTo(0,0) }
+            }
+            button("撤销") {
+                val last=undo.removeLastOrNull() ?: return@button message("还没有修改")
+                draft=last.draft
+                numeric=last.numeric
+                pos=last.pos
+                render()
+            }
+        }
+        details.removeAllViews()
+        val row=page.rows[pos.row]
+        with(details) {
+            line {
+                cell(label("第 ${pos.row+1} 行 · 第 ${pos.column+1} 键",14,accent))
+                cell(label("点选按键，拖动自动对齐",13).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },1.5f)
+            }
+            line {
+                button("＋ 按键") { add(false) }
+                button("＋ 新行") { add(true) }
+                button("删除键") { removeKey() }
+            }
+            fun option(title:String,value:String,click:()->Unit) {
+                line {
+                    background=tile(Color.WHITE)
+                    setPadding(dp(12),0,dp(10),0)
+                    cell(label(title))
+                    cell(label(value,14,accent).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },2.4f)
+                    addView(label("  ›",19,accent))
+                    setOnClickListener { click() }
+                }
+            }
+            option("键帽文字",key.caption.ifEmpty { "自动" }) {
+                input("键帽文字 · 留空自动显示",key.caption,16) { update(key.copy(caption=it)) }
+            }
+            listOf(key.main,key.up,key.down,key.hold).forEachIndexed { index,action ->
+                val title=listOf("轻点","上滑","下滑","长按")[index]
+                val value=when {
+                    index==3 && key.more.isNotEmpty() -> "符号组  "+key.more
+                    index==3 && key.main=="⌫" && action.isEmpty() -> "连续退格"
+                    index in 1..2 && key.cursor -> "四向移动光标"
+                    action.startsWith("mode:") -> "切换至 "+Bindings.name(action,titles)
+                    action.startsWith("code:") -> "编码  "+action.drop(5)
+                    action.startsWith("text:") -> "文字  "+action.drop(5)
+                    else -> Bindings.name(action,titles).ifEmpty { "未绑定" }
+                }
+                option(title,value) {
+                    chooseAction(index) { a ->
+                        val base=if(key.cursor && index in 1..2) key.copy(up="",down="") else key
+                        update(when {
+                            a=="cursor" -> base.copy(up="↑",down="↓")
+                            index==0 -> base.withTap(a)
+                            index==1 -> base.copy(up=a)
+                            index==2 -> base.copy(down=a)
+                            a.startsWith("group:") -> base.copy(hold="",more=a.drop(6))
+                            else -> base.copy(hold=a,more="")
+                        })
+                    }
+                }
+            }
+            fun stepper(title:String,current:Float,lo:Float,hi:Float,change:(Float)->Unit) {
+                line {
+                    cell(label("$title  $current"),2.6f)
+                    button("−") { change((current-.25f).coerceAtLeast(lo)) }
+                    button("＋") { change((current+.25f).coerceAtMost(hi)) }
+                }
+            }
+            stepper("按键宽度",key.width,.5f,8f) { update(key.copy(width=it)) }
+            stepper("整行两侧留白",row.inset,0f,3f) { applyPage(page.change(pos.row,row.copy(inset=it))) }
+            line {
+                button("恢复本页默认布局") {
+                    confirm("恢复本页默认布局？") {
+                        val defaults=CustomLayout.default
+                        applyPage(if(numeric) defaults.numbers else defaults.letters,Position(0,0))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun choose(title:String,items:List<String>,action:(Int)->Unit) {
+        AlertDialog.Builder(this).setTitle(title).setItems(items.toTypedArray()) { _,i -> action(i) }
+            .setNegativeButton("取消",null).show()
+    }
+    private fun input(title:String,initial:String,limit:Int,accept:(String)->Unit) {
+        val field=EditText(this).apply {
+            setSingleLine()
+            filters=arrayOf(InputFilter.LengthFilter(limit))
+            setText(initial)
+            setSelection(text.length)
+        }
+        val dialog=AlertDialog.Builder(this).setTitle(title).setView(field)
+            .setNegativeButton("取消",null).setPositiveButton("确定",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            try {
+                accept(field.text.toString())
+                dialog.dismiss()
+            } catch(e:IllegalArgumentException) { field.error=e.message }
+        }
+    }
+    private fun chooseAction(index:Int,accept:(String)->Unit) {
+        val choices=buildList {
+            add("字母键")
+            addAll(Bindings.categories.keys)
+            add("切换 Rime 方案")
+            add("输入 Rime 编码")
+            add("直接输入文字")
+            if(index==3) add("长按符号组")
+            if(index in 1..2 && key.main==" ") add("四向移动光标")
+            if(index!=0) add("清除绑定")
+        }
+        val old=listOf(key.main,key.up,key.down,key.hold)[index]
+        choose("选择按键功能",choices) { i ->
+            when(val category=choices[i]) {
+                "字母键" -> choose(category,('a'..'z').map { it.toString() }) { accept(('a'+it).toString()) }
+                "切换 Rime 方案" -> choose("切换并仅启用所选方案",modes.map { it.label }) { accept("mode:"+modes[it].key) }
+                "输入 Rime 编码" -> input("追加到当前编码",old.substringAfter("code:",""),48) {
+                    require(it.isNotEmpty() && it.all { c -> c in '!'..'~' }) { "请输入半角字母、数字或符号" }
+                    accept("code:$it")
+                }
+                "直接输入文字" -> input("上屏文字",old.substringAfter("text:",""),128) {
+                    require(it.isNotEmpty()) { "请输入文字" }
+                    accept("text:$it")
+                }
+                "长按符号组" -> input("每个字符一个选项，最多 8 个",key.more,16) {
+                    require(it.isNotBlank() && it.codePointCount(0,it.length)<=8) { "请输入 1 到 8 个符号" }
+                    accept("group:$it")
+                }
+                "四向移动光标" -> accept("cursor")
+                "清除绑定" -> accept("")
+                else -> {
+                    val items=Bindings.categories.getValue(category).entries.toList()
+                    choose(category,items.map { it.value }) { accept(items[it].key) }
+                }
+            }
+        }
+    }
+
+    private inner class Preview : View(this@KeyboardEditor) {
+        private val painter=KeyPainter(context)
+        private val border=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color=0xff72ffde.toInt()
+            style=Paint.Style.STROKE
+            strokeWidth=dp(2).toFloat()
+        }
+        private val caption=prefs.chosen(modes).caption()
+        private var from:Position?=null
+        private var target:Position?=null
+        private var x0=0f
+        private var y0=0f
+        private val slop=ViewConfiguration.get(context).scaledTouchSlop
+        init {
+            background=GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xff345386.toInt(),0xff22284d.toInt(),0xff443758.toInt())).apply { cornerRadius=dp(14).toFloat() }
+            contentDescription="键盘预览，点按选键，拖动换位"
+        }
+        private fun candidate():Pair<KeyPage,Position> {
+            val start=from ?: return page to pos
+            return page.move(start,target ?: start)
+        }
+        override fun onDraw(canvas:Canvas) {
+            val (shown,selected)=candidate()
+            for(cell in shown.slots(width,height)) {
+                val k=shown[cell.pos]
+                val w=cell.right-cell.left
+                val h=cell.bottom-cell.top
+                val highlight=cell.pos==selected
+                val text=k.caption.ifEmpty { if(k.main==" ") caption else Bindings.face(k.main,titles) }
+                canvas.save()
+                canvas.translate(cell.left.toFloat(),cell.top.toFloat())
+                painter.drawKey(canvas,k,text,Bindings.face(k.up,titles),Bindings.face(k.down,titles),w,h,highlight)
+                if(highlight) {
+                    val pad=dp(2).toFloat()
+                    canvas.drawRoundRect(pad,pad,w-pad,h-pad,4*pad,4*pad,border)
+                }
+                canvas.restore()
+            }
+        }
+        override fun onTouchEvent(event:MotionEvent):Boolean {
+            val x=event.x
+            val y=event.y
+            when(event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    from=page.slots(width,height).firstOrNull { x>=it.left && x<it.right && y>=it.top && y<it.bottom }?.pos
+                        ?: return false
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    x0=x
+                    y0=y
+                    target=null
+                }
+                MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP -> {
+                    val start=from ?: return false
+                    if(target!=null || abs(x-x0)>slop || abs(y-y0)>slop) {
+                        val next=page.snap(start,x,y,width,height)
+                        if(next!=target && prefs.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        target=next
+                    }
+                    if(event.actionMasked==MotionEvent.ACTION_UP) {
+                        val (moved,selected)=candidate()
+                        clearDrag()
+                        applyPage(moved,selected)
+                        scroll.scrollTo(0,0)
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> clearDrag()
+            }
+            invalidate()
+            return true
+        }
+        private fun clearDrag() {
+            parent.requestDisallowInterceptTouchEvent(false)
+            from=null
+            target=null
+        }
+    }
+}

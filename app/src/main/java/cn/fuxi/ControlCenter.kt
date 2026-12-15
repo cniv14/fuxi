@@ -44,17 +44,28 @@ class ControlCenter : ComponentActivity() {
     private var custom=false
     private val timeline=Timeline()
     private val picker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if(result.resultCode==RESULT_OK) result.data?.let { data ->
-            val list=data.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } } ?: listOfNotNull(data.data)
-            if(list.isNotEmpty()) process(action,list)
+        val kind=action
+        action=""
+        val uri=result.data?.data.takeIf { result.resultCode==RESULT_OK }
+        when {
+            kind=="extra" && uri!=null -> deployImport(uri)
+            kind=="extra" -> chooseImport()
+            uri!=null -> process(kind,uri)
         }
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)
-        page=state?.getInt("page") ?: if(!intent.hasExtra("page") && !p.flag("guide_seen",false)) 8
+        page=state?.getInt("page") ?: if(intent.getIntExtra("page",-1)==-1 && !p.flag("guide_v3",false)) 8
             else intent.getIntExtra("page",-1).coerceIn(-1,7)
         action=state?.getString("action") ?: ""
+        token=state?.getString("importId") ?: ""
+        if(token.isNotEmpty()) {
+            val labels=state?.getStringArrayList("labels").orEmpty()
+            state?.getStringArrayList("ids")?.forEachIndexed { i,id -> choices[id]=labels[i] }
+            wanted.addAll(state?.getStringArrayList("wanted").orEmpty())
+            if(choices.isNotEmpty() && action!="extra") chooseImport()
+        }
         scroll=ScrollView(this).apply { isFillViewport=true; isVerticalScrollBarEnabled=false }
         body=column()
         scroll.addView(body,FrameLayout.LayoutParams(-1,-2))
@@ -79,6 +90,10 @@ class ControlCenter : ComponentActivity() {
         val state=outState
         state.putInt("page",page)
         state.putString("action",action)
+        state.putString("importId",token)
+        state.putStringArrayList("labels",ArrayList(choices.values))
+        state.putStringArrayList("ids",ArrayList(choices.keys))
+        state.putStringArrayList("wanted",ArrayList(wanted))
         super.onSaveInstanceState(state)
     }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
@@ -153,7 +168,7 @@ class ControlCenter : ComponentActivity() {
         AlertDialog.Builder(this).setMessage(title).setNegativeButton("取消",null)
             .setPositiveButton("确定") { _,_ -> task() }.show()
     }
-    private fun work(title:String,task:suspend ()->Unit) {
+    private fun work(title:String,notify:Boolean=true,task:suspend ()->Unit) {
         if(busy) return
         busy=true
         val dialog=AlertDialog.Builder(this).setView(column().apply {
@@ -164,7 +179,7 @@ class ControlCenter : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 withContext(db.io) { task() }
-                toast("已完成")
+                if(notify) toast("已完成")
             } catch(e:CancellationException) { throw e }
               catch(e:Exception) { toast("操作失败 · "+(e.message ?: "请检查文件格式")) }
             finally { busy=false; dialog.dismiss(); show() }
@@ -218,6 +233,7 @@ class ControlCenter : ComponentActivity() {
             }
         }
         card {
+            item("自定义键盘","拖动对齐 · 增删按键 · 绑定功能和 Rime 方案") { openEditor() }
             item("使用引导","启用、选方案、试打和键盘手势") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
             note("上滑或下滑输入键帽上的符号，长按选同类标点。按住空格向四个方向滑动可移动光标。")
@@ -231,6 +247,67 @@ class ControlCenter : ComponentActivity() {
         body.put(label("伏羲输入法   0.2.0   ·   cn.fuxi   ·   离线运行",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
+    private var token=""
+    private var choices=linkedMapOf<String,String>()
+    private val wanted=linkedSetOf<String>()
+    private fun discardImport() {
+        val old=token
+        token=""
+        wanted.clear()
+        choices.clear()
+        if(old.isNotEmpty()) lifecycleScope.launch(Dispatchers.IO) { files.session(old).deleteRecursively() }
+    }
+    private fun chooseImport() {
+        val ids=choices.keys.toList()
+        val labels=choices.map { it.value+"  ·  "+it.key }.toTypedArray()
+        val dialog=AlertDialog.Builder(this).setTitle("选择要导入的方案")
+            .setMultiChoiceItems(labels,BooleanArray(ids.size) { ids[it] in wanted }) { _,i,on ->
+                if(on) wanted.add(ids[i]) else wanted.remove(ids[i])
+            }
+            .setOnCancelListener { discardImport() }
+            .setNegativeButton("取消") { _,_ -> discardImport() }
+            .setPositiveButton("导入并补齐依赖",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if(wanted.isEmpty()) toast("请至少勾选一个方案")
+            else {
+                dialog.dismiss()
+                deployImport()
+            }
+        }
+    }
+    private fun deployImport(extra:Uri?=null) {
+        val selected=wanted.toList()
+        val current=token
+        work("正在查找依赖并部署…",false) {
+            try {
+                if(extra!=null) files.unpack(current,extra,true)
+                val missing=files.install(current,selected)
+                withContext(Dispatchers.Main) {
+                    if(missing.isEmpty()) {
+                        val names=selected.mapNotNull { choices[it] }
+                        token=""
+                        wanted.clear()
+                        choices.clear()
+                        AlertDialog.Builder(this@ControlCenter).setTitle("已导入 ${names.size} 个方案")
+                            .setMessage(names.joinToString("、")+"\n\n所需依赖已随方案安装。请在列表中勾选启用。")
+                            .setPositiveButton("知道了",null).show()
+                    } else {
+                        AlertDialog.Builder(this@ControlCenter).setTitle("缺少 ${missing.size} 个依赖")
+                            .setMessage(missing.joinToString("\n")+"\n\n请选择包含这些文件的 ZIP。已保留本次勾选。")
+                            .setPositiveButton("补充 ZIP") { _,_ -> pick("extra") }
+                            .setNeutralButton("重新选择") { _,_ -> chooseImport() }
+                            .setNegativeButton("取消") { _,_ -> discardImport() }
+                            .setOnCancelListener { chooseImport() }.show()
+                    }
+                }
+            } catch(e:CancellationException) { throw e }
+              catch(e:Exception) {
+                withContext(Dispatchers.Main) { chooseImport() }
+                throw e
+            }
+        }
+    }
+
     private fun pick(kind:String,title:String?=null) {
         action=kind
         picker.launch(Intent(if(title==null) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -242,27 +319,27 @@ class ControlCenter : ComponentActivity() {
                 title.endsWith(".tsv") -> "text/tab-separated-values"
                 else -> "application/octet-stream"
             }
-            if(kind=="import") putExtra(Intent.EXTRA_MIME_TYPES,
+            if(kind=="import" || kind=="extra") putExtra(Intent.EXTRA_MIME_TYPES,
                 arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))
             if(title!=null) putExtra(Intent.EXTRA_TITLE,title)
         })
     }
-    private fun process(kind:String,list:List<Uri>)=work(when(kind) {
-        "import" -> "正在部署 Rime 方案…"
+    private fun process(kind:String,uri:Uri)=work(when(kind) {
+        "import" -> "正在识别 ZIP 中的方案…"
         "model" -> "正在验证模型…"
         "wallpaper" -> "正在处理背景…"
         else -> "正在导出…"
-    }) {
-        val uri=list.first()
+    },kind!="import") {
         when(kind) {
             "import" -> {
-                val ids=files.install(uri)
-                val available=files.modes()
-                val labels=available.filter { it.key in ids }.map { it.label }
+                val current=UUID.randomUUID().toString()
+                val ids=files.unpack(current,uri,false)
                 withContext(Dispatchers.Main) {
-                    AlertDialog.Builder(this@ControlCenter).setTitle("识别到 ${ids.size} 个方案")
-                        .setMessage(labels.joinToString("、")+"\n\n已加入列表，勾选后即可使用。")
-                        .setPositiveButton("知道了",null).show()
+                    token=current
+                    choices=LinkedHashMap(ids)
+                    wanted.clear()
+                    if(ids.size==1) wanted.addAll(ids.keys)
+                    chooseImport()
                 }
             }
             "model" -> {
@@ -405,15 +482,109 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
+    private fun manage(m:Mode,modes:List<Mode>) {
+        val options=buildList {
+            add("修改名称和空格简称")
+            if(m.root!=null) add("编辑 Rime 配置")
+            add("导出")
+            add("删除方案")
+        }
+        AlertDialog.Builder(this).setTitle(m.label).setItems(options.toTypedArray()) { _,i ->
+            when(options[i]) {
+                "修改名称和空格简称" -> renameMode(m)
+                "编辑 Rime 配置" -> editYaml(m)
+                "导出" -> pick("scheme/"+m.key,m.id+if(m.root==null) ".tsv" else ".zip")
+                else -> removeModes(listOf(m),modes)
+            }
+        }.setNegativeButton("取消",null).show()
+    }
+    private fun renameMode(m:Mode) {
+        val name=EditText(this).apply { setSingleLine(); setText(m.label) }
+        val short=EditText(this).apply { setSingleLine(); setText(m.short) }
+        val dialog=AlertDialog.Builder(this).setTitle("修改方案").setView(column().apply {
+            setPadding(dp(22),dp(12),dp(22),0)
+            note("方案名称 · 仅在本机显示")
+            put(name)
+            note("混输时的空格简称 · 最多两个字")
+            put(short)
+        }).setNegativeButton("取消",null).setNeutralButton("恢复原名") { _,_ ->
+            p.store.edit().remove("label/"+m.key).remove("short/"+m.key).apply()
+            show()
+        }.setPositiveButton("保存",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val title=name.text.toString().trim()
+            val brief=short.text.toString().trim()
+            when {
+                title.length !in 1..36 -> name.error="请输入 1 到 36 个字符"
+                brief.codePointCount(0,brief.length) !in 1..2 || '&' in brief -> short.error="请输入一到两个字，不含 &"
+                else -> {
+                    p.store.edit().putString("label/"+m.key,title).putString("short/"+m.key,brief).apply()
+                    dialog.dismiss()
+                    show()
+                }
+            }
+        }
+    }
+    private fun editYaml(m:Mode) {
+        val file=File(m.root,"source/"+m.id+".schema.yaml")
+        if(!file.isFile || file.length()>2_000_000) return toast("无法打开配置文件")
+        val editor=EditText(this).apply {
+            typeface=Typeface.MONOSPACE
+            textSize=14f
+            gravity=Gravity.TOP
+            minLines=6
+            maxLines=17
+            setHorizontallyScrolling(true)
+            setText(file.readText())
+        }
+        val dialog=AlertDialog.Builder(this).setTitle(m.id+".schema.yaml").setView(column().apply {
+            setPadding(dp(16),0,dp(16),0)
+            note("请保留 schema_id。保存时会重新部署，失败时保留原方案。")
+            put(editor)
+        }).setNegativeButton("取消",null).setPositiveButton("保存并部署",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val document=editor.text.toString()
+            work("正在验证配置…") {
+                SchemeUpdate.change(requireNotNull(m.root),m.id,document)
+                withContext(Dispatchers.Main) { dialog.dismiss() }
+            }
+        }
+    }
+    private fun removeModes(group:List<Mode>,modes:List<Mode>) {
+        val first=group.first()
+        val remain=modes-group.toSet()
+        if(remain.isEmpty()) return toast("请先添加或恢复一个方案，至少保留一个可用方案")
+        val entire=first.root!=null && remain.none { it.root==first.root }
+        val detail=when {
+            first.root==null -> "从列表移除，之后可以在输入方案页恢复。"
+            entire -> "同时移除这个包的词表和已学词条。"
+            else -> "保留同包其他方案和共享词表，移除此方案的已学词条。"
+        }
+        confirm("删除「"+group.joinToString("、") { it.label }+"」？\n"+detail) {
+            work("正在移除…") {
+                val next=p.chosen(modes)-group.toSet()
+                when {
+                    first.root==null -> p.set("hidden/"+first.key,true)
+                    entire -> files.remove(first)
+                    else -> SchemeUpdate.change(first.root,first.id,null)
+                }
+                p.save(next.ifEmpty { p.fallback(remain) })
+                if(first.root!=null) for(m in group) {
+                    p.store.edit().remove("label/"+m.key).remove("short/"+m.key).apply()
+                    db.writableDatabase.delete("words","mode=? OR instr(mode || '|',?)>0",arrayOf(m.key,"|"+m.key+"|"))
+                }
+            }
+        }
+    }
+
     private fun choose(modes:List<Mode>,exports:Boolean) {
         val selected=p.chosen(modes)
         card("输入方案  ·  已选 ${selected.size} 项") {
-            note("勾选一项就只用这项。勾选多项时，候选会合并显示。")
+            note("勾选一项单用，多项混输。长按方案可修改、导出或删除。")
             modes.forEach { m ->
                 line(3) {
                     val checked=m in selected
                     val title=when(m.scheme) {
-                        Scheme.Natural -> "自然码双拼"
                         null -> m.label+"  ·  "+m.id
                         else -> m.label
                     }
@@ -422,6 +593,7 @@ class ControlCenter : ComponentActivity() {
                         textSize=16f
                         minHeight=dp(46)
                         setTextColor(if(checked) accent else ink)
+                        setOnLongClickListener { manage(m,modes); true }
                         isChecked=checked
                         setOnClickListener {
                             val next=if(checked) selected-m else selected+m
@@ -438,6 +610,15 @@ class ControlCenter : ComponentActivity() {
                     if(exports && m.scheme!=null) put(chip(" 导出 ") { pick("scheme/"+m.key,m.key+".tsv") },6)
                 }
             }
+            note("空格显示  ·  "+selected.caption())
+            val hidden=Scheme.entries.filter { it!=Scheme.Mixed && p.flag("hidden/"+it.name,false) }
+            if(hidden.isNotEmpty()) button("恢复内置方案") {
+                AlertDialog.Builder(this@ControlCenter).setTitle("选择要恢复的方案")
+                    .setItems(hidden.map { it.label }.toTypedArray()) { _,index ->
+                        p.set("hidden/"+hidden[index].name,false)
+                        show()
+                    }.show()
+            }
             if(selected.any { it.scheme==Scheme.Natural }) note("自然码双拼    nihk 你好    vsgo 中国    uijx 世界")
         }
     }
@@ -446,7 +627,7 @@ class ControlCenter : ComponentActivity() {
         val modes=files.modes()
         choose(modes,true)
         card("自定义方案") {
-            note("选择一个可信的 Rime ZIP。自动查找方案、词典和子目录，识别后在上方勾选。支持原生表码和拼音，扩展脚本不会执行。")
+            note("选择一个可信的 Rime ZIP。先勾选要导入的方案，自动从包内和本机补齐依赖。缺少文件时可继续选择补充 ZIP。支持原生表码和拼音，扩展脚本不会执行。")
             button("导入 ZIP",true) { pick("import") }
         }
         modes.filter { it.root!=null }.groupBy { it.root }.values.forEach { group ->
@@ -455,23 +636,16 @@ class ControlCenter : ComponentActivity() {
                 note(group.joinToString("  /  ") { it.id })
                 line {
                     button("导出 ZIP",true) { pick("scheme/"+m.key,m.id+".zip") }
-                    button("移除整包",red=true) {
-                        confirm("移除此包内的 ${group.size} 个方案和词表？") {
-                            work("正在移除…") {
-                                val next=p.chosen(modes)-group.toSet()
-                                files.remove(m)
-                                p.save(next.ifEmpty { listOf(modes.first { it.scheme==Scheme.Pinyin }) })
-                                group.forEach { db.writableDatabase.delete("words","mode=? OR instr(mode,?)>0",arrayOf(it.key,"|"+it.key)) }
-                            }
-                        }
-                    }
+                    button("移除整包",red=true) { removeModes(group,modes) }
                 }
             }
         }
     }
 
+    private fun openEditor() = startActivity(Intent(this,KeyboardEditor::class.java))
+
     private fun closeGuide() {
-        p.set("guide_seen",true)
+        p.set("guide_v3",true)
         go(-1)
     }
     private fun guide(step:Int) {
@@ -492,7 +666,7 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(48),dp(48)))
                 put(label(headings[step],22,Color.WHITE,true),12,1f)
             }
-            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","单选和混输只用这一组勾选框。","点词语上面的编码，切换下方候选。","轻点、滑动和长按都有不同用法。")[step],14,0xffbcf2e5.toInt()),14)
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。","轻点、滑动和长按都有不同用法。")[step],14,0xffbcf2e5.toInt()),14)
         }
         when(step) {
             0 -> {
@@ -511,6 +685,7 @@ class ControlCenter : ComponentActivity() {
             1 -> {
                 choose(files.modes(),false)
                 card {
+                    note("空格显示已启用的方案，如「拼音&英语」。自然码双拼用 nihk 输入「你好」。")
                     button("从 ZIP 导入 Rime 方案") { pick("import") }
                 }
             }
@@ -539,9 +714,11 @@ class ControlCenter : ComponentActivity() {
                 }
             }
             3 -> card {
+                button("自定义键盘") { openEditor() }
+                note("拖动按键自动对齐。轻点按键可以设置上滑、下滑和长按功能，或一键切换 Rime 方案。")
                 for((title,hint) in listOf(
                     "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
-                    "标点全半角" to "长按工具栏的全角或半角键，切换 ，。 和 , . 。轻点切换字母和数字的宽度。",
+                    "标点全半角" to "长按工具栏的伏羲图标，切换 ，。 和 , . 。轻点切换字母和数字的宽度。",
                     "移动光标" to "按住空格向左、右、上、下滑动可以连续移动。",
                     "表情与符号" to "上滑句号打开 Emoji，上滑逗号打开符号。点 ABC 返回。",
                     "切换方案" to "点工具栏 ↻ 重新勾选。所有方案共用模型排序设置。"

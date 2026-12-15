@@ -4,6 +4,7 @@ package cn.fuxi.input.fuxi
  * A source ID for an imported schema includes its package, so two Rime packages
  * using the same schema_id cannot borrow each other's words. */
 internal fun Segment.canJoin():Boolean {
+    if(scheme=="natural" && code.length%2!=0) return false
     if(scheme in listOf("","english","raw","literal","phrase") ||
         code.length !in 1..48 || text.isEmpty() || code.any { it !in 'a'..'z' }) return false
     var at=0

@@ -59,10 +59,13 @@ internal class FuxiPrefs(context: Context) {
         val checked=store.getStringSet("checked",null)
         return modes.filter { m ->
             checked?.contains(m.key) ?: if(legacy=="Mixed") {
-                (m.scheme?.bit ?: 0) and number("mask",7)!=0
+                (m.scheme?.bit ?: 0) and number("mask",defaultMask)!=0
             } else m.key==legacy
-        }.ifEmpty { listOf(modes.first { it.scheme==Scheme.Pinyin }) }
+        }.ifEmpty { fallback(modes) }
     }
+    fun fallback(modes:List<Mode>)=modes.filter { ((it.scheme?.bit ?: 0) and defaultMask)!=0 }
+        .ifEmpty { modes.take(1) }
+
     fun save(modes:List<Mode>) {
         require(modes.isNotEmpty())
         store.edit().putStringSet("checked",modes.map { it.key }.toSet()).apply()

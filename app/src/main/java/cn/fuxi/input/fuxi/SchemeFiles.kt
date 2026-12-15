@@ -141,20 +141,20 @@ internal class SchemeFiles(private val dir: File) {
         check(file.delete())
     }
 
-    fun prepare(): Map<String,String> {
-        unnest()
+    fun prepare(supplement:Boolean=false): Map<String,String> {
+        if(!supplement) unnest()
         normalizeNames()
         discover()
         fun files(suffix: String) = dir.listFiles().orEmpty().filter { it.name.endsWith(suffix) && it.isFile }
-        if(files(".schema.yaml").isEmpty()) files(".tsv").forEachIndexed { i,file -> convert(file,i) }
-        if (files(".schema.yaml").isEmpty()) {
+        if(!supplement && files(".schema.yaml").isEmpty()) files(".tsv").forEachIndexed { i,file -> convert(file,i) }
+        if (!supplement && files(".schema.yaml").isEmpty()) {
             for (file in files(".dict.yaml")) {
                 val id = file.name.removeSuffix(".dict.yaml")
                 table(id,id)
             }
         }
         val schemas = files(".schema.yaml")
-        require(schemas.size in 1..32) { "ZIP 中需要 1 至 32 个 Rime 方案或码表" }
+        require(supplement || schemas.size in 1..32) { "ZIP 中需要 1 至 32 个 Rime 方案或码表" }
         dir.walkTopDown().filter { it.isFile && it.extension=="yaml" }.forEach { file ->
             file.bufferedReader().use { reader ->
                 var size = 0
@@ -171,6 +171,7 @@ internal class SchemeFiles(private val dir: File) {
             val id=file.name.removeSuffix(".schema.yaml")
             id to (schemaField(file,"name") ?: id).take(36)
         }
+        if(supplement) return result
         val defaults = File(dir,"default.yaml")
         if (!defaults.exists()) defaults.writeText("config_version: '1'\nschema_list:\n"+
             result.keys.joinToString("") { "  - schema: $it\n" }+"menu:\n  page_size: 9\n")

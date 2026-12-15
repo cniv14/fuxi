@@ -2,10 +2,10 @@ cmake_minimum_required(VERSION 3.22)
 project(fuxi LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(PREBUILT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/fcitx5/src/main/cpp/prebuilt")
-add_library(fuxi SHARED fuxi/android.cpp rime.cpp compute.cpp)
+add_library(fuxi SHARED fuxi/android.cpp rime.cpp dependencies.cpp compute.cpp)
 target_compile_options(fuxi PRIVATE -O2)
 
-target_include_directories(fuxi PRIVATE include "${PREBUILT}/boost/include" "${PREBUILT}/librime/${ANDROID_ABI}/include")
+target_include_directories(fuxi PRIVATE include "${PREBUILT}/yaml-cpp/${ANDROID_ABI}/include" "${PREBUILT}/boost/include" "${PREBUILT}/librime/${ANDROID_ABI}/include")
 target_link_libraries(fuxi PRIVATE
     -Wl,--whole-archive "${PREBUILT}/librime/${ANDROID_ABI}/lib/librime.a" -Wl,--no-whole-archive
     "${PREBUILT}/glog/${ANDROID_ABI}/lib/libglog.a"

@@ -12,6 +12,8 @@ internal enum class Scheme(val label: String) {
     val bit get() = if (this==Mixed) 0 else 1 shl (ordinal-1)
 }
 
+internal val defaultMask=Scheme.Pinyin.bit or Scheme.English.bit
+
 internal data class Segment(val text: String, val code: String, val scheme: String)
 
 internal data class Choices(val sentence: List<Segment>, val words: List<Segment>) {
@@ -161,4 +163,26 @@ internal fun revise(parts:List<Segment>,raw:String,index:Int,word:Segment):Revis
     val remaining=raw.drop(prefix.length)
     val keep=if(target.code==word.code) parts.drop(index+1) else emptyList()
     return Revision(confirmed,remaining,keep)
+}
+
+internal fun schemeCaption(names:List<Pair<Scheme?,String>>,shortNames:List<String> = emptyList()):String {
+    if(names.size==1) return names.first().second
+    return names.indices.sortedBy { when(names[it].first) {
+        Scheme.Wubi -> 0
+        Scheme.Pinyin -> 1
+        Scheme.Natural -> 2
+        Scheme.English -> 3
+        else -> 4
+    } }.joinToString("&") { index ->
+        val (scheme,name)=names[index]
+        shortNames.getOrNull(index) ?: shortLabel(scheme,name)
+    }
+}
+
+internal fun shortLabel(scheme:Scheme?,name:String)=when(scheme) {
+    Scheme.Wubi -> "五笔"
+    Scheme.Pinyin -> "拼音"
+    Scheme.Natural -> "双拼"
+    Scheme.English -> "英语"
+    else -> name.take(name.offsetByCodePoints(0,minOf(2,name.codePointCount(0,name.length))))
 }

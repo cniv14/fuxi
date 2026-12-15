@@ -11,7 +11,8 @@ import java.util.UUID
 import org.json.JSONObject
 import kotlinx.coroutines.ensureActive
 
-internal data class Mode(val key: String, val label: String, val scheme: Scheme? = null, val root: File? = null) {
+internal data class Mode(val key: String, val label: String, val scheme: Scheme? = null, val root: File? = null,
+                         val short:String=shortLabel(scheme,label)) {
     val id get() = key.substringAfter('/')
 }
 
@@ -41,11 +42,15 @@ internal class FuxiFiles(private val context: Context) {
 
     fun modes(): List<Mode> {
         val builtins = listOf(Scheme.Pinyin,Scheme.Natural,Scheme.Wubi,Scheme.English).map { Mode(it.name,it.label,it) }
-        return builtins + home.listFiles().orEmpty().sortedBy { it.name }.flatMap { folder ->
+        val imported=SchemeUpdate.packages(home).flatMap { folder ->
             val meta = File(folder,"ready.json")
             if (!meta.isFile) return@flatMap emptyList()
             val json = JSONObject(meta.readText())
             json.keys().asSequence().map { Mode(folder.name+"/"+it,json.getString(it),root=folder) }.toList()
+        }
+        val prefs=FuxiPrefs(context)
+        return (builtins+imported).filterNot { prefs.flag("hidden/"+it.key,false) }.map {
+            it.copy(label=prefs.string("label/"+it.key,it.label),short=prefs.string("short/"+it.key,it.short))
         }
     }
 
@@ -53,23 +58,52 @@ internal class FuxiFiles(private val context: Context) {
         if (it.moveToFirst()) it.getString(0) else null
     } ?: error("无法读取文件名")
 
-    fun install(uri: Uri): List<String> {
-        val root = File(home, UUID.randomUUID().toString())
-        val source = File(root,"source").apply { mkdirs() }
-        File(root,"user").mkdirs()
+    fun session(token:String)=File(context.cacheDir,"import-"+UUID.fromString(token))
+
+    fun unpack(token:String,uri:Uri,extra:Boolean):Map<String,String> {
+        val stage=session(token)
+        val target=File(stage,if(extra) "extra-"+UUID.randomUUID() else "primary")
+        if(extra) require(File(stage,"primary").isDirectory) { "导入已过期，请重新选择主 ZIP" }
+        check(target.mkdirs())
         try {
-            val pack = SchemeFiles(source)
+            val pack=SchemeFiles(target)
             val filename=name(uri)
             require(filename.endsWith(".zip",true)) { "请选择 Rime 方案 ZIP 压缩包" }
             resolver.openInputStream(uri)!!.use { pack.add(filename,it) }
-            val ids = pack.prepare()
-            context.assets.list("rime")!!.forEach { asset("rime",it,source) }
-            ids.keys.forEach { NativeRime.run(root.path,it,"",true) }
-            val temp = File(root,"tmp")
+            val ids=pack.prepare(extra)
+            if(!extra) {
+                val defaults=File(stage,"defaults").apply { mkdirs() }
+                context.assets.list("rime")!!.forEach { asset("rime",it,defaults) }
+            }
+            return ids
+        } catch(e:Throwable) {
+            target.deleteRecursively()
+            throw e
+        }
+    }
+
+    fun install(token:String,selected:List<String>):Set<String> {
+        val stage=session(token)
+        val primary=File(stage,"primary")
+        require(primary.isDirectory) { "导入已过期，请重新选择主 ZIP" }
+        val sources=buildList {
+            add(primary)
+            addAll(stage.listFiles().orEmpty().filter { it.name.startsWith("extra-") }.sortedByDescending { it.lastModified() })
+            addAll(SchemeUpdate.packages(home).filter { File(it,"ready.json").exists() }.map { File(it,"source") })
+            add(File(stage,"defaults"))
+        }
+        val importer=SchemeImport(sources)
+        val plan=importer.resolve(selected)
+        if(plan.missing.isNotEmpty()) return plan.missing
+        val root=File(home,UUID.randomUUID().toString())
+        try {
+            val ids=importer.install(plan,root,selected)
+            val temp=File(root,"tmp")
             temp.writeText(JSONObject(ids).toString())
             check(temp.renameTo(File(root,"ready.json")))
-            return ids.keys.map { root.name+"/"+it }
-        } catch (e: Throwable) {
+            stage.deleteRecursively()
+            return emptySet()
+        } catch(e:Throwable) {
             runCatching { NativeRime.run("","","",false) }
             root.deleteRecursively()
             throw e
@@ -150,12 +184,7 @@ internal class FuxiFiles(private val context: Context) {
     }
 }
 
-internal fun List<Mode>.caption():String = when {
-    size==1 -> first().label
-    size==3 && all { it.scheme in listOf(Scheme.Wubi,Scheme.English,Scheme.Pinyin) } -> "全拼五笔"
-    size==2 -> joinToString(" · ") { if(it.scheme==Scheme.Pinyin) "全拼" else if(it.scheme==Scheme.Natural) "双拼" else it.label }
-    else -> "混输 · $size 项"
-}
+internal fun List<Mode>.caption():String = schemeCaption(map { it.scheme to it.label },map { it.short })
 
 internal fun List<Mode>.namespace(p:FuxiPrefs):String {
     val mask=sumOf { it.scheme?.bit ?: 0 }

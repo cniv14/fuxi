@@ -94,7 +94,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         privateField=info.imeOptions and 0x1000000 != 0
         numbers=info.inputType and InputType.TYPE_MASK_CLASS in listOf(
             InputType.TYPE_CLASS_PHONE,InputType.TYPE_CLASS_NUMBER,InputType.TYPE_CLASS_DATETIME)
-        selection=prefs.chosen(files.modes())
+        val modes=files.modes()
+        selection=prefs.chosen(modes)
+        titles=modes.associate { it.key to it.label }
+        layout=CustomLayout.read(prefs.string("key_layout"))
         symbolsFull=!direct && prefs.flag("symbols_full",false)
         full=!direct && prefs.full
         val wallpaper=File(ime.filesDir,"wallpaper.jpg")
@@ -102,7 +105,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             else GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 intArrayOf(0xff345386.toInt(),0xff22284d.toInt(),0xff443758.toInt()))
         rows.layoutParams=LayoutParams(-1,minOf(dp(prefs.number("height",236)),(resources.displayMetrics.heightPixels*.48f).toInt()))
-        preview=CompositionView(ime,prefs,true)
+        preview=CompositionView(ime,prefs,true).apply { visibility=GONE }
         header.removeAllViews()
         header.addView(preview,FrameLayout.LayoutParams(-1,-2))
         header.addView(strip,FrameLayout.LayoutParams(-1,dp(44)))
@@ -114,7 +117,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun finish() {
-        ime.showSentence(null)
         serial++
         lookupJob?.cancel()
         deferredInput.clear()
@@ -151,30 +153,59 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         super.onDetachedFromWindow()
     }
 
+    val painter=KeyPainter(ime)
+    private var layout=CustomLayout.default
+    private var titles=emptyMap<String,String>()
+    private val wubiOnly get()=selection.singleOrNull()?.scheme==Scheme.Wubi
     private fun buildRows() {
+        keys.forEach { it.cancel() }
         rows.removeAllViews()
         keys.clear()
-        (if (numbers) FuxiLayout.numbers else FuxiLayout.rows).forEachIndexed { i, row ->
-            val line = LinearLayout(ime).apply { isMotionEventSplittingEnabled = true }
-            fun indent() = line.addView(View(ime), LayoutParams(0, -1, .5f))
-            if (i == 1) indent()
-            for (key in row) {
-                val view = FuxiKeyView(this, key)
-                keys.add(view)
-                line.addView(view, LayoutParams(0, -1, key.width))
-            }
-            if (i == 1) indent()
-            rows.addView(line, LayoutParams(-1, 0, 1f))
+        val page=if(numbers) layout.numbers else layout.letters
+        val grid=KeyboardGrid(ime,page)
+        for(row in page.rows) for(key in row.keys) {
+            val view=FuxiKeyView(this,key)
+            keys.add(view)
+            grid.addView(view)
         }
+        rows.addView(grid,LayoutParams(-1,-1))
     }
 
-    fun label(key: String) = when (key) {
+    fun hint(action:String)=Bindings.face(action,titles)
+    fun label(key:String)=when(key) {
         " " -> if(direct) "ABC" else selection.caption()
         "，" -> if (symbolsFull && !numbers) "，" else ","
         "。" -> if (symbolsFull && !numbers) "。" else "."
-        else -> if (shifted) key.uppercase() else key
+        else -> if(key.length==1 && shifted) key.uppercase() else hint(key)
     }
 
+    private fun switchMode(id:String) {
+        val mode=files.modes().firstOrNull { it.key==id }
+        if(mode==null) {
+            Toast.makeText(ime,"未找到方案，请在自定义键盘中重新绑定",Toast.LENGTH_SHORT).show()
+            return
+        }
+        selection=listOf(mode)
+        prefs.save(selection)
+        prior=emptyList()
+        numbers=false
+        buildRows()
+        refresh()
+        Toast.makeText(ime,"已切换至 "+mode.label,Toast.LENGTH_SHORT).show()
+    }
+
+    private fun setWidth(symbols:Boolean) {
+        if(direct) return
+        if(symbols) {
+            symbolsFull=!symbolsFull
+            prefs.set("symbols_full",symbolsFull)
+            Toast.makeText(ime,if(symbolsFull) "后天 · 全角标点  ，。！？" else "先天 · 半角标点  ,.!?",Toast.LENGTH_SHORT).show()
+        } else {
+            full=!full
+            prefs.full=full
+        }
+        refresh()
+    }
 
     private fun refresh() {
         choices=null
@@ -307,8 +338,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun action(key: String) {
-
         val letter=key.length==1 && key[0] in 'a'..'z'
+        if(letter && Bindings.blocked(key[0],wubiOnly,direct)) return
         if (deferredInput.isNotEmpty() || (waiting && !(letter && pending.length<48) &&
                 key !in listOf("⌫","Esc","↵","⇧"))) {
             deferredInput.add { action(key) }
@@ -327,6 +358,33 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             return
         }
         when {
+            key=="nextPage" || key=="prevPage" -> {
+                val count=choices?.words?.count { it.scheme!="raw" } ?: 0
+                val last=(count-1).coerceAtLeast(0)/prefs.number("menu_rows",7)
+                page=(page+if(key=="nextPage") 1 else -1).coerceIn(0,last)
+                render()
+            }
+            key.startsWith("pick:") -> {
+                val n=key.drop(5).toIntOrNull() ?: return
+                if(n in 1..prefs.number("menu_rows",7)) choices?.words?.filter { it.scheme!="raw" }
+                    ?.getOrNull(page*prefs.number("menu_rows",7)+n-1)?.let(::pick)
+            }
+            key.startsWith("code:") -> {
+                val value=key.drop(5)
+                if(direct) ime.commitText(value)
+                else if(value.isNotEmpty() && pending.length+value.length<=48 &&
+                    value.none { Bindings.blocked(it,wubiOnly,false) }) {
+                    pending+=value
+                    refresh()
+                }
+            }
+            key.startsWith("text:") -> literal(key.drop(5))
+            key.startsWith("mode:") -> { commit(); switchMode(key.drop(5)) }
+            key=="punct" || key=="width" -> setWidth(key=="punct")
+            key=="settings" || key=="schemes" -> ime.settings(if(key=="settings") -1 else 2)
+            key=="picker" -> ime.getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+            key=="hide" -> ime.requestHideSelf(0)
+            key in listOf("Left","Right","Up","Down") -> cursor(Direction.valueOf(key))
             key.length == 1 && key[0] in 'a'..'z' -> {
                 if (pending.length >= 48) commit()
                 pending += label(key)
@@ -359,7 +417,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 refresh()
             }
             key == "123" || key == "ABC" -> {
-                numbers = !numbers
+                numbers = key=="123"
                 buildRows()
             }
             else -> {
@@ -426,21 +484,20 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         icon(R.drawable.ic_baseline_settings_24, "伏羲输入法设置") { ime.settings(-1) }
         icon(R.drawable.ic_clipboard, "粘贴剪贴板") { action("Paste") }
         icon(R.drawable.ic_baseline_palette_24, "主题") { ime.settings(0) }
-        button(textButton((if(full) "全角" else "半角")+" · "+(if(symbolsFull) "。" else "."),13f) {
-            if(!direct) {
-                full=!full
-                prefs.full=full
-                refresh()
-            }
+        button(textButton(if(full) "全角" else "半角",13f) {
+            setWidth(false)
         }.apply {
-            contentDescription="轻点切换字母数字宽度，长按切换符号全半角"
+            val icon=ime.getDrawable(if(symbolsFull) R.drawable.fuxi_houtian else R.drawable.fuxi_xiantian)
+            icon?.setBounds(0,0,dp(22),dp(22))
+            setCompoundDrawables(icon,null,null,null)
+            compoundDrawablePadding=dp(2)
+            setPadding(dp(3),0,dp(3),0)
+            setSingleLine()
+            contentDescription=(if(symbolsFull) "后天，全角标点" else "先天，半角标点")+"。轻点切换字母数字宽度，长按切换符号全半角"
             setOnLongClickListener {
                 if(!direct) {
                     if(haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    symbolsFull=!symbolsFull
-                    prefs.set("symbols_full",symbolsFull)
-                    Toast.makeText(ime,if(symbolsFull) "全角标点  ，。！？" else "半角标点  ,.!?",Toast.LENGTH_SHORT).show()
-                    refresh()
+                    setWidth(true)
                 }
                 true
             }
@@ -477,13 +534,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun render() {
         if(group) return
         strip.removeAllViews()
+        val opening=composing && preview.visibility!=VISIBLE
         preview.visibility=if(composing) VISIBLE else GONE
         strip.visibility=if(composing) GONE else VISIBLE
         if(composing) {
             preview.render(fixed,pending,choices,page,focus,::pick,::edit,{ page=it; render() },::reset)
-            ime.showSentence(preview.sentence)
+            if(opening) {
+                preview.sentence.translationY=dp(7).toFloat()
+                preview.sentence.animate().translationY(0f).setDuration(110).start()
+            }
         } else {
-            ime.showSentence(null)
             toolbar()
         }
     }
@@ -500,15 +560,20 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     fun showGroup(symbols: String) {
         group = true
-        ime.showSentence(null)
         preview.visibility=GONE
         strip.visibility=VISIBLE
         highlighted = null
         strip.removeAllViews()
-        for (c in symbols) button(textButton(c.toString(), 20f) {
-            dismissGroup()
-            literal(c.toString())
-        })
+        var offset=0
+        while(offset<symbols.length) {
+            val end=symbols.offsetByCodePoints(offset,1)
+            val symbol=symbols.substring(offset,end)
+            button(textButton(symbol,20f) {
+                dismissGroup()
+                literal(symbol)
+            })
+            offset=end
+        }
         button(textButton("×", 22f) { dismissGroup() })
     }
 

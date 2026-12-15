@@ -7,9 +7,9 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.*
 
-/** IME hosts the sentence in Android's floating candidate area, settings inline. */
+/** Keep both rows in the input view. Some IME windows never attach a candidates view. */
 internal class CompositionView(context:Context, private val p:FuxiPrefs,
-    private val floating:Boolean=false) : LinearLayout(context) {
+    private val interactive:Boolean=false) : LinearLayout(context) {
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     private fun bg(index:Int)=GradientDrawable().apply {
         setColor(p.color(index))
@@ -34,7 +34,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     }
     init {
         orientation=VERTICAL
-        if(!floating) addView(sentence,LayoutParams(-1,-2))
+        addView(sentence,LayoutParams(-1,-2))
         addView(menu,LayoutParams(-1,menuHeight))
     }
     private fun label(value:String,size:Int,ink:Int,font:String="menu_font")=TextView(context).apply {
@@ -48,7 +48,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     }
     private fun View.tap(action:()->Unit) {
         setOnClickListener {
-            if(floating && p.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if(interactive && p.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             action()
         }
     }

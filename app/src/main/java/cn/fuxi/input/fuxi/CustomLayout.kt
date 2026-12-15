@@ -1,0 +1,129 @@
+package cn.fuxi.input.fuxi
+
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.roundToInt
+
+internal data class KeyRow(val keys:List<Key>, val inset:Float=0f)
+internal data class Position(val row:Int,val column:Int)
+internal data class Slot(val pos:Position,val left:Int,val top:Int,val right:Int,val bottom:Int) {
+    val center get()=(left+right)/2f
+}
+
+/** All positions are logical rows and slots. Never save device-dependent pixel coordinates. */
+internal data class KeyPage(val rows:List<KeyRow>) {
+    init {
+        require(rows.size in 1..7)
+        require(rows.all { it.keys.size in 1..14 && it.inset in 0f..3f &&
+            it.keys.all { k -> k.width in .5f..8f && k.main.isNotEmpty() } })
+    }
+
+    operator fun get(pos:Position) = rows[pos.row].keys[pos.column]
+    fun change(r:Int,row:KeyRow)=KeyPage(rows.toMutableList().apply { set(r,row) })
+    fun replace(pos:Position,key:Key):KeyPage {
+        val row=rows[pos.row]
+        return change(pos.row,row.copy(keys=row.keys.toMutableList().apply { set(pos.column,key) }))
+    }
+
+    fun slots(width:Int,height:Int):List<Slot> = buildList {
+        rows.forEachIndexed { r,row ->
+            val unit=width/(row.keys.sumOf { it.width.toDouble() }.toFloat()+2*row.inset)
+            var x=row.inset
+            row.keys.forEachIndexed { c,key ->
+                val left=(x*unit).roundToInt()
+                x+=key.width
+                add(Slot(Position(r,c),left,height*r/rows.size,(x*unit).roundToInt(),height*(r+1)/rows.size))
+            }
+        }
+    }
+
+    fun snap(from:Position,x:Float,y:Float,width:Int,height:Int):Position {
+        val r=(y*rows.size/height.coerceAtLeast(1)).toInt().coerceIn(rows.indices)
+        if(r!=from.row && rows[r].keys.size>=14) return from
+        val cells=slots(width,height).filter { it.pos.row==r }
+        val col=if(r==from.row) cells.minBy { kotlin.math.abs(it.center-x) }.pos.column
+            else cells.count { it.center<x }
+        return Position(r,col)
+    }
+
+    fun move(from:Position,to:Position):Pair<KeyPage,Position> {
+        if(from==to) return this to from
+        val list=rows.toMutableList()
+        val source=list[from.row]
+        val key=this[from]
+        list[from.row]=source.copy(keys=source.keys.toMutableList().apply { removeAt(from.column) })
+        val target=list[to.row]
+        list[to.row]=target.copy(keys=target.keys.toMutableList().apply { add(to.column,key) })
+        val empty=list[from.row].keys.isEmpty()
+        if(empty) list.removeAt(from.row)
+        val result=if(empty && from.row<to.row) to.copy(row=to.row-1) else to
+        return KeyPage(list) to result
+    }
+}
+
+internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage) {
+    fun encode():String {
+        fun pack(page:KeyPage)=JSONArray().apply {
+            for(row in page.rows) {
+                val keys=JSONArray()
+                for(k in row.keys) keys.put(JSONObject().put("tap",k.main).put("width",k.width.toDouble())
+                    .put("caption",k.caption).put("up",k.up).put("down",k.down).put("hold",k.hold).put("group",k.more))
+                put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys))
+            }
+        }
+        return JSONObject().put("letters",pack(letters)).put("numbers",pack(numbers)).toString()
+    }
+    companion object {
+        private fun initial(rows:List<List<Key>>)=KeyPage(rows.mapIndexed { i,keys ->
+            KeyRow(keys,if(i==1) .5f else 0f)
+        })
+        val default=CustomLayout(initial(FuxiLayout.rows),initial(FuxiLayout.numbers))
+        fun read(value:String):CustomLayout {
+            if(value.isEmpty()) return default
+            return try {
+                val root=JSONObject(value)
+                fun page(name:String):KeyPage {
+                    val array=root.getJSONArray(name)
+                    return KeyPage(List(array.length()) { r ->
+                        val row=array.getJSONObject(r)
+                        val keys=row.getJSONArray("keys")
+                        KeyRow(List(keys.length()) { c ->
+                            val o=keys.getJSONObject(c)
+                            Key(o.getString("tap"),o.optString("up"),o.optString("down"),
+                                o.getDouble("width").toFloat(),o.optString("group"),o.optString("caption"),o.optString("hold"))
+                        },row.optDouble("inset",0.0).toFloat())
+                    })
+                }
+                CustomLayout(page("letters"),page("numbers"))
+            } catch(_:Exception) { default }
+        }
+    }
+}
+
+internal object Bindings {
+    val categories=linkedMapOf(
+        "输入与候选" to linkedMapOf(" " to "空格","⌫" to "退格","↵" to "回车","⇧" to "Shift","Tab" to "Tab",
+            "Esc" to "取消编码","nextPage" to "下一页","prevPage" to "上一页","，" to "逗号","。" to "句号"),
+        "键盘与面板" to linkedMapOf("123" to "数字键盘","ABC" to "字母键盘","Emoji" to "表情","符号" to "符号",
+            "Edit" to "编辑面板","punct" to "标点全半角","width" to "字母全半角","schemes" to "选择方案",
+            "settings" to "设置","hide" to "收起键盘","picker" to "系统输入法"),
+        "光标与编辑" to linkedMapOf("Left" to "←","Right" to "→","Up" to "↑","Down" to "↓","Home" to "行首",
+            "End" to "行尾","Del" to "向后删除","Sel" to "全选","Copy" to "复制","Paste" to "粘贴","Cut" to "剪切",
+            "Undo" to "撤销","Redo" to "重做"),
+        "选择候选" to (1..12).associate { "pick:$it" to "候选 $it" }
+    )
+    val names=categories.values.flatMap { it.entries }.associate { it.key to it.value }
+    fun name(action:String,titles:Map<String,String>):String=when {
+        action.startsWith("mode:") -> titles[action.drop(5)] ?: "方案已移除"
+        action.startsWith("text:") -> action.drop(5)
+        action.startsWith("code:") -> action.drop(5)
+        else -> names[action] ?: action
+    }
+    fun face(action:String,titles:Map<String,String>)=when {
+        action.startsWith("pick:") -> action.drop(5)
+        action in listOf("⌫","↵","⇧","123","ABC","，","。","Emoji","Edit","Undo","Redo","Home","End","Copy","Paste","Cut","Sel","Del","Esc") -> action
+        else -> name(action,titles)
+    }
+    fun blocked(code:Char,wubiOnly:Boolean,direct:Boolean)=
+        wubiOnly && !direct && code.lowercaseChar()=='z'
+}

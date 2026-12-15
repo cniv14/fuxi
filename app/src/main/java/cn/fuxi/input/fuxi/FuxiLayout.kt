@@ -4,8 +4,15 @@ import kotlin.math.abs
 
 internal data class Key(
     val main: String, val up: String = "", val down: String = "",
-    val width: Float = 1f, val more: String = ""
+    val width: Float = 1f, val more: String = "",
+    val caption:String = "", val hold:String = ""
 ) {
+    val cursor get()=main==" " && up=="↑" && down=="↓"
+    fun withTap(action:String)=when {
+        action==" " -> copy(main=action,up="↑",down="↓")
+        cursor -> copy(main=action,up="",down="")
+        else -> copy(main=action)
+    }
     fun swipe(dx: Float, dy: Float, density: Float): String {
         if (abs(dy) < 13 * density || abs(dy) <= abs(dx) * .75f) return ""
         return if (dy < 0) up else down

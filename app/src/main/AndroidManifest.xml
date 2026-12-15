@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="@string/fuxi_name" android:icon="@mipmap/fuxi_launcher"
         android:allowBackup="false" android:theme="@style/Fuxi">
+        <activity android:name=".input.fuxi.KeyboardEditor" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".ControlCenter" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

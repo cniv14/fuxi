@@ -53,9 +53,66 @@ fun main(args: Array<String>) = runBlocking {
     check(FuxiEngine.lookup("uijx",Scheme.Natural,true).text=="世界")
     check(FuxiEngine.lookup("uurufa",Scheme.Natural,true).text=="输入法")
     check(FuxiEngine.lookup("vswf",Scheme.Natural,true).text=="中文")
+    for(enabled in listOf(false,true)) {
+        fun natural(code:String)=FuxiEngine.lookup(code,Scheme.Natural,enabled,Scheme.Natural.bit)
+        for(c in 'a'..'z') {
+            val result=natural(c.toString())
+            check(result.words.any { it.scheme=="natural" && it.code==c.toString() }) { "Missing initial $c" }
+        }
+        for(full in listOf("nihkvsgo","uurufa","uijx","vswf","zv")) {
+            for(i in (1..full.length)+(full.length-1 downTo 1)) {
+                val code=full.take(i)
+                val x=natural(code)
+                val last=x.sentence.last()
+                val pool=if(last.code==code) x else natural(last.code)
+                val menu=FuxiEngine.focusWords(x.sentence,x.sentence.lastIndex,pool.words,enabled,false)
+                check(last.scheme=="natural" && menu.isNotEmpty()) { "No candidates for $code: $x" }
+                if(i%2==1) check(last.code.length==1 && !last.canJoin()) { "Incomplete $code: $last" }
+                if(code=="nih") check(menu.any { it.text=="好" })
+                if(code=="nihk") check(x.text=="你好")
+            }
+        }
+        check(natural("n").words.any { it.text=="你" })
+        check(natural("ni").words.none { it.text=="年" })
+    }
+    check(FuxiEngine.lookup("n",Scheme.Mixed,false,9).words.none { it.scheme=="natural" })
+    check(defaultMask==6)
+    check(FuxiEngine.lookup("nihao",Scheme.Mixed,true,defaultMask).text=="你好")
+    check(FuxiEngine.lookup("Python",Scheme.Mixed,true,defaultMask).words.any { it.scheme=="english" })
+    println("Natural initial, completion, backspace and default schemes OK")
     check(FuxiEngine.lookup("nihk",Scheme.Mixed,true,9).words.any { it.scheme=="natural" && it.text=="你好" })
     check(FuxiEngine.lookup("nihk",Scheme.Mixed,true,8).text=="你好")
     check(FuxiEngine.lookup("nihk",Scheme.Mixed,true,7).words.none { it.scheme=="natural" })
+    check(schemeCaption(listOf(Scheme.Natural to "自然码双拼"))=="自然码双拼")
+    val defaults=listOf(Scheme.Pinyin to "白霜全拼",Scheme.English to "英文")
+    check(schemeCaption(defaults)=="拼音&英语")
+    check(schemeCaption(defaults,listOf("白霜","英文"))=="白霜&英文")
+    check(schemeCaption(defaults+(Scheme.Wubi to "五笔 86"))=="五笔&拼音&英语")
+    check(schemeCaption(defaults+(Scheme.Natural to "自然码双拼")+(null to "仓颉五代"))=="拼音&双拼&英语&仓颉")
+    check(Bindings.blocked('z',true,false) && !Bindings.blocked('z',true,true) && !Bindings.blocked('z',false,false))
+    val layout=CustomLayout.default
+    check(CustomLayout.read(layout.encode())==layout && CustomLayout.read("{")==layout)
+    val top=Position(0,0)
+    val letters=layout.letters
+    val customKey=Key("mode:abc/id","pick:1","code:nihk",1.25f,caption="方案",hold="text:你好")
+    val altered=layout.copy(letters=letters.replace(top,customKey))
+    check(CustomLayout.read(altered.encode())==altered)
+    check(Bindings.name(customKey.main,mapOf("abc/id" to "自定义方案"))=="自定义方案")
+    check(customKey.withTap(" ").cursor && !customKey.withTap(" ").withTap("a").cursor)
+    check(letters.snap(top,999f,0f,1000,400)==Position(0,9))
+    val across=letters.snap(top,0f,155f,1000,400)
+    check(across==Position(1,0))
+    val (moved,selected)=letters.move(top,across)
+    check(moved[selected].main=="q" && moved.rows[0].keys.size==9 && moved.rows[1].keys.size==10)
+    val extra=KeyPage(listOf(KeyRow(listOf(customKey)))+letters.rows)
+    val (merged,dest)=extra.move(top,Position(1,10))
+    check(merged[dest]==customKey && dest==Position(0,10) && merged.rows.size==4)
+    for(w in listOf(320,1080,1507)) for(page in listOf(letters,moved,merged,layout.numbers)) {
+        val slots=page.slots(w,719)
+        check(slots.first().left==0 && slots.last().right==w && slots.last().bottom==719)
+        for(row in slots.groupBy { it.pos.row }.values) check(row.zipWithNext().all { (x,y) -> x.right==y.left })
+    }
+    println("Space captions, gesture bindings, layout save and snap OK")
     val all = FuxiLayout.rows.flatten().associateBy { it.main }
     System.getenv("CHECKPOINT")?.let { path ->
         val imported = File(path).inputStream().use { Checkpoint.convert(it) }
@@ -167,6 +224,53 @@ fun main(args: Array<String>) = runBlocking {
     multi.add("bundle.zip",bundle.toByteArray().inputStream())
     val detected=multi.prepare()
     check(detected==mapOf("first" to "甲方案","second" to "乙方案"))
+    val onlyFirst=SchemeImport(listOf(source))
+    val subset=onlyFirst.resolve(listOf("first"))
+    check(subset.missing.isEmpty() && subset.schemas==listOf("first"))
+    check("first.dict.yaml" in subset.files && subset.files.keys.none { it.startsWith("second.") })
+    val primary=File(args.first(),"primary").apply { mkdirs() }
+    val supplemental=File(args.first(),"more").apply { mkdirs() }
+    val donor=File(args.first(),"donor").apply { mkdirs() }
+    File(primary,"first.schema.yaml").writeText(File(source,"first.schema.yaml").readText()
+        .replace("schema_id: first","schema_id: first\n  dependencies: [second]")+
+        "\nkey_binder:\n  import_preset: shortcuts\n")
+    File(primary,"first.dict.yaml").writeText(File(source,"first.dict.yaml").readText()
+        .replace("sort: original","sort: original\nimport_tables:\n  - words/extra"))
+    File(source,"second.schema.yaml").copyTo(File(donor,"second.schema.yaml"))
+    File(source,"second.dict.yaml").copyTo(File(donor,"second.dict.yaml"))
+    File(primary,"shortcuts.yaml").writeText("key_binder:\n  __include: keys:/bindings\n")
+    File(primary,"keys.yaml").writeText("bindings: {bindings: []}\n")
+    val partial=SchemeImport(listOf(primary,donor)).resolve(listOf("first"))
+    check(partial.missing==setOf("words/extra.dict.yaml")) { partial.toString() }
+    check("keys.yaml" in partial.files && partial.schemas==listOf("second","first"))
+    val extraZip=java.io.ByteArrayOutputStream()
+    java.util.zip.ZipOutputStream(extraZip).use { zip ->
+        zip.putNextEntry(java.util.zip.ZipEntry("wrapper/words/extra.dict.yaml"))
+        zip.write("---\nname: words/extra\nversion: '1'\nsort: original\ncolumns: [text, code]\n...\n补充词\tbc\n".encodeToByteArray())
+        zip.closeEntry()
+    }
+    val supplementPack=SchemeFiles(supplemental)
+    supplementPack.add("more.zip",extraZip.toByteArray().inputStream())
+    supplementPack.prepare(true)
+    val complete=SchemeImport(listOf(primary,supplemental,donor))
+    val resolved=complete.resolve(listOf("first"))
+    check(resolved.missing.isEmpty())
+    val installed=File(args.first(),"installed")
+    val visible=complete.install(resolved,installed,listOf("first"))
+    check(visible.keys==setOf("first"))
+    File(installed,"ready.json").writeText(org.json.JSONObject(visible).toString())
+    check(NativeRime.lookup(installed.path,"first","bc").words.any { it.text=="补充词" })
+    val installedConfig=File(installed,"source/first.schema.yaml")
+    SchemeUpdate.change(installed,"first",installedConfig.readText().replace("甲方案","单选"))
+    check(org.json.JSONObject(File(installed,"ready.json").readText()).length()==1)
+    check(NativeRime.lookup(installed.path,"first","bc").words.any { it.text=="补充词" })
+    // Removing a visible schema still required by a sibling must retain the dependency.
+    File(installed,"ready.json").writeText(org.json.JSONObject(detected).toString())
+    SchemeUpdate.change(installed,"second",null)
+    check(File(installed,"source/second.schema.yaml").isFile)
+    check(!org.json.JSONObject(File(installed,"ready.json").readText()).has("second"))
+    check(NativeRime.lookup(installed.path,"first","bc").words.any { it.text=="补充词" })
+    println("Single selection, dependency schema, local reuse, YAML includes, supplement and dictionary OK")
     val groups=detected.map { (id,name) ->
         NativeRime.run(packDir.path,id,"",true)
         NativeRime.lookup(packDir.path,id,"fx").also { check(it.words.any { item -> item.text==name }) }
@@ -187,6 +291,28 @@ fun main(args: Array<String>) = runBlocking {
     check(done.pending.isEmpty() && done.confirmed==listOf(swap,last.last()))
     check(revise(parts,"nihkfx",0,Segment("你","ni","natural"))?.pending=="hkfx")
     check(revise(parts,"nihkfx",0,last.first())==null)
+    File(packDir,"ready.json").writeText(org.json.JSONObject(detected).toString())
+    val firstConfig=File(source,"first.schema.yaml")
+    val originalConfig=firstConfig.readText()
+    for(invalid in listOf(originalConfig.replace("schema_id: first","schema_id: wrong"),
+        originalConfig.replace("dictionary: first","dictionary: ../outside"),
+        originalConfig.replace("dictionary: first","dictionary: missing_file"),"bad yaml")) {
+        check(runCatching { SchemeUpdate.change(packDir,"first",invalid) }.isFailure)
+        check(firstConfig.readText()==originalConfig)
+        check(NativeRime.lookup(packDir.path,"first","fx").words.any { it.text=="甲方案" })
+    }
+    SchemeUpdate.change(packDir,"first",originalConfig.replace("甲方案","修改后"))
+    check(File(packDir,"ready.json").readText().contains("修改后"))
+    check(NativeRime.lookup(packDir.path,"first","fx").words.any { it.text=="甲方案" })
+    SchemeUpdate.change(packDir,"first",null)
+    check(!firstConfig.exists() && File(source,"second.schema.yaml").exists())
+    check(NativeRime.lookup(packDir.path,"second","fx").words.any { it.text=="乙方案" })
+    val exported=java.io.ByteArrayOutputStream()
+    SchemeFiles(source).export(exported)
+    val again=SchemeFiles(File(args.first(),"after").apply { mkdirs() })
+    again.add("edited.zip",exported.toByteArray().inputStream())
+    check(again.prepare()==mapOf("second" to "乙方案"))
+    println("Rime edit, rollback, individual deletion and ZIP round-trip OK")
     println("ZIP + Student + focus: $detected / ${last.map { it.text }}")
     NativeRime.run("","","",false)
     println("OK")

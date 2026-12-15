@@ -107,6 +107,7 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
                     }
                     if(learn && r.parts.isNotEmpty()) {
                         fun add(s:Segment,custom:Int) {
+                            if(s.scheme=="natural" && s.code.length%2!=0) return
                             val bucket=if(s.scheme=="english") "english-"+r.englishCase else s.scheme
                             db.execSQL("INSERT OR IGNORE INTO words VALUES(?,?,?,?,?,0)",
                                 arrayOf<Any>(bucket,s.code,s.text,s.scheme,custom))

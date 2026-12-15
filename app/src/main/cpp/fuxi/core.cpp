@@ -313,6 +313,25 @@ struct Engine {
     }
     std::vector<Dictionary> dictionaries;
     std::optional<Frost> frost, natural;
+    // The index contains complete syllables only. Cache the most frequent
+    // characters under each initial for the half-entered final syllable.
+    std::array<std::vector<Frost::Row>,26> initials;
+    const std::vector<Frost::Row>& initial_candidates(char initial) {
+        auto& rows = initials[lower(initial)-'a'];
+        if (!rows.empty()) return rows;
+        size_t inspected = 0;
+        for (char final='a'; final<='z'; ++final) {
+            natural->match(std::string{lower(initial),final},0,inspected,
+                [&](size_t end,const Frost::Row& row) {
+                    if (end==2 && next_character(row.text,0)==row.text.size()) rows.push_back(row);
+                });
+        }
+        std::stable_sort(rows.begin(),rows.end(),[](auto& a,auto& b){return a.score>b.score;});
+        std::unordered_set<std::string_view> seen;
+        rows.erase(std::remove_if(rows.begin(),rows.end(),[&](auto& r){return !seen.insert(r.text).second;}),rows.end());
+        if (rows.size()>50) rows.resize(50);
+        return rows;
+    }
     std::unordered_map<std::string, double> personal;
     std::unordered_map<std::string, double> ranking;
     std::vector<CachedEdges> cache;
@@ -556,6 +575,16 @@ struct Engine {
                     (exclusive_only && edge.scheme != exclusive)) continue;
                 edge.score += scheme_bonus(edge.scheme);
                 edges.push_back(std::move(edge));
+            }
+            // Never cache partial edges with exact matches. Typing the final
+            // key, deleting it or changing schemes must replace them immediately.
+            if (exclusive_only && match_natural && natural && i+1==n && letter(ch)) {
+                size_t begin=i;
+                while (begin>start && letter(raw[begin-1])) --begin;
+                if ((i-begin)%2==0) {
+                    for (const auto& row : initial_candidates(ch))
+                        edges.push_back({i,n,std::string(row.text),"natural","completion",row.score-0.4});
+                }
             }
             if (i + 1 < word_end && (!exclusive_only ? (mixed_mask & 1) : std::string_view(exclusive) == "wubi86"))
                 join_characters(graph, i);
