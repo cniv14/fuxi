@@ -25,6 +25,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         animationStyle=0
         inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
     }
+    private val skin=KeyboardSkin(prefs)
     private val travelScale=wheelTravel(prefs.number("wheel_travel",100))
     private lateinit var fan:WheelFan
     private var originX=0f
@@ -43,6 +44,19 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         touch[1]=point[1]+y
         val frame=Rect()
         anchor.getWindowVisibleDisplayFrame(frame)
+        // Leave the system gesture area and cutouts clear, including in landscape.
+        val root=anchor.rootView
+        val insets=androidx.core.view.ViewCompat.getRootWindowInsets(root)?.getInsets(
+            androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+        val pos=IntArray(2)
+        root.getLocationOnScreen(pos)
+        if(root.width>0) {
+            frame.left=max(frame.left,pos[0]+(insets?.left ?: 0))
+            frame.right=min(frame.right,pos[0]+root.width-(insets?.right ?: 0))
+        }
+        if(root.height>0) frame.bottom=min(frame.bottom,pos[1]+root.height-(insets?.bottom ?: 0))
+        frame.top=max(frame.top,insets?.top ?: 0)
+        frame.inset(ceil(3*d).toInt(),ceil(3*d).toInt())
         if(frame.isEmpty) return false
         val centers=angles ?: List(labels.size) { it*360f/labels.size }
         fan=wheelFan(touch[0],touch[1],d,prefs.number("wheel_scale",100),prefs.number("wheel_dx",0),
@@ -84,9 +98,9 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             select(-1)
             return
         }
-        val x=event.rawX-fan.cx
-        val y=event.rawY-fan.cy
-        val fraction=hypot(x,y)/(fan.radius*travelScale)
+        val x=dx/travelScale+touch[0]-fan.cx
+        val y=dy/travelScale+touch[1]-fan.cy
+        val fraction=hypot(x,y)/fan.radius
         if(quick && (event.eventTime-openedAt<85 || travel<fan.radius*.41f*travelScale)) {
             select(if(abs(dx)>abs(dy)) (if(dx>0) 1 else 3) else (if(dy<0) 0 else 2))
             return
@@ -126,22 +140,42 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
     override fun onDraw(canvas:Canvas) {
         val r=fan.radius
         canvas.translate(originX,originY)
-        paint.color=0xf0152036.toInt()
-        canvas.drawArc(RectF(-r,-r,r,r),fan.start-90f,fan.sweep,true,paint)
+        val depth=skin.depth
+        val base=skin.mix(skin.base,skin.surface,.35f)
+        val face=skin.mix(skin.surface,skin.accent,.075f)
+        val rim=RectF(-r,-r,r,r)
+        paint.color=skin.alpha(base,248)
+        canvas.drawArc(rim,fan.start-90f,fan.sweep,true,paint)
+        paint.style=Paint.Style.STROKE
+        paint.strokeWidth=d
+        paint.color=skin.alpha(skin.accent,104)
+        canvas.drawArc(rim,fan.start-90f,fan.sweep,false,paint)
+        val normal=LinearGradient(0f,-r,0f,r,
+            skin.mix(face,Color.WHITE,depth*if(skin.dark) .14f else .58f),
+            skin.mix(face,skin.accent,.12f*depth),Shader.TileMode.CLAMP)
+        val secondary=LinearGradient(-r,0f,r,0f,face,skin.mix(face,skin.accent,.24f*depth),Shader.TileMode.CLAMP)
         fun slice(s:WheelSlice,title:String,selected:Boolean) {
             val offset=s.middle*r
             paint.style=Paint.Style.STROKE
             paint.strokeWidth=(s.outer-s.inner)*r
-            paint.color=when {
-                selected && title=="忘记" -> 0xffc04458.toInt()
-                selected -> 0xff047e88.toInt()
-                s.inner>=1f -> 0xff324c73.toInt()
-                else -> 0xff2b405c.toInt()
+            paint.color=Color.WHITE
+            val activeColor=if(title=="忘记") skin.mix(skin.primary,0xffbe2948.toInt(),.84f) else skin.primary
+            paint.shader=when {
+                selected -> LinearGradient(0f,-r,0f,r,skin.mix(activeColor,Color.WHITE,.08f*depth),
+                    skin.mix(activeColor,Color.BLACK,.12f*depth),Shader.TileMode.CLAMP)
+                s.inner>=1f -> secondary
+                else -> normal
             }
             val gap=min(1.2f,s.width*.065f)
             canvas.drawArc(RectF(-offset,-offset,offset,offset),s.start-90f+gap,s.width-2*gap,false,paint)
+            paint.shader=null
+            paint.strokeWidth=if(selected) 2*d else .8f*d
+            paint.color=skin.alpha(if(selected) skin.accent else skin.ink,if(selected) 225 else 46)
+            val edge=s.outer*r-d
+            canvas.drawArc(RectF(-edge,-edge,edge,edge),s.start-90f+gap,s.width-2*gap,false,paint)
             paint.style=Paint.Style.FILL
-            paint.color=if(selected) Color.WHITE else 0xffe3f1ff.toInt()
+            paint.typeface=if(selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            paint.color=if(!selected) skin.ink else if(title=="忘记") Color.WHITE else skin.onPrimary
             val a=(s.angle-90f)*PI/180
             paint.textSize=r*(if(title.length==1) .213f else .15f)
             val limit=min((s.outer-s.inner)*r*.94f,offset*s.width*.014f)
@@ -156,9 +190,15 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         val h=minOf(if(lines.size>1) r*.17f else r*.11f,height*.45f)
         val cx=originX.coerceIn(half,width-half)-originX
         val cy=originY.coerceIn(h,height-h)-originY
-        paint.color=0xf6122034.toInt()
+        paint.typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        paint.color=skin.mix(skin.surface,skin.accent,.12f)
         canvas.drawRoundRect(cx-half,cy-h,cx+half,cy+h,h*.6f,h*.6f,paint)
-        paint.color=0xff92eddf.toInt()
+        paint.style=Paint.Style.STROKE
+        paint.strokeWidth=d
+        paint.color=skin.alpha(skin.accent,95)
+        canvas.drawRoundRect(cx-half,cy-h,cx+half,cy+h,h*.6f,h*.6f,paint)
+        paint.style=Paint.Style.FILL
+        paint.color=skin.ink
         for((index,line) in lines.withIndex()) {
             paint.textSize=.138f*r
             val length=paint.measureText(line)

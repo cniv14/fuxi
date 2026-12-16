@@ -269,7 +269,7 @@ class ControlCenter : ComponentActivity() {
             }
         }
         val network=if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
-        body.put(label("伏羲输入法   0.2.0-alpha.9   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
+        body.put(label("伏羲输入法   0.2.0-alpha.10   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private var token=""

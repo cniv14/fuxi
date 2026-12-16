@@ -177,6 +177,29 @@ fun main(args: Array<String>) = runBlocking {
         }
         fan.tones.forEachIndexed { i,t -> check(fan.tones.indexOfFirst { it.contains(t.angle) }==i) }
     }
+    val centered=wheelFan(160f,260f,1f,100,0,0,0,0,320,640,wheelAngles(12),3)
+    check(centered.sweep==360f && centered.radius>100)
+    // A close fit keeps the primary wheel whole. The tone ring may face another direction.
+    val near=wheelFan(105f,260f,1f,100,0,0,0,0,360,640,wheelAngles(12),3)
+    check(near.sweep==360f && near.radius==105f)
+    val larger=wheelFan(105f,260f,1f,150,0,0,0,0,360,640,wheelAngles(12),3)
+    check(larger.sweep<360f && larger.radius>near.radius)
+    for(scale in listOf(70,100,125,150)) for(width in listOf(270,420,820)) {
+        val height=if(width==820) 320 else 640
+        for(x in listOf(0f,width*.14f,width*.4f,width*.5f,width*.85f,width.toFloat()))
+        for(y in listOf(0f,height*.5f,height*.94f,height.toFloat()))
+        for(dx in listOf(-40,0,40)) for(tone in listOf(-1,3)) {
+            val fan=wheelFan(x,y,1f,scale,dx,-dx,8,24,width-8,height-12,wheelAngles(16),tone)
+            check(fan.sweep in 88f..360f)
+            for((index,s) in fan.slices.withIndex()) check(fan.hit(s.angle,s.middle)==index)
+            for(s in fan.slices+fan.tones) for(k in 0..12) {
+                val angle=Math.toRadians((s.start+s.width*k/12.0))
+                val xx=fan.cx+kotlin.math.sin(angle)*fan.radius*s.outer
+                val yy=fan.cy-kotlin.math.cos(angle)*fan.radius*s.outer
+                check(xx>=7.99 && xx<=width-7.99 && yy>=23.99 && yy<=height-11.99) { "$xx $yy $fan" }
+            }
+        }
+    }
     println("Finger-centered wheel, edges, corners, tone sectors and 30% gesture gain OK")
     for(n in 4..16) {
         val positions=wheelAngles(n)

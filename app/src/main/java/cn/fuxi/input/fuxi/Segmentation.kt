@@ -97,15 +97,16 @@ internal fun wheelFan(x:Float,y:Float,density:Float,percent:Int,dx:Int,dy:Int,
                       left:Int,top:Int,right:Int,bottom:Int,angles:List<Float>,toneIndex:Int):WheelFan {
     val cx=(x+dx.coerceIn(WheelSettings.horizontal)*density).coerceIn(left.toFloat(),right.toFloat())
     val cy=(y+dy.coerceIn(WheelSettings.vertical)*density).coerceIn(top.toFloat(),bottom.toFloat())
-    val extent=if(toneIndex>=0) 1.46f else 1f
-    val radius=minOf((if(angles.size>7) 113 else 101)*density*percent.coerceIn(WheelSettings.scale)/100,
-        minOf(right-left,bottom-top)/(2f*extent))
-    val reach=radius*extent
-    val full=cx-left>=reach && right-cx>=reach && cy-top>=reach && bottom-cy>=reach
-    var start=0f
-    var sweep=360f
-    if(!full) {
-        // Scan twice to include a sector crossing twelve o'clock.
+    // Secondary choices need space only along their own arc. Allow a small
+    // reduction in scale to keep a whole ring when it almost fits.
+    val shortest=minOf(right-left,bottom-top).toFloat()
+    val requested=(if(angles.size>7) 113 else 101)*density*percent.coerceIn(WheelSettings.scale)/100
+    val margin=minOf(cx-left,right-cx,cy-top,bottom-cy)
+    val room=minOf(maxOf(cx-left,right-cx),maxOf(cy-top,bottom-cy))
+    val limit=minOf(requested,shortest*.5f,if(toneIndex>=0) room/1.24f else room)
+    val radius=if(margin>=limit*.90f) minOf(margin,limit) else limit
+    fun arc(reach:Float):Pair<Float,Float> {
+        if(margin>=reach) return 0f to 360f
         val fits=BooleanArray(360) { i ->
             val rad=Math.toRadians(i.toDouble())
             val px=cx+kotlin.math.sin(rad)*reach
@@ -114,12 +115,15 @@ internal fun wheelFan(x:Float,y:Float,density:Float,percent:Int,dx:Int,dy:Int,
         }
         var run=0
         var longest=0
+        var from=0
         for(i in 0 until 720) {
             run=if(fits[i%360]) run+1 else 0
-            if(run>longest) { longest=run; start=((i-run+1)%360).toFloat() }
+            if(run>longest) { longest=run; from=(i-run+1)%360 }
         }
-        sweep=(longest-1).coerceIn(1,360).toFloat()
+        return from.toFloat() to (longest-1).coerceIn(0,360).toFloat()
     }
+    val (start,sweep)=arc(radius)
+    val full=sweep==360f
     val slots=if(full) angles.map { a ->
         val before=angles.minOf { if(it==a) 360f else (a-it+360f)%360f }/2f
         val after=angles.minOf { if(it==a) 360f else (it-a+360f)%360f }/2f
@@ -128,7 +132,7 @@ internal fun wheelFan(x:Float,y:Float,density:Float,percent:Int,dx:Int,dy:Int,
         // Rotate the order, preserving clockwise neighbours even across the zero angle.
         val first=start+(sweep-360f)/2f
         val order=angles.indices.sortedBy { (angles[it]-first+720f)%360f }.toMutableList()
-        val inner=if(sweep/angles.size<19f) (angles.size*.4f).roundToInt() else 0
+        val inner=if(sweep/angles.size*radius<1950f*density) (angles.size*.4f).roundToInt() else 0
         if(toneIndex in order.take(inner)) { order.remove(toneIndex); order.add(toneIndex) }
         angles.indices.map { i ->
             val j=order.indexOf(i)
@@ -140,10 +144,20 @@ internal fun wheelFan(x:Float,y:Float,density:Float,percent:Int,dx:Int,dy:Int,
         }
     }
     val tones=if(toneIndex<0) emptyList() else {
-        val width=minOf(sweep,180f)
         val center=slots[toneIndex].angle
-        val first=if(full) center-90f else start+((center-start+360f)%360f-width/2f).coerceIn(0f,sweep-width)
-        List(4) { i -> WheelSlice((first+(i+.5f)*width/4)%360f,first+i*width/4,width/4,1.015f,1.425f) }
+        // Use a smaller outer annulus only on narrow displays. Reposition
+        // the submenu independently instead of clipping the first ring.
+        var outer=1.445f
+        var available=arc(radius*outer)
+        while(available.second<75f && outer>1.20f) {
+            outer-=.045f
+            available=arc(radius*outer)
+        }
+        val (from,span)=available
+        val width=minOf(span,180f)
+        val delta=(center-from-span/2+900f)%360f-180f
+        val first=if(span==360f) center-90f else from+((span-width)/2+delta).coerceIn(0f,span-width)
+        List(4) { i -> WheelSlice((first+(i+.5f)*width/4)%360f,first+i*width/4,width/4,1.005f,outer-.012f) }
     }
     return WheelFan(cx,cy,radius,start,sweep,slots,tones)
 }
