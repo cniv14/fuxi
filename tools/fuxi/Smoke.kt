@@ -162,6 +162,35 @@ fun main(args: Array<String>) = runBlocking {
     check(CustomLayout.read(layout.encode())==layout && CustomLayout.read("{")==layout)
     val top=Position(0,0)
     val letters=layout.letters
+    val withLegends=layout.copy(letters=letters.replace(top,letters[top].copy(upperCaption="数字",lowerCaption="")))
+    check(CustomLayout.read(withLegends.encode())==withLegends)
+    check(withLegends.letters[top].swipe(0f,-30f,1f)=="1" && withLegends.letters[top].swipe(0f,30f,1f)=="!")
+    check(CustomLayout.read(org.json.JSONObject(layout.encode()).put("version",4).toString())==layout)
+    check(withLegends.letters.usageKind(KeyboardPage.Letters)==letters.usageKind(KeyboardPage.Letters))
+    for(n in 4..16) {
+        val positions=wheelAngles(n)
+        check(positions.size==n && positions.distinct().size==n && positions.all { it>=0 && it<360 })
+        check(positions.take(4)==listOf(0f,90f,180f,270f))
+    }
+    check(swipeDirection(0f,-18f,1f,5,5)==0 && swipeDirection(18f,0f,1f,5,5)==1)
+    check(swipeDirection(0f,18f,1f,5,5)==2 && swipeDirection(-18f,0f,1f,5,5)==3)
+    check(swipeDirection(2f,2f,1f,5,5)==-1)
+    check(listOf(337.5f,22.5f,67.5f,112.5f).map { toneSector(it,45f) }==listOf(0,1,2,3))
+    check(toneSector(180f,45f)==-1)
+    for(mode in listOf(TypingMode(),TypingMode(true),TypingMode(false,true),TypingMode(true,false))) {
+        val alphabet=FuxiLayout.rows.flatten().filter { it.main.length==1 && it.main[0] in 'a'..'z' }
+        val greek=mutableSetOf<Char>()
+        for(k in alphabet) {
+            val menu=keyWheel(k,mode.key(k.up),mode.key(k.down),false)
+            check(menu.size in 4..16 && menu.distinctBy { it.label }.size==menu.size) { menu.toString() }
+            check(menu[0].action==k.up && menu[2].action==k.down)
+            menu[3].label.singleOrNull()?.takeIf { it in greekLetters }?.let { greek.add(it) }
+            val tones=menu.singleOrNull { it.tones.isNotEmpty() }
+            if(k.main in listOf("a","o","e","i","u")) check(tones?.tones?.length==4) else check(tones==null)
+        }
+        check(greek==greekLetters.toSet())
+    }
+    println("Legends, cardinal swipes, Greek letters, wheel positions and tone arcs OK")
     val home=letters.slots(1000,400).filter { it.pos.row==1 }
     check(home.map { letters[it.pos].main }==listOf("分词","a","s","d","f","g","h","j","k","l","锁定"))
     check(home.drop(1).dropLast(1).map { it.center.toInt() }==(100..900 step 100).toList())

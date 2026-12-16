@@ -33,7 +33,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             } else if (key.more.isNotEmpty()) {
                 held = true
                 val letters=key.main.startsWith("letters:") && key.more==key.main.drop(8)
-                orbit=board.symbolWheel(this@FuxiKeyView,startX,startY,key.more,letters)
+                orbit=board.symbolWheel(this@FuxiKeyView,startX,startY,key)
                 if(orbit==null) {
                     if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     board.showGroup(key.more,letters)
@@ -66,6 +66,17 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             drag.move(dx, dy, board::cursor)
             if (drag.moved || maxOf(abs(dx),abs(dy))>8*d) removeCallbacks(hold)
         } else {
+            if(key.more.isNotEmpty() && swipe.isEmpty()) {
+                val direction=swipeDirection(dx,dy,d,board.upLevel,board.downLevel)
+                if(direction>=0) {
+                    orbit=board.symbolWheel(this,startX,startY,key,direction)
+                    if(orbit!=null) {
+                        removeCallbacks(hold)
+                        held=true
+                        return
+                    }
+                }
+            }
             val next = key.swipe(dx,dy,d,board.upLevel,board.downLevel)
             if (next.isNotEmpty()) {
                 removeCallbacks(hold)
@@ -181,8 +192,8 @@ internal class KeyPainter(context:android.content.Context) {
             icon.setBounds((cx-r).toInt(), (cy-r).toInt(), (cx+r).toInt(), (cy+r).toInt())
             icon.draw(canvas)
         }
-        draw(upText, cx, .19f * h, hint, swipe == key.up && isPressed)
-        draw(downText, cx, .81f * h, hint, swipe == key.down && isPressed)
+        draw(key.upperCaption ?: upText, cx, .19f * h, hint, swipe == key.up && isPressed)
+        draw(key.lowerCaption ?: downText, cx, .81f * h, hint, swipe == key.down && isPressed)
         if (key.cursor && key.caption.isEmpty() && w>52*d) {
             draw("←", gap + 11*d, cy, hint * 1.4f)
             draw("→", w - gap - 11*d, cy, hint * 1.4f)

@@ -260,6 +260,19 @@ class KeyboardEditor : ComponentActivity() {
             option("键帽文字",key.caption.ifEmpty { "自动" }) {
                 input("键帽文字 · 留空自动显示",key.caption,16) { update(key.copy(caption=it)) }
             }
+            fun legend(title:String,current:String?,set:(String?)->Unit) {
+                option(title,current?.ifEmpty { "隐藏" } ?: "跟随滑动功能") {
+                    choose(title,listOf("跟随滑动功能","自定义文字","隐藏")) { mode ->
+                        when(mode) {
+                            0 -> set(null)
+                            1 -> input("$title · 仅改变显示",current.orEmpty(),12) { set(it.trim()) }
+                            2 -> set("")
+                        }
+                    }
+                }
+            }
+            legend("键帽上标",key.upperCaption) { update(key.copy(upperCaption=it)) }
+            legend("键帽下标",key.lowerCaption) { update(key.copy(lowerCaption=it)) }
             listOf(key.main,key.up,key.down,key.hold).forEachIndexed { index,action ->
                 val title=listOf("轻点","上滑","下滑","长按")[index]
                 val value=when {

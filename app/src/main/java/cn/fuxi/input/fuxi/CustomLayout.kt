@@ -86,11 +86,12 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
             for(row in page.rows) {
                 val keys=JSONArray()
                 for(k in row.keys) keys.put(JSONObject().put("tap",k.main).put("width",k.width.toDouble())
+                    .put("upperCaption",k.upperCaption).put("lowerCaption",k.lowerCaption)
                     .put("caption",k.caption).put("up",k.up).put("down",k.down).put("hold",k.hold).put("group",k.more).put("before",k.before.toDouble()))
                 put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble()))
             }
         }
-        return JSONObject().put("version",4).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit)).toString()
+        return JSONObject().put("version",5).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit)).toString()
     }
     companion object {
         private val defaultEdit=KeyPage(listOf(
@@ -129,7 +130,9 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                             val o=keys.getJSONObject(c)
                             Key(o.getString("tap"),o.optString("up"),o.optString("down"),
                                 o.getDouble("width").toFloat(),o.optString("group"),o.optString("caption"),o.optString("hold"),
-                                o.optDouble("before",0.0).toFloat())
+                                o.optDouble("before",0.0).toFloat(),
+                                if(o.isNull("upperCaption")) null else o.getString("upperCaption"),
+                                if(o.isNull("lowerCaption")) null else o.getString("lowerCaption"))
                         },row.optDouble("inset",0.0).toFloat(),row.optDouble("weight",1.0).toFloat())
                     })
                 }

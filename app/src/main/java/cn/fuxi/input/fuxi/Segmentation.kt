@@ -80,9 +80,9 @@ internal object WheelSettings {
 internal data class WheelBounds(val left:Int,val top:Int,val size:Int)
 
 internal fun wheelBounds(x:Float,y:Float,count:Int,density:Float,percent:Int,dx:Int,dy:Int,
-                         left:Int,top:Int,right:Int,bottom:Int):WheelBounds {
+                         left:Int,top:Int,right:Int,bottom:Int,paddingFactor:Float=1f):WheelBounds {
     val base=if(count>7) 226 else 202
-    val size=minOf((base*density*percent.coerceIn(WheelSettings.scale)/100).roundToInt(),
+    val size=minOf((base*density*paddingFactor*percent.coerceIn(WheelSettings.scale)/100).roundToInt(),
         right-left,bottom-top).coerceAtLeast(0)
     fun origin(touch:Float,shift:Int,start:Int,end:Int)=
         (touch+shift*density-size/2f).roundToInt().coerceIn(start,maxOf(start,end-size))
@@ -95,4 +95,33 @@ internal fun wheelSector(x:Float,y:Float,radius:Float,count:Int):Int {
     if(count<=0 || distance<radius*.39f || distance>radius*1.45f) return -1
     val fraction=kotlin.math.atan2(x.toDouble(),-y.toDouble())/(2*Math.PI)
     return ((fraction+1)*count).roundToInt()%count
+}
+
+// Screen angles, clockwise from the top. Each quadrant shares its space equally.
+internal fun wheelAngles(count:Int):List<Float> {
+    if(count<4) return List(count) { it*360f/count }
+    val angles=mutableListOf(0f,90f,180f,270f)
+    val quadrants=listOf(0,2,1,3)
+    for(i in 0 until count-4) {
+        val steps=2+(count-5-i%4)/4
+        angles.add(90f*(quadrants[i%4]+(i/4+1f)/steps))
+    }
+    return angles
+}
+
+internal fun wheelAngle(x:Float,y:Float) =
+    (Math.toDegrees(kotlin.math.atan2(x.toDouble(),-y.toDouble())).toFloat()+360f)%360f
+internal fun angleDelta(angle:Float,base:Float)=(angle-base+540f)%360f-180f
+
+internal fun toneSector(angle:Float,base:Float):Int {
+    val offset=angleDelta(angle,base)
+    return if(kotlin.math.abs(offset)>90f) -1 else ((offset+90f)/45f).toInt().coerceIn(0,3)
+}
+
+internal fun swipeDirection(dx:Float,dy:Float,density:Float,up:Int,down:Int):Int {
+    if(kotlin.math.abs(dx)>kotlin.math.abs(dy))
+        return if(kotlin.math.abs(dx)<16*density) -1 else if(dx>0) 1 else 3
+    val sensitivity=if(dy<0) up else down
+    if(kotlin.math.abs(dy)<(13+2*(5-sensitivity.coerceIn(1,9)))*density) return -1
+    return if(dy<0) 0 else 2
 }

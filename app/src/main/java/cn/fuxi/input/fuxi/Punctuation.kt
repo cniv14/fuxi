@@ -101,6 +101,8 @@ private val symbolNames=mapOf(
 
 internal fun symbolHint(value:String):String {
     if(value=="……") return "省略号"
+    val greek=greekLetters.indexOf(value.lowercase())
+    if(greek>=0) return (if(value==value.lowercase()) "小写" else "大写")+"\n"+greekNames[greek]
     val c=value.singleOrNull()
     val ascii=if(c!=null && c in '！'..'～') c-0xfee0 else c
     val name=symbolNames[ascii] ?: return Character.getName(value.codePointAt(0)) ?: value
@@ -109,4 +111,33 @@ internal fun symbolHint(value:String):String {
         c!=null && c in '!'..'~' -> "半角\n$name"
         else -> name
     }
+}
+
+internal val greekLetters="αβγδεζηθικλμνξοπρστυφχψω"
+private val greekKeys="abgdezhqiklmncoprstufxyw".zip(greekLetters).toMap()
+private val greekNames="阿尔法 贝塔 伽马 德尔塔 艾普西龙 泽塔 伊塔 西塔 约塔 卡帕 拉姆达 缪 纽 克西 奥密克戎 派 柔 西格玛 陶 宇普西龙 斐 希 普西 欧米伽".split(" ")
+private val toneForms=mapOf("a" to "āáǎà","o" to "ōóǒò","e" to "ēéěè","i" to "īíǐì","u" to "ūúǔù")
+
+internal data class WheelItem(val label:String,val action:String?=null,val tones:String="")
+
+/** The first four entries are up, right, down and left. Extra symbols fill the gaps. */
+internal fun keyWheel(key:Key,up:String,down:String,shifted:Boolean):List<WheelItem> {
+    val letters=key.main.startsWith("letters:") && key.main.drop(8)==key.more
+    val choices=linkedMapOf<String,WheelItem>()
+    fun add(item:WheelItem) {
+        if(item.label.isNotEmpty() && item.label!=up && item.label!=down)
+            choices.getOrPut(item.label) { item }
+    }
+    for(value in longPressValues(key.more,letters)) {
+        add(if(letters) WheelItem(if(shifted) value.uppercase() else value,value) else WheelItem(value))
+    }
+    val greek=greekKeys[key.main.singleOrNull()]?.let { if(shifted) it.uppercase() else it.toString() }
+    if(greek!=null) add(WheelItem(greek))
+    val top=up.takeIf { it.isNotEmpty() }?.let { WheelItem(it,key.up) }
+    val bottom=down.takeIf { it.isNotEmpty() && it!=up }?.let { WheelItem(it,key.down) }
+    val left=greek?.let { choices.remove(it) } ?: choices.values.firstOrNull()?.also { choices.remove(it.label) }
+    val right=choices.values.firstOrNull()?.also { choices.remove(it.label) }
+    val pinned=listOfNotNull(top,right,bottom,left)
+    val tones=toneForms[key.main]?.let { if(shifted) it.uppercase() else it }
+    return pinned+listOfNotNull(tones?.let { WheelItem("声调",tones=it) })+choices.values
 }

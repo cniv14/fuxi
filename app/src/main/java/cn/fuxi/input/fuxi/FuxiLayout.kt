@@ -5,7 +5,9 @@ import kotlin.math.abs
 internal data class Key(
     val main: String, val up: String = "", val down: String = "",
     val width: Float = 1f, val more: String = "",
-    val caption:String = "", val hold:String = "", val before:Float=0f
+    val caption:String = "", val hold:String = "", val before:Float=0f,
+    // null follows the action, empty hides the legend.
+    val upperCaption:String?=null, val lowerCaption:String?=null
 ) {
     val holdAction get()=if(main==" " && hold.isEmpty() && more.isEmpty()) "language" else hold
     val cursor get()=main==" " && up=="↑" && down=="↓"

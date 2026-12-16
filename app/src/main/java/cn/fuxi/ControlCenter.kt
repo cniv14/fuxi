@@ -443,7 +443,8 @@ class ControlCenter : ComponentActivity() {
                 toggle("下拉滑选 · 横向划过候选后松手选中","glide_pick",false)
                 note("开启后，先从候选向下拖一小段，再左右移动。滑回候选栏上方可取消。")
                 toggle("长按候选显示轮盘","candidate_wheel")
-                toggle("长按标点和字母组显示轮盘","symbol_wheel")
+                toggle("滑动或长按打开按键轮盘","symbol_wheel")
+                note("上下左右快滑松手直选，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
                 fun adjust(title:String,key:String,range:IntRange,initial:Int) =
                     slider(title,key,range.first,range.last,initial)
                 adjust("轮盘大小（%）","wheel_scale",WheelSettings.scale,100)

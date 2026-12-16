@@ -96,15 +96,29 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(fly || glow) effects.emit(source,if(fly) label(key) else "",glow,header.top+header.height*.36f)
     }
 
-    fun symbolWheel(source:View,x:Float,y:Float,symbols:String,letters:Boolean):Orbit? {
+    fun symbolWheel(source:View,x:Float,y:Float,key:Key,direction:Int = -1):Orbit? {
         if(!prefs.flag("symbol_wheel")) return null
-        val values=longPressValues(symbols,letters)
-        if(values.size !in 2..10) return null
-        val hints=if(letters) emptyList() else values.map(::symbolHint)
-        val menu=Orbit(source,if(letters) values.map(::label) else values,prefs,hints) { index ->
-            if(letters) action(values[index]) else literal(values[index])
+        val items=keyWheel(key,hint(key.up),hint(key.down),shifted)
+        if(items.size !in 2..16 || (direction>=0 && items.size<4)) return null
+        val toneIndex=items.indexOfFirst { it.tones.isNotEmpty() }
+        val tones=items.getOrNull(toneIndex)?.tones.orEmpty()
+        val hints=items.map {
+            when {
+                it.tones.isNotEmpty() -> "声调\n向外滑"
+                it.action!=null && it.action.length>1 -> Bindings.name(it.action,titles)
+                it.label.first().isDigit() -> "数字 "+it.label
+                it.action!=null && it.label.first().isLetter() -> it.label
+                else -> symbolHint(it.label)
+            }
         }
-        return menu.takeIf { it.open(x,y) }
+        val menu=Orbit(source,items.map { it.label },prefs,hints,wheelAngles(items.size),toneIndex,tones) { i ->
+            if(i>=items.size) literal(tones[i-items.size].toString())
+            else {
+                val item=items[i]
+                if(item.action!=null) action(item.action) else literal(item.label)
+            }
+        }
+        return menu.takeIf { it.open(x,y,direction) }
     }
     private var pending=""
     private val fixed=mutableListOf<Segment>()
