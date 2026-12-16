@@ -10,6 +10,7 @@ std::mutex gate;
 RimeApi* api = nullptr;
 RimeSessionId session = 0;
 std::string current;
+jlong live_owner=0;
 
 std::string utf(JNIEnv* env, jstring value) {
     const auto* ptr = env->GetStringUTFChars(value, nullptr);
@@ -23,12 +24,15 @@ void closeSession() {
     if (session) api->destroy_session(session);
     session = 0;
     current.clear();
+    live_owner=0;
     if (api) api->finalize();
     api = nullptr;
 }
 
-void activate(const std::string &root, const std::string &schema, bool deploy) {
-    if (!deploy && session && current == root + "/" + schema) return;
+void activate(const std::string &root, const std::string &schema, bool deploy, bool standalone) {
+    static bool was_standalone=false;
+    if (!deploy && session && standalone==was_standalone && current == root + "/" + schema) return;
+    was_standalone=standalone;
     closeSession();
     api = rime_get_api();
     RIME_STRUCT(RimeTraits, traits);
@@ -44,7 +48,7 @@ void activate(const std::string &root, const std::string &schema, bool deploy) {
     traits.modules = modules;
     api->setup(&traits);
     api->initialize(&traits);
-    registerTranslator();
+    if (!standalone) registerTranslator();
     if (deploy) {
         if (!api->deploy_config_file("default.yaml", "config_version") ||
             !api->deploy_schema((source + "/" + schema + ".schema.yaml").c_str()))
@@ -70,6 +74,7 @@ Java_cn_fuxi_input_fuxi_NativeRime_run(JNIEnv* env, jobject, jstring root, jstri
         const auto dir = utf(env, root);
         if (dir.empty()) { closeSession(); return nullptr; }
         activate(dir, utf(env, id), deploy);
+        live_owner=0;
         std::string result;
         if (!deploy) {
             const auto code = utf(env, input);
@@ -100,6 +105,74 @@ Java_cn_fuxi_input_fuxi_NativeRime_run(JNIEnv* env, jobject, jstring root, jstri
     } catch (const std::exception &e) {
         closeSession();
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), e.what());
+        return nullptr;
+    }
+}
+
+// Native sessions are sequential: do not reconstruct the composition between
+// keystrokes. The session owner changes on editor switch, reset and redeploy.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_cn_fuxi_input_fuxi_NativeRime_step(JNIEnv* env,jobject,jstring root,jstring id,
+        jlong owner,jint command,jboolean private_input) {
+    using namespace fx;
+    std::lock_guard<std::mutex> guard(gate);
+    try {
+        const auto dir=utf(env,root), schema=utf(env,id);
+        activate(dir,schema,false,true);
+        if (live_owner!=owner) {
+            // A different input field must not inherit commit history, transient
+            // options or context-sensitive learning from the previous editor.
+            if (live_owner) {
+                api->destroy_session(session);
+                session=api->create_session();
+                if (!session || !api->select_schema(session,schema.c_str()))
+                    throw std::runtime_error("Rime could not reset editor session");
+                api->set_option(session,"ascii_mode",False);
+            }
+            api->clear_composition(session);
+            live_owner=owner;
+        }
+        if (api->get_option(session,"incognito")!=private_input) api->set_option(session,"incognito",private_input);
+        bool handled=false;
+        if (command>=0x10000) handled=api->select_candidate(session,command-0x10000);
+        else if (command==-1) handled=api->commit_composition(session);
+        else if (command==-2) { api->clear_composition(session); handled=true; }
+        else handled=api->process_key(session,command,0);
+
+        std::string out;
+        auto append=[&](const char* value) {
+            if (value) out.append(value);
+            out.push_back('\0');
+        };
+        append(handled ? "1":"0");
+        RIME_STRUCT(RimeCommit, commit);
+        if (api->get_commit(session,&commit)) {
+            append(commit.text);
+            api->free_commit(&commit);
+        } else append(nullptr);
+        append(api->get_input(session));
+        RIME_STRUCT(RimeContext, ctx);
+        if (!api->get_context(session,&ctx)) throw std::runtime_error("Rime session unavailable");
+        append(ctx.composition.preedit);
+        append(ctx.commit_text_preview);
+        const auto selected=ctx.menu.page_no*ctx.menu.page_size+ctx.menu.highlighted_candidate_index;
+        append(std::to_string(selected).c_str());
+        bool has_menu=ctx.menu.num_candidates>0;
+        api->free_context(&ctx);
+        RimeCandidateListIterator it{};
+        if (has_menu && api->candidate_list_begin(session,&it)) {
+            for (int n=0;n<100 && api->candidate_list_next(&it);++n) {
+                append(it.candidate.text);
+                append(it.candidate.comment);
+            }
+            api->candidate_list_end(&it);
+        }
+        auto data=env->NewByteArray(out.size());
+        if (data) env->SetByteArrayRegion(data,0,out.size(),reinterpret_cast<const jbyte*>(out.data()));
+        return data;
+    } catch(const std::exception& e) {
+        closeSession();
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),e.what());
         return nullptr;
     }
 }

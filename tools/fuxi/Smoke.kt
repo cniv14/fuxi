@@ -655,6 +655,47 @@ fun main(args: Array<String>) = runBlocking {
         check(FuxiEngine.lookup("wqvb",Scheme.Wubi,true).text=="你好")
     }
     println("Forced close, redeploy and mixed built-in/imported reactivation OK")
+    val expanded=layout.copy(screens=mapOf("常用_1" to CustomLayout.blankScreen()),toolbar=listOf("Clipboard","page:常用_1"),wallpaper="a".repeat(32))
+    check(CustomLayout.read(expanded.encode())==expanded && expanded.links("常用_1"))
+    check(ToolbarItems.read("unknown,page:gone,Clipboard,Clipboard")==listOf("Clipboard"))
+    check(!CustomLayout.validId("../page") && CustomLayout.validId("nav-01"))
+    val many=ClipHistory().add("顶",true).capture(List(10010) { "item-$it" },9999)
+    check(many.items.size==9999 && many.items.first().pinned)
+    println("Custom page IDs, toolbar, layout migration and clipboard limit OK")
+    val changes=intArrayOf(0,0,1,0,5,8)
+    SchemeUpdate.change(packDir,"second",null,changes)
+    check(rimeValues(packDir,"second").take(6)==listOf("false","false","true","false","5","8"))
+    check(NativeRime.lookup(packDir.path,"second","fx").words.any { it.text=="乙方案" })
+    println("Visual patch with staged deployment OK")
+    val dataHome=File(System.getenv("FUXI_NATIVE_TEST") ?: args.first(),"rime-stock").apply { mkdirs() }
+    for((schema,code,wantedWord) in listOf(Triple(Scheme.English,"hello","hello"),Triple(Scheme.Wubi,"wqvb","你好"),
+        Triple(Scheme.Pinyin,"nihao","你好"),Triple(Scheme.Natural,"nihk","你好"))) {
+        val dir=NativeTables.prepare(dataHome,schema,{ File("app/src/main/assets/native/natural.txt").readText() },
+            { File(raw,"fuxi_pinyin.fxd").inputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY,0,it.size()) } },
+            { (if(schema==Scheme.Wubi) listOf("fuxi_wubi86.tsv","extra_wubi.tsv") else listOf("fuxi_english.tsv")).map { File(raw,it).inputStream() } })
+        val live=RimeSession(dir,NativeTables.id(schema))
+        val result=code.map { live.send(it.code,false) }.last()
+        val order=result.preview?.words.orEmpty().map { it.text }
+        println("Native $schema $code -> "+order.take(5))
+        val pickAt=order.indexOf(wantedWord)
+        check(pickAt>=0)
+        val chosen=live.send(RimeSession.SELECT+pickAt,false)
+        check(chosen.committed==wantedWord && chosen.input.isEmpty()) { chosen.toString() }
+        check(live.send(code[0].code,true).input==code.take(1))
+        check(live.send(0xff08,true).input.isEmpty())
+        val prefix=StringBuilder()
+        for(ch in code) {
+            prefix.append(ch)
+            check(live.send(ch.code,true).input==prefix.toString())
+        }
+        check(live.send(32,true).committed==wantedWord)
+        check(live.send(code[0].code,true).input==code.take(1))
+        check(live.send(RimeSession.CANCEL,true).input.isEmpty())
+        check(live.send(code[0].code,true).input==code.take(1))
+        check(RimeSession(dir,NativeTables.id(schema)).send(code[1].code,true).input==code[1].toString())
+    }
+    check(FuxiEngine.lookup("nihao",Scheme.Pinyin,true).text=="你好")
+    println("Pure Rime process_key, native selection, commit and input isolation OK")
     NativeRime.run("","","",false)
     println("OK")
 }

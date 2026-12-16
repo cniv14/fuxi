@@ -70,7 +70,23 @@ internal data class KeyPage(val rows:List<KeyRow>) {
 
 internal enum class KeyboardPage(val title:String) { Letters("字母页"), Numbers("数字页"), Edit("编辑页") }
 
-internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edit:KeyPage=defaultEdit) {
+internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edit:KeyPage=defaultEdit,
+    val screens:Map<String,KeyPage> = emptyMap(),val toolbar:List<String> = ToolbarItems.defaults,
+    val wallpaper:String="legacy") {
+    fun links(id:String):Boolean {
+        val action="page:$id"
+        return action in toolbar || (listOf(letters,numbers,edit)+screens.filterKeys { it!=id }.values).any { page ->
+            page.rows.any { row -> row.keys.any { k ->
+                action in listOf(k.main,k.up,k.down,k.hold) || action in k.wheel
+            } }
+        }
+    }
+    fun picture(root:java.io.File):java.io.File?=when {
+        wallpaper=="legacy" -> java.io.File(root,"wallpaper.jpg")
+        wallpaper.matches(Regex("[a-f0-9]{32}")) -> java.io.File(root,"backgrounds/$wallpaper.jpg")
+        else -> null
+    }?.takeIf { it.isFile }
+
     operator fun get(page:KeyboardPage)=when(page) {
         KeyboardPage.Letters -> letters
         KeyboardPage.Numbers -> numbers
@@ -91,9 +107,17 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                 put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble()))
             }
         }
-        return JSONObject().put("version",7).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit)).toString()
+        val extra=JSONObject()
+        screens.forEach { (id,page) -> extra.put(id,pack(page)) }
+        return JSONObject().put("version",8).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit))
+            .put("screens",extra).put("toolbar",toolbar.joinToString(",")).put("wallpaper",wallpaper).toString()
     }
     companion object {
+        fun validId(id:String)=id.length in 1..24 && id.all { it.isLetterOrDigit() || it in "_-" }
+        fun blankScreen()=KeyPage(listOf(
+            KeyRow(listOf(Key("Clipboard",caption="剪贴板"),Key("Phrases",caption="常用语"))),
+            KeyRow(listOf(Key("ABC",caption="返回"),Key(" ", "↑","↓",width=2f),Key("⌫")))
+        ))
         private val previousEdit=KeyPage(listOf(
             listOf("Sel","Copy","Cut","Paste","Clipboard"),
             listOf("Home","Left","Up","Right","End"),
@@ -133,8 +157,8 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
             if(value.isEmpty()) return default
             return try {
                 val root=JSONObject(value)
-                fun page(name:String):KeyPage {
-                    val array=root.getJSONArray(name)
+                fun page(name:String,source:JSONObject=root):KeyPage {
+                    val array=source.getJSONArray(name)
                     return KeyPage(List(array.length()) { r ->
                         val row=array.getJSONObject(r)
                         val keys=row.getJSONArray("keys")
@@ -162,8 +186,13 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                 val migrated=if(upgrade) letters.change(1,extended.rows[1]) else letters
                 val oldBottom=Position(3,0)
                 val stock=extended.replace(oldBottom,extended[oldBottom].copy(hold=""))
+                val screens=linkedMapOf<String,KeyPage>()
+                root.optJSONObject("screens")?.let { extra ->
+                    extra.keys().forEach { id -> if(validId(id)) screens[id]=page(id,extra) }
+                }
                 CustomLayout(if(upgrade && migrated==stock) extended else migrated,
-                    if(unchanged) default.numbers else numbers,if(prior && edit==previousEdit) defaultEdit else edit)
+                    if(unchanged) default.numbers else numbers,if(prior && edit==previousEdit) defaultEdit else edit,
+                    screens,ToolbarItems.read(root.optString("toolbar"),screens.keys),root.optString("wallpaper","legacy"))
             } catch(_:Exception) { default }
         }
     }
@@ -193,6 +222,7 @@ internal object Bindings {
     val names=components+categories.values.flatMap { it.entries }.associate { it.key to it.value }
     fun name(action:String,titles:Map<String,String>):String=when {
         action.startsWith("letters:") -> action.drop(8).uppercase()
+        action.startsWith("page:") -> action.drop(5)
         action.startsWith("mode:") -> titles[action.drop(5)] ?: "方案已移除"
         action.startsWith("text:") -> action.drop(5)
         action.startsWith("code:") -> action.drop(5)
@@ -205,4 +235,17 @@ internal object Bindings {
     }
     fun blocked(code:Char,wubiOnly:Boolean,direct:Boolean)=
         wubiOnly && !direct && code.lowercaseChar()=='z'
+}
+
+/** Stable actions rather than positions so upgrades keep the user's order. */
+internal object ToolbarItems {
+    val defaults=listOf("picker","reload","settings","Clipboard","Layouts","theme","width","punct","hide")
+    val labels=linkedMapOf("picker" to "切换输入法","reload" to "刷新方案","settings" to "设置",
+        "Clipboard" to "剪贴板","Layouts" to "布局","theme" to "主题","width" to "全半角","punct" to "中英符",
+        "hide" to "收起","Phrases" to "常用语","Edit" to "编辑","language" to "中英",
+        "schemes" to "方案","Emoji" to "表情","符号" to "符号","123" to "数字","ABC" to "字母",
+        "t9" to "九宫格","qwerty" to "全键盘","Paste" to "粘贴","Undo" to "撤销","Redo" to "重做")
+    fun read(raw:String,pages:Set<String> = emptySet())=raw.split(',').filter {
+        it in labels || it.startsWith("page:") && it.drop(5) in pages
+    }.distinct().take(9).ifEmpty { defaults }
 }

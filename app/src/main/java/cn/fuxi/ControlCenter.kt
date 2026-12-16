@@ -28,12 +28,14 @@ class ControlCenter : ComponentActivity() {
     private val files by lazy { FuxiFiles(this) }
     private val db by lazy { Profile.get(this) }
     private val titles=listOf("主题外观","字体与布局","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
-    private val notes=listOf("八套配色 · 自定义背景","编码、整句与候选","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
-    private val ink=Color.rgb(21,48,55)
-    private val muted=Color.rgb(80,106,111)
-    private val accent=Color.rgb(0,112,103)
-    private val pale=Color.rgb(222,242,237)
-    private val danger=Color.rgb(166,56,43)
+    private val notes=listOf("日夜配色 · 调色盘 · 渐变","编码、整句与候选","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
+    private val ink get()=if(systemNight) 0xffe3eef2.toInt() else Color.rgb(21,48,55)
+    private val hero get()=if(systemNight) 0xff1b393f.toInt() else ink
+    private val surface get()=if(systemNight) 0xff1b292f.toInt() else Color.WHITE
+    private val muted get()=if(systemNight) 0xffa9c1c9.toInt() else Color.rgb(80,106,111)
+    private val accent get()=if(systemNight) 0xff70e1c8.toInt() else Color.rgb(0,112,103)
+    private val pale get()=if(systemNight) 0xff25453f.toInt() else Color.rgb(222,242,237)
+    private val danger get()=if(systemNight) 0xffffaca6.toInt() else Color.rgb(166,56,43)
     private var page=-1
     private var demo=0
     private var action=""
@@ -58,7 +60,7 @@ class ControlCenter : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)
-        page=state?.getInt("page") ?: if(intent.getIntExtra("page",-1)==-1 && !p.flag("guide_v4",false)) 8
+        page=state?.getInt("page") ?: if(!intent.hasExtra("page") && !p.flag("guide_v4",false)) 8
             else intent.getIntExtra("page",-1).coerceIn(-1,15)
         action=state?.getString("action") ?: ""
         token=state?.getString("importId") ?: ""
@@ -73,20 +75,27 @@ class ControlCenter : ComponentActivity() {
         scroll.addView(body,FrameLayout.LayoutParams(-1,-2))
         setContentView(scroll)
         ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, ins ->
-            val edge=ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val edge=ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             v.setPadding(edge.left,edge.top,edge.right,edge.bottom)
             ins
         }
-        onBackPressedDispatcher.addCallback(this) { when(page) { -1 -> finish(); 8 -> closeGuide(); in 9..12 -> go(page-1); else -> go(-1) } }
+        onBackPressedDispatcher.addCallback(this) { when(page) { -1 -> finish(); in 8..12 -> closeGuide(); else -> go(-1) } }
         show()
         if(state==null && page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
     override fun onResume() {
         super.onResume()
-        if(page==8 || page==5 && !busy) show()
+        if(!busy && page in listOf(8,5)) show()
+    }
+    override fun onWindowFocusChanged(hasFocus:Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // The system picker is often just an overlay, with no onResume.
+        if(hasFocus && page==8 && !busy && ::body.isInitialized) show()
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
+        if(!intent.hasExtra("page") && page in 8..12) return
         go(intent.getIntExtra("page",-1).coerceIn(-1,15))
         if(page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
@@ -123,7 +132,7 @@ class ControlCenter : ComponentActivity() {
     private fun LinearLayout.line(gap:Int=6,block:LinearLayout.()->Unit) {
         put(LinearLayout(this@ControlCenter).apply { gravity=Gravity.CENTER_VERTICAL; block() },gap)
     }
-    private fun card(title:String="",color:Int=Color.WHITE,block:LinearLayout.()->Unit) {
+    private fun card(title:String="",color:Int=surface,block:LinearLayout.()->Unit) {
         val c=column().apply {
             background=tile(color,20)
             setPadding(dp(16),dp(14),dp(16),dp(16))
@@ -134,9 +143,9 @@ class ControlCenter : ComponentActivity() {
     }
     private fun LinearLayout.note(value:String)=put(label(value,13,muted),7)
     private fun chip(value:String,selected:Boolean=false,red:Boolean=false,click:()->Unit)=
-        label(value,14,if(selected) Color.WHITE else if(red) danger else accent,true).apply {
+        label(value,14,if(selected) surface else if(red) danger else accent,true).apply {
             gravity=Gravity.CENTER
-            background=tile(if(selected) accent else if(red) 0xffffebe5.toInt() else pale,12)
+            background=tile(if(selected) accent else if(red) (if(systemNight) 0xff532c32.toInt() else 0xffffebe5.toInt()) else pale,12)
             minHeight=dp(44)
             setPadding(dp(6),dp(6),dp(6),dp(6))
             setOnClickListener { click() }
@@ -196,9 +205,17 @@ class ControlCenter : ComponentActivity() {
             if(generation==token) target.render(result)
         }
     }
-    private fun go(next:Int) { page=next; show(true) }
+    private fun go(next:Int) {
+        currentFocus?.let {
+            getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)
+            it.clearFocus()
+        }
+        page=next
+        show(true)
+    }
     private fun show(top:Boolean=false) {
         generation++
+        val frame=generation
         val y=if(top) 0 else scroll.scrollY
         body.removeAllViews()
         val margin=maxOf(dp(16),(resources.displayMetrics.widthPixels-dp(680))/2)
@@ -236,10 +253,10 @@ class ControlCenter : ComponentActivity() {
             in 8..12 -> guide(page-8)
             else -> home()
         }
-        scroll.post { scroll.scrollTo(0,y) }
+        scroll.post { if(frame==generation) scroll.scrollTo(0,y) }
     }
     private fun home() {
-        card(color=ink) {
+        card(color=hero) {
             line(0) {
                 addView(ImageView(this@ControlCenter).apply { setImageResource(R.drawable.fuxi_mark) },
                     LinearLayout.LayoutParams(dp(58),dp(58)))
@@ -255,21 +272,21 @@ class ControlCenter : ComponentActivity() {
         }
         card {
             item("候选设置","分词手势 · 候选轮盘 · 飞字与光波 · 单双列") { go(13) }
-            item("云端候选",if(p.flag("cloud_on",false)) "已启用 · "+p.string("cloud_model") else "默认关闭 · 千问、DeepSeek、OpenAI 及自定义接口") { go(14) }
-            item("剪贴板与常用语","自动记录 · 最多 ${p.clipLimit} 条 · 编辑常用语") { go(15) }
-            item("自定义键盘","字母页、数字页和编辑页 · 拖动对齐 · 保存预设") { openEditor() }
+            item("云端候选",if(p.pure) "纯血 Rime 模式已暂停" else if(p.flag("cloud_on",false)) "已启用 · "+p.string("cloud_model") else "默认关闭 · 千问、DeepSeek、OpenAI 及自定义接口") { go(14) }
+            item("剪贴板与常用语","自动记录 · 当前上限 ${p.clipLimit} 条 · 编辑常用语") { go(15) }
+            item("自定义键盘","自定义页面 · 工具栏 · 背景图 · 布局预设") { openEditor() }
             item("使用引导","启用、选方案、试打、手势和键盘预设") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
             note("上滑或下滑输入键帽上的符号，长按选同类标点。按住空格向四个方向滑动可移动光标。")
         }
-        for((section,ids) in listOf("键盘与输入" to listOf(0,1,2,7),"本机数据" to listOf(3,4,5,6))) {
+        for((section,ids) in listOf("键盘与输入" to listOf(0,1,2),"本机数据" to listOf(3,4,5,6))) {
             card {
                 put(label(section,13,accent,true))
                 ids.forEach { i -> item(titles[i],notes[i]) { go(i) } }
             }
         }
-        val network=if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
-        body.put(label("伏羲输入法   0.2.0-alpha.10   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
+        val network=if(p.pure) "纯血 Rime" else if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
+        body.put(label("伏羲输入法   0.2.0-alpha.11   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private var token=""
@@ -338,7 +355,6 @@ class ControlCenter : ComponentActivity() {
         picker.launch(Intent(if(title==null) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type=when {
-                kind=="wallpaper" -> "image/*"
                 title==null -> "*/*"
                 title.endsWith(".json") -> "application/json"
                 title.endsWith(".zip") -> "application/zip"
@@ -354,7 +370,6 @@ class ControlCenter : ComponentActivity() {
         "import" -> "正在识别 ZIP 中的方案…"
         "model" -> "正在验证模型…"
         "theme_in" -> "正在检查配色…"
-        "wallpaper" -> "正在处理背景…"
         else -> "正在导出…"
     },kind!="import") {
         when(kind) {
@@ -370,7 +385,7 @@ class ControlCenter : ComponentActivity() {
                 }
                 require(total<bytes.size) { "配色文件不能超过 64 KB" }
                 val spec=ThemeSpec.decode(String(bytes,0,total,Charsets.UTF_8))
-                p.set("previous_theme",p.theme().encode())
+                p.set(p.themeKey("previous_theme"),p.theme().encode())
                 p.setTheme(spec)
             }
             "theme_out" -> contentResolver.openOutputStream(uri,"wt")!!.bufferedWriter().use { it.write(p.theme().encode()) }
@@ -394,16 +409,6 @@ class ControlCenter : ComponentActivity() {
                 file.writeBytes(bytes)
                 p.set("model",file.name)
                 p.set("model_enabled",true)
-            }
-            "wallpaper" -> {
-                val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
-                contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,opts) }
-                opts.inJustDecodeBounds=false
-                while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize.coerceAtLeast(1)>1800)
-                    opts.inSampleSize=opts.inSampleSize.coerceAtLeast(1)*2
-                val bmp=contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,opts) } ?: error("图片格式不支持")
-                File(filesDir,"wallpaper.jpg").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.JPEG,90,it)) }
-                bmp.recycle()
             }
             else -> contentResolver.openOutputStream(uri,"wt")!!.use {
                 if(kind.startsWith("scheme/")) files.export(files.modes().first { m -> m.key==kind.removePrefix("scheme/") },it)
@@ -530,17 +535,22 @@ class ControlCenter : ComponentActivity() {
                 slider("词组间距","gap",0,60,4)
             }
         } else if(page==0) {
+            card("日夜切换") {
+                toggle("键盘跟随系统深色模式","auto_dark",true,true)
+                note(if(!p.flag("auto_dark")) "使用常规配色。设置界面仍跟随系统。"
+                    else "正在编辑"+(if(p.night) "夜间" else "日间")+"配色。两套颜色和渐变分别保存，夜间默认使用靛蓝。")
+            }
             card("主题配色") {
                 addView(KeySample(this@ControlCenter),LinearLayout.LayoutParams(-1,dp(64)).apply { topMargin=dp(10) })
-                slider("渐变强度（%）","gradient",0,100,65)
+                slider("渐变强度（%）",p.themeKey("gradient"),0,100,65)
                 line {
                     button("导入配色",true) { pick("theme_in") }
                     button("导出配色") { pick("theme_out","fuxi-theme.json") }
                 }
                 note("支持伏羲 JSON，或按下方调色盘顺序排列的九个 #RRGGBB 色值，用空格、逗号或换行分隔。")
-                if(p.string("previous_theme").isNotBlank()) button("恢复导入前的配色") {
-                    p.setTheme(ThemeSpec.decode(p.string("previous_theme")))
-                    p.store.edit().remove("previous_theme").apply()
+                if(p.string(p.themeKey("previous_theme")).isNotBlank()) button("恢复导入前的配色") {
+                    p.setTheme(ThemeSpec.decode(p.string(p.themeKey("previous_theme"))))
+                    p.store.edit().remove(p.themeKey("previous_theme")).apply()
                     show()
                 }
                 FuxiPrefs.palettes.chunked(2).forEachIndexed { row,palettes ->
@@ -561,12 +571,6 @@ class ControlCenter : ComponentActivity() {
                 toggle("显示整句编码","show_code",true,true)
                 toggle("显示候选编码提示","show_tips",true,true)
                 toggle("按输入方案着色","color_text",true,true)
-            }
-            card("键盘背景") {
-                line {
-                    button("选择图片",true) { pick("wallpaper") }
-                    button("恢复默认") { File(filesDir,"wallpaper.jpg").delete(); show() }
-                }
             }
         } else {
             card("文字") {
@@ -615,7 +619,7 @@ class ControlCenter : ComponentActivity() {
                     put(label(title),0,1f)
                     put(chip("  $hex  ") {
                         chooseColor(this@ControlCenter,title,p.color(i)) { selected ->
-                            p.set("color$i",selected)
+                            p.set(p.themeKey("color$i"),selected)
                             show()
                         }
                     }.apply {
@@ -626,8 +630,88 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
+    private fun useNative(m:Mode) {
+        work("正在准备 ${m.label} · 首次编译词典需要一些时间",false) {
+            val (dir,id)=files.native(m)
+            if(!File(dir,"user/build/$id.schema.yaml").isFile) NativeRime.deploy(dir,id)
+            FuxiEngine.release()
+            p.store.edit().putString("pure_id",m.key).putBoolean("pure_rime",true)
+                .putBoolean("latin_direct",false).apply()
+        }
+    }
+
+    private fun rimeEditor(m:Mode) {
+        work("正在读取 Rime 方案 · 首次使用需编译词典",false) {
+            val (root,id)=files.native(m)
+            val values=rimeValues(root,id)
+            val table=File(root,"user/build/$id.schema.yaml").useLines { lines ->
+                lines.any { it.contains("table_translator") }
+            }
+            withContext(Dispatchers.Main) {
+                val edits=IntArray(6) { -1 }
+                val content=column().apply {
+                    setPadding(dp(22),dp(8),dp(22),dp(16))
+                    note(if(m.root==null) "修改内置方案的原生 Rime 配置，仅在纯血模式生效。"
+                        else "只修改本方案的 Rime 补丁。拼写器选项在纯血模式生效。")
+                    note("仅保存改动项。保存时会先验证部署，失败时保留原方案。")
+                    val titles=listOf("未打完时补全候选","启用 Rime 用户词典","表码自动组句","唯一候选自动上屏")
+                    for(i in titles.indices) {
+                        if(i==2 && !table) continue
+                        val initial=values[i].toBooleanStrictOrNull() ?: (i<2)
+                        put(Switch(this@ControlCenter).apply {
+                            text=titles[i]
+                            textSize=15f
+                            setTextColor(ink)
+                            minHeight=dp(50)
+                            isChecked=initial
+                            setOnCheckedChangeListener { _,on -> edits[i]=when {
+                                on==initial -> -1
+                                on -> 1
+                                else -> 0
+                            } }
+                        })
+                    }
+                    for(i in 4..5) {
+                        val title=if(i==4) "最大码长" else "Rime 每页候选数"
+                        val min=if(i==4) 0 else 1
+                        val limit=if(i==4) 64 else 10
+                        val initial=(values[i].toIntOrNull() ?: if(i==4) 0 else 5).coerceIn(min,limit)
+                        val name=label("",15,ink,true)
+                        fun display(n:Int) { name.text=title+"    "+if(n==0) "不限" else n.toString() }
+                        display(initial)
+                        put(name,8)
+                        put(SeekBar(this@ControlCenter).apply {
+                            max=limit-min
+                            progress=initial-min
+                            minimumHeight=dp(44)
+                            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                                override fun onStartTrackingTouch(bar:SeekBar) {}
+                                override fun onStopTrackingTouch(bar:SeekBar) {}
+                                override fun onProgressChanged(bar:SeekBar,n:Int,fromUser:Boolean) {
+                                    display(n+min)
+                                    if(fromUser) edits[i]=if(n+min==initial) -1 else n+min
+                                }
+                            })
+                        })
+                    }
+                    note("每页候选数控制 Rime 内部翻页，伏羲候选栏仍可连续横滑。自定义翻译器可能忽略部分选项。")
+                }
+                AlertDialog.Builder(this@ControlCenter).setTitle(m.label+" · Rime")
+                    .setView(ScrollView(this@ControlCenter).apply { addView(content) })
+                    .setNegativeButton("取消",null)
+                    .setPositiveButton("保存并部署") { _,_ ->
+                        if(edits.any { it>=0 }) work("正在验证并部署方案…") {
+                            SchemeUpdate.change(root,id,null,edits)
+                        }
+                    }.show()
+            }
+        }
+    }
+
     private fun manage(m:Mode,modes:List<Mode>) {
         val options=buildList {
+            add("可视化 Rime 设置")
+            if(m.scheme==Scheme.English) add("英文候选大小写")
             add("修改名称和空格简称")
             if(m.root!=null) add("编辑 Rime 配置")
             add("导出")
@@ -635,6 +719,8 @@ class ControlCenter : ComponentActivity() {
         }
         AlertDialog.Builder(this).setTitle(m.label).setItems(options.toTypedArray()) { _,i ->
             when(options[i]) {
+                "可视化 Rime 设置" -> rimeEditor(m)
+                "英文候选大小写" -> go(7)
                 "修改名称和空格简称" -> renameMode(m)
                 "编辑 Rime 配置" -> editYaml(m)
                 "导出" -> pick("scheme/"+m.key,m.id+if(m.root==null) ".tsv" else ".zip")
@@ -724,7 +810,7 @@ class ControlCenter : ComponentActivity() {
     private fun choose(modes:List<Mode>,exports:Boolean) {
         val selected=p.chosen(modes)
         card("输入方案  ·  已选 ${selected.size} 项") {
-            note("勾选一项单用，多项混输。长按方案可修改、导出或删除。")
+            note(if(p.pure) "纯血 Rime · 单选方案，长按修改 Rime 设置。" else "勾选一项单用，多项混输。长按可修改 Rime 设置、导出或删除。")
             modes.forEach { m ->
                 line(3) {
                     val checked=m in selected
@@ -740,6 +826,11 @@ class ControlCenter : ComponentActivity() {
                         setOnLongClickListener { manage(m,modes); true }
                         isChecked=checked
                         setOnClickListener {
+                            if(p.pure) {
+                                isChecked=checked
+                                if(!checked) useNative(m)
+                                return@setOnClickListener
+                            }
                             val next=if(checked) selected-m else selected+m
                             if(next.isEmpty()) {
                                 isChecked=true
@@ -751,6 +842,7 @@ class ControlCenter : ComponentActivity() {
                         }
                     }
                     put(box,0,1f)
+                    if(exports && m.scheme==Scheme.English) put(chip(" 大小写 ") { go(7) },6)
                     if(exports && m.scheme!=null) put(chip(" 导出 ") { pick("scheme/"+m.key,m.key+".tsv") },6)
                 }
             }
@@ -769,6 +861,30 @@ class ControlCenter : ComponentActivity() {
 
     private fun schemes() {
         val modes=files.modes()
+        card("输入引擎") {
+            put(Switch(this@ControlCenter).apply {
+                text="纯血 Rime 模式"
+                textSize=16f
+                setTextColor(ink)
+                minHeight=dp(48)
+                isChecked=p.pure
+                setOnClickListener {
+                    isChecked=p.pure
+                    if(p.pure) {
+                        p.set("pure_rime",false)
+                        show()
+                    } else {
+                        val selected=p.chosen(modes)
+                        if(selected.size==1) useNative(selected.single())
+                        else AlertDialog.Builder(this@ControlCenter).setTitle("选择一个 Rime 方案")
+                            .setItems(modes.map { it.label }.toTypedArray()) { _,n -> useNative(modes[n]) }
+                            .setNegativeButton("取消",null).show()
+                    }
+                }
+            })
+            note("保留伏羲键盘和标点，编码、候选、选词与学习交给单个原生 Rime 方案。暂停混输、本地模型、云端候选和伏羲词频排序。关闭后恢复之前的勾选。")
+            if(p.pure) note("九宫格多字母键需点选具体字母。隐私输入不写入 Rime 用户词典。")
+        }
         choose(modes,true)
         card("自定义方案") {
             note("选择一个可信的 Rime ZIP。先勾选要导入的方案，自动从包内和本机补齐依赖。缺少文件时可继续选择补充 ZIP。支持原生表码和拼音，扩展脚本不会执行。")
@@ -795,36 +911,37 @@ class ControlCenter : ComponentActivity() {
             toggle("自动记录复制的文本","auto_clips",false,true)
             note("开启后，伏羲作为默认输入法且服务运行时会将复制的文本保存在本机，即使键盘已收起。跳过敏感标记、隐私输入和超过 4096 个字符的文本。")
             if(!p.flag("auto_clips",false)) toggle("仅打开剪贴板时保存","remember_clips",false)
-            item("历史上限","${p.clipLimit} 条 · 点此调整（1 至 300）") {
+            toggle("紧凑卡片 · 每条显示一行","clip_compact",false)
+            slider("剪贴板字号","clip_size",12,22,15)
+            item("历史上限","${p.clipLimit} 条 · 点此调整（1 至 9999）") {
                 val field=EditText(this@ControlCenter).apply {
                     inputType=android.text.InputType.TYPE_CLASS_NUMBER
                     setText(p.clipLimit.toString())
                     selectAll()
                 }
-                AlertDialog.Builder(this@ControlCenter).setTitle("历史条数（1 至 300）").setView(field)
+                AlertDialog.Builder(this@ControlCenter).setTitle("历史条数（1 至 9999）").setView(field)
                     .setNegativeButton("取消",null).setPositiveButton("保存") { _,_ ->
                         val n=field.text.toString().toIntOrNull()
-                        if(n==null || n !in 1..300) toast("请输入 1 至 300 的整数")
+                        if(n==null || n !in 1..9999) toast("请输入 1 至 9999 的整数")
                         else {
                             fun applyLimit() {
-                                val kept=ClipHistory(p.clips.items.take(n))
                                 p.set("clip_limit",n)
-                                p.clips=kept
+                                p.history.limit(n)
                                 show()
                             }
-                            if(n<p.clips.items.size) confirm("只保留前 $n 条记录，超出的记录将删除，置顶优先保留。常用语不受影响。") { applyLimit() }
+                            if(n<p.clipLimit) confirm("只保留前 $n 条记录，超出的记录将删除，置顶优先保留。常用语不受影响。") { applyLimit() }
                             else applyLimit()
                         }
                     }.show()
             }
             button("清空本机历史",red=true) { confirm("清空本机剪贴板历史？系统剪贴板和常用语将保留。") {
-                p.clips=ClipHistory()
+                p.history.clear()
                 show()
             } }
         }
         card("常用语") {
             button("＋ 新建常用语",true) { editPhrase(null) }
-            note("点工具栏第 4 个图标打开剪贴板，长按直达常用语。☆ 可将剪贴内容加入常用语。")
+            note("点工具栏剪贴板图标打开剪贴板，长按直达常用语。☆ 可将剪贴内容加入常用语。")
             for(value in p.phrases) line {
                 put(label(value,15).apply {
                     maxLines=2
@@ -877,7 +994,7 @@ class ControlCenter : ComponentActivity() {
                 minimumHeight=dp(4)
             },if(i==0) 0 else 5,1f)
         }
-        card(color=ink) {
+        card(color=hero) {
             line {
                 addView(ImageView(this@ControlCenter).apply { setImageResource(R.drawable.fuxi_mark) },
                     LinearLayout.LayoutParams(dp(48),dp(48)))
@@ -891,10 +1008,18 @@ class ControlCenter : ComponentActivity() {
                 val enabled=manager.enabledInputMethodList.firstOrNull { it.packageName==packageName }
                 val active=enabled!=null && Settings.Secure.getString(contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)==enabled.id
                 card {
+                    put(label(when {
+                        active -> "已就绪 · 可继续选择输入方案"
+                        enabled!=null -> "已启用 · 还需切换到伏羲"
+                        else -> "未启用 · 请先完成第 1 步"
+                    },15,accent,true))
                     button(if(enabled!=null) "✓  已启用" else "1   打开系统输入法设置",enabled==null) {
                         startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
                     }
-                    button(if(active) "✓  已选中伏羲输入法" else "2   选择伏羲输入法",enabled!=null) { manager.showInputMethodPicker() }
+                    button(if(active) "✓  已选中伏羲输入法" else "2   选择伏羲输入法",enabled!=null) {
+                        if(enabled==null) toast("请先在系统设置中启用伏羲输入法")
+                        else manager.showInputMethodPicker()
+                    }
                     note("输入法可接触你输入的内容。默认本地输入。云端候选需单独启用，会发送当前编码和方案类型。个人词频和打字统计默认开启，原文样本默认关闭。")
                     toggle("开启隐私模式","private",false)
                 }
@@ -946,13 +1071,13 @@ class ControlCenter : ComponentActivity() {
                 slider("下滑灵敏度","swipe_down",1,9,5)
                 note("越大越灵敏。之后可到「字体与布局」调整。")
                 for((title,hint) in listOf(
-                    "剪贴板与编辑" to "工具栏第 4 个按钮打开剪贴板，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「自定义键盘」里重新布局。",
+                    "剪贴板与编辑" to "点工具栏剪贴板图标打开历史，长按打开常用语，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「自定义键盘」里重新布局。",
                     "打字日志" to "需要调整候选时，在「数据导出」开启打字日志，试打后导出 JSONL。默认关闭。",
                     "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",
                     "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
                     "移动光标" to "长按空格切换中英文，标点跟随切换。按住空格向左、右、上、下滑动可以连续移动。",
                     "表情与符号" to "上滑句号打开 Emoji，上滑逗号打开符号。点 ABC 返回。",
-                    "切换方案" to "点工具栏第 2 个按钮 ↻ 强制刷新，长按重新勾选。所有方案共用模型排序设置。"
+                    "切换方案" to "点工具栏 ↻ 强制刷新，长按重新勾选。纯血 Rime 模式下由当前方案直接处理输入。"
                 )) {
                     put(label(title,16,ink,true),13)
                     note(hint)
@@ -970,14 +1095,14 @@ class ControlCenter : ComponentActivity() {
                 card("制作预设") {
                     note("长按全键盘的 123 临时切到九宫格。要常用，选「预设 → 九宫格字母」并保存。输入 64426 试打「你好」，长按可以指定单个字母。")
                     note("选中按键后可拖动、复制或修改功能。向下滚动可调整键宽、行高和留白。")
-                    note("点「预设」把字母、数字和编辑三页保存为同一个预设。载入后可继续编辑，点右上角「保存」应用到键盘。")
+                    note("点「＋ 页面」新建页面并分配 ID，再绑定到按键或工具栏。点「预设」保存所有页面和背景图。载入后可继续编辑，点右上角「保存」应用到键盘。")
                     button("打开自定义键盘",true) { openEditor() }
                 }
             }
         }
         body.line(18) {
-            if(step>0) button("上一步") { go(page-1) }
-            button(if(step==headings.lastIndex) "开始使用" else "下一步",true) { if(step==headings.lastIndex) closeGuide() else go(page+1) }
+            if(step>0) button("上一步") { go(8+step-1) }
+            button(if(step==headings.lastIndex) "开始使用" else "下一步",true) { if(step==headings.lastIndex) closeGuide() else go(8+step+1) }
         }
     }
     private fun encoderLabel(id:String)=when(id) {
@@ -1199,7 +1324,7 @@ class ControlCenter : ComponentActivity() {
         val examples=listOf("GitHub","GITHUB","github","Github","gitHub")
         card("上屏预览") {
             put(label("gitHub   →   "+examples[selected],24,accent,true),12)
-            note("设置应用于伏羲混输和英文方案里的英文候选。回车始终保留原始编码。")
+            note("应用于伏羲混输和英文方案里的英文候选。纯血 Rime 按原生方案输出。")
         }
         card("英文候选大小写") {
             listOf("词库原样","仅大写","仅小写","首字母大写","跟随输入").forEachIndexed { i,name ->

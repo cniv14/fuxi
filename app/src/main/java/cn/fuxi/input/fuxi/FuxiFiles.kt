@@ -41,10 +41,27 @@ internal class FuxiFiles(private val context: Context) {
             bytes(R.raw.fuxi_english),root.path,bytes(R.raw.extra_pinyin),bytes(R.raw.extra_natural))
     }
 
+    fun native(mode:Mode):Pair<File,String> {
+        if(mode.root!=null) return mode.root to mode.id
+        val scheme=requireNotNull(mode.scheme)
+        val root=NativeTables.prepare(File(context.filesDir,"native_rime"),scheme,
+            { context.assets.open("native/natural.txt").bufferedReader().use { it.readText() } },
+            { mapped() },
+            { if(scheme==Scheme.English) listOf(resources.openRawResource(R.raw.fuxi_english))
+              else listOf(resources.openRawResource(R.raw.fuxi_wubi86),resources.openRawResource(R.raw.extra_wubi)) })
+        return root to NativeTables.id(scheme)
+    }
+
     /** Close the active native session and deploy the checked schemas again from local sources. */
     suspend fun reload(selected:List<Mode>):List<Mode> {
         NativeRime.run("","","",false)
         FuxiEngine.release()
+        if(FuxiPrefs(context).pure) {
+            val m=selected.single()
+            val (root,id)=native(m)
+            NativeRime.deploy(root,id)
+            return emptyList()
+        }
         val failures=mutableListOf<Mode>()
         val builtins=selected.filter { it.scheme!=null }
         if(builtins.isNotEmpty()) try {

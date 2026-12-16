@@ -6,7 +6,7 @@ import androidx.core.graphics.ColorUtils
 
 /** Shared color roles for the editor, toolbar, panels and keyboard. */
 internal class KeyboardSkin(prefs:FuxiPrefs) {
-    val depth=prefs.number("gradient",65).coerceIn(0,100)/100f
+    val depth=prefs.number(prefs.themeKey("gradient"),65).coerceIn(0,100)/100f
     val base=prefs.color(0)
     val surface=prefs.color(1)
     val ink=prefs.color(2)

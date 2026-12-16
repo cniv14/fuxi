@@ -29,10 +29,10 @@ internal object SchemeUpdate {
 
     /** A null document removes only one schema. Never guess which dictionaries
      * are shared. Keep all of them when another schema remains. */
-    fun change(root:File,id:String,document:String?) {
+    fun change(root:File,id:String,document:String?,settings:IntArray?=null) {
         val current=JSONObject(File(root,"ready.json").readText())
         require(current.has(id) && id.matches(Regex("[a-zA-Z0-9_][a-zA-Z0-9_-]{0,79}")))
-        require(document!=null || current.length()>1)
+        require(document!=null || settings!=null || current.length()>1)
         val expected=File(root,"source").listFiles().orEmpty().filter { it.name.endsWith(".schema.yaml") }
             .map { it.name.removeSuffix(".schema.yaml") }.toMutableSet()
         val stage=File.createTempFile(".edit-",".tmp",root.parentFile)
@@ -41,7 +41,12 @@ internal object SchemeUpdate {
             val source=File(stage,"source")
             check(File(root,"source").copyRecursively(source))
             val schema=File(source,"$id.schema.yaml")
-            if(document!=null) {
+            if(settings!=null) {
+                val file=File(source,"$id.custom.yaml")
+                require(file.length()<=2_000_000)
+                val original=if(file.exists()) file.readBytes() else byteArrayOf()
+                file.writeBytes(NativeRime.settings(original,settings))
+            } else if(document!=null) {
                 require(document.toByteArray().size<=2_000_000 && document.isNotBlank()) { "配置为空或超过 2 MB" }
                 schema.writeText(document)
             } else {
@@ -67,6 +72,14 @@ internal object SchemeUpdate {
                 check(it.copyRecursively(File(user,it.name)))
             }
             for(key in plan.schemas) NativeRime.deploy(stage,key)
+            if(settings!=null) {
+                val actual=rimeValues(stage,id)
+                settings.forEachIndexed { i,value ->
+                    if(value>=0) check(actual[i]==(if(i<4) (value==1).toString() else value.toString())) {
+                        "方案未应用修改，请检查自定义补丁"
+                    }
+                }
+            }
             NativeRime.run("","","",false)
             File(stage,"ready.json").writeText(JSONObject(ids.filterKeys { current.has(it) }).toString())
             replace(root,stage)

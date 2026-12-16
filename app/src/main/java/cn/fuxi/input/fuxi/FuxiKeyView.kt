@@ -15,6 +15,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private var startY = 0f
     private var orbit:Orbit?=null
     private var held = false
+    private var languageHold=false
     private var stickX=0f
     private var stickY=0f
     private var steering:Direction?=null
@@ -51,7 +52,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             if (key.holdAction.isNotEmpty()) {
                 held=true
                 if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                board.action(key.holdAction)
+                if(key.cursor && key.holdAction=="language") languageHold=true
+                else board.action(key.holdAction)
             } else if (key.main == "⌫" && !key.hasWheel) {
                 held = true
                 board.action("⌫")
@@ -89,6 +91,10 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private fun track(event: MotionEvent) {
         val dx = event.x - startX
         val dy = event.y - startY
+        if(languageHold && maxOf(abs(dx),abs(dy))>8*d) {
+            languageHold=false
+            held=false
+        }
         if (held) {
             if(orbit!=null) orbit?.move(event)
             else if (key.hasWheel) board.trackGroup(this, event.x, event.y)
@@ -127,6 +133,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 board.effect(this,"",false)
                 startX = event.x
                 startY = event.y
+                languageHold=false
                 held = false
                 swipe = ""
                 drag = CursorDrag(14 * d)
@@ -140,15 +147,17 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             MotionEvent.ACTION_UP -> {
                 if (!isPressed) return true
                 track(event)
+                val switchOnRelease=languageHold
                 val menu=orbit
                 orbit=null
                 cancel()
                 when {
                     key.main=="Stick" || key.main=="Trackpad" -> Unit
+                    switchOnRelease -> board.action("language")
                     menu!=null -> menu.close(true)
                     held -> board.releaseGroup()
                     drag.moved -> Unit
-                    swipe.isNotEmpty() -> board.action(swipe)
+                    swipe.isNotEmpty() -> board.gestureAction(swipe,swipe==key.lowerAction)
                     digit!=null && startX>=width*.74f && event.x>=width*.72f && abs(event.y-startY)<height*.5f ->
                         board.expandDigit(digit)
                     abs(event.x - startX) < width && abs(event.y - startY) < height -> {
@@ -168,6 +177,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     fun cancel() {
         orbit?.close()
         orbit=null
+        languageHold=false
         isPressed = false
         steering=null
         stickX=0f; stickY=0f

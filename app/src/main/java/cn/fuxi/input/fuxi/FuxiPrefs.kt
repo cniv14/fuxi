@@ -4,7 +4,10 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 
-internal class FuxiPrefs(context: Context) {
+internal val Context.systemNight get()=resources.configuration.uiMode and
+    android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+internal class FuxiPrefs(private val context: Context) {
     companion object {
         val palettes = listOf(
             "潮汐 152934 192f3b eff7fa 254955 60e1c7 efc486 72e4ce 9abdff a9bfca",
@@ -20,23 +23,14 @@ internal class FuxiPrefs(context: Context) {
         val colors = listOf("整句背景","候选背景","候选文字","选中底色","强调色","五笔","拼音","英文","原文")
     }
     val store = context.getSharedPreferences("fuxi", Context.MODE_PRIVATE)
-    // Keep the potentially large clipboard history out of frequently written settings.
-    private val historyStore by lazy { context.getSharedPreferences("fuxi_history", Context.MODE_PRIVATE) }
-    val clipLimit get()=number("clip_limit",30).coerceIn(1,300)
-    var clips:ClipHistory
-        get()=ClipHistory.read(historyStore.getString("items",null) ?: string("clip_history","[]"))
-        set(value) {
-            historyStore.edit().putString("items",value.encode()).apply()
-            if(store.contains("clip_history")) store.edit().remove("clip_history").apply()
-        }
+    val history by lazy { ClipboardStore.get(context) }
+    val clipLimit get()=number("clip_limit",30).coerceIn(1,9999)
     var phrases:List<String>
         get()=ClipHistory.read(string("phrases","[]")).items.map { it.text }
         set(value) { set("phrases",ClipHistory(value.distinct().map { ClipEntry(it,false) }).encode()) }
     fun capture(texts:List<String>) {
         if(texts.isEmpty() || flag("private",false)) return
-        val old=clips
-        val updated=old.capture(texts,clipLimit)
-        if(old!=updated) clips=updated
+        history.put(texts)
     }
     fun flag(key: String, default: Boolean = true) = store.getBoolean(key, default)
     fun number(key: String, default: Int) = store.getInt(key, default)
@@ -55,19 +49,21 @@ internal class FuxiPrefs(context: Context) {
     val wordWheel get()=string("word_wheel").split(",").mapNotNull { name ->
         WordAction.entries.firstOrNull { it.name==name }
     }.distinct().takeIf { it.size>=2 } ?: WordAction.entries
-    fun theme()=ThemeSpec(colors.indices.map(::color),number("gradient",65))
+    val night get()=flag("auto_dark") && context.systemNight
+    fun themeKey(key:String)=if(night) "night/$key" else key
+    fun theme()=ThemeSpec(colors.indices.map(::color),number(themeKey("gradient"),65))
     fun setTheme(spec:ThemeSpec) {
-        val editor=store.edit().putInt("gradient",spec.depth)
-        spec.colors.forEachIndexed { i,value -> editor.putInt("color$i",value) }
+        val editor=store.edit().putInt(themeKey("gradient"),spec.depth)
+        spec.colors.forEachIndexed { i,value -> editor.putInt(themeKey("color$i"),value) }
         editor.apply()
     }
     fun palette(index: Int) {
         with(store.edit()) {
-            colors.indices.forEach { putInt("color$it", Color.parseColor("#"+palettes[index][it+1])) }
+            colors.indices.forEach { putInt(themeKey("color$it"), Color.parseColor("#"+palettes[index][it+1])) }
             apply()
         }
     }
-    fun color(i: Int) = number("color$i", Color.parseColor("#"+palettes.first()[i+1]))
+    fun color(i: Int) = number(themeKey("color$i"), Color.parseColor("#"+palettes[if(night) 7 else 0][i+1]))
     fun font(key: String): Typeface = when (number(key, 0)) {
         1 -> Typeface.create("sans-serif-medium", 0)
         2 -> Typeface.create("sans-serif-light", 0)
@@ -80,10 +76,12 @@ internal class FuxiPrefs(context: Context) {
         get() = TypingMode(flag("wide_input",false),flag("chinese_punct",false))
         set(value) { store.edit().putBoolean("wide_input",value.wide)
             .putBoolean("chinese_punct",value.chinese).apply() }
-    val student get() = flag("model_enabled")
+    val pure get()=flag("pure_rime",false)
+    val student get() = !pure && flag("model_enabled")
     val modelId get() = string("model", "builtin")
 
     fun chosen(modes:List<Mode>):List<Mode> {
+        if(pure) return modes.filter { it.key==string("pure_id") }.ifEmpty { modes.take(1) }
         val legacy=string("active","Mixed")
         val checked=store.getStringSet("checked",null)
         return modes.filter { m ->
@@ -97,6 +95,7 @@ internal class FuxiPrefs(context: Context) {
 
     fun save(modes:List<Mode>) {
         require(modes.isNotEmpty())
+        if(pure) { set("pure_id",modes.first().key); return }
         store.edit().putStringSet("checked",modes.map { it.key }.toSet()).apply()
     }
 }

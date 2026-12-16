@@ -198,7 +198,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     }
     private fun View.spelling(index:Int,edit:(Int)->Unit) {
         tap { edit(index) }
-        if(!interactive || !p.flag("code_swipe")) return
+        if(!interactive || p.pure || !p.flag("code_swipe")) return
         var x=0f
         var y=0f
         var vertical=false
@@ -228,7 +228,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
 
     private fun View.candidate(word:Segment,pick:(Segment)->Unit) {
         tap { pick(word) }
-        if(!interactive && !wheelPreview) return
+        if(!interactive && !wheelPreview || interactive && p.pure) return
         val glide=interactive && p.flag("glide_pick",false)
         var choosing=false
         var over:View?=null
@@ -316,7 +316,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                boundaries:Set<Int> = emptySet()) {
         val converted=result?.sentence.orEmpty()
         val parts=fixed+converted
-        val tail=pending.drop(converted.sumOf { it.code.length })
+        val tail=if(converted.singleOrNull()?.scheme=="rime") "" else pending.drop(converted.sumOf { it.code.length })
         val at=if(focus>=0) focus else parts.lastIndex
         val target=parts.getOrNull(at)
         val markersChanged=fixed.size!=previousFixed || boundaries!=previousCuts

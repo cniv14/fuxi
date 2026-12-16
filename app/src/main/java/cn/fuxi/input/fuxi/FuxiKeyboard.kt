@@ -24,7 +24,6 @@ import cn.fuxi.R
 import cn.fuxi.input.FuxiInputMethodService
 import android.os.SystemClock
 import android.graphics.drawable.BitmapDrawable
-import java.io.File
 
 internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayout(ime) {
     companion object {
@@ -82,6 +81,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     var downLevel=5
         private set
     private var numbers=false
+    private var screen:String?=null
     private val groups=mutableListOf<String>()
     private val cuts=mutableSetOf<Int>()
     private val joins=mutableSetOf<Join>()
@@ -115,11 +115,97 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(i>=items.size) literal(tones[i-items.size].toString())
             else {
                 val item=items[i]
-                if(item.action!=null) action(item.action) else literal(item.label)
+                if(item.action!=null) gestureAction(item.action,direction==2 && i==2) else literal(item.label)
             }
         }
         return menu.takeIf { it.open(x,y,direction) }
     }
+    private var pure=false
+    private var live:RimeSession?=null
+    private val nativeInput get()=pure && !literalInput
+
+    // One command at a time. A cancelled editor's responses can never be
+    // committed into another field. Keep deferred keys in arrival order.
+    private fun nativeSend(command:Int,unhandled:()->Unit={}) {
+        if(waiting) {
+            deferredInput.add { nativeSend(command,unhandled) }
+            return
+        }
+        val ticket=++serial
+        val incognito=!personal
+        waiting=true
+        lookupJob=ime.lifecycleScope.launch {
+            try {
+                reloadJob?.join()
+                val mode=selection.single()
+                val previous=live
+                val (session,result)=withContext(Dispatchers.IO) {
+                    val session=previous ?: files.native(mode).let { RimeSession(it.first,it.second) }
+                    session to session.send(command,incognito)
+                }
+                if(ticket!=serial) return@launch
+                waiting=false
+                live=session
+                if(result.committed.isNotEmpty()) ime.commitText(result.committed)
+                pending=result.input
+                choices=result.preview
+                focus=if(composing) 0 else -1
+                page=result.selected/prefs.number("menu_rows",7)
+                if(!result.handled && result.committed.isEmpty()) unhandled()
+                if(command==RimeSession.COMMIT && composing) {
+                    deferredInput.clear()
+                    Toast.makeText(ime,"请先完成选词或取消编码",Toast.LENGTH_SHORT).show()
+                }
+                render()
+            } catch(e:CancellationException) { throw e }
+              catch(_:Exception) {
+                if(ticket!=serial) return@launch
+                waiting=false
+                live=null
+                pending=""
+                choices=null
+                deferredInput.clear()
+                render()
+                Toast.makeText(ime,"Rime 加载失败，请刷新或重新选择方案",Toast.LENGTH_SHORT).show()
+            } finally {
+                if(ticket==serial) {
+                    waiting=false
+                    val queued=deferredInput.toList()
+                    deferredInput.clear()
+                    queued.forEach { it() }
+                }
+            }
+        }
+    }
+
+    private fun nativeAction(key:String):Boolean {
+        when {
+            key.length==1 && key[0] in 'a'..'z' -> {
+                val letter=if(shifted) key.uppercase() else key
+                shifted=false
+                keys.forEach { it.invalidate() }
+                nativeSend(letter[0].code) { ime.commitText(letter) }
+            }
+            key.startsWith("letters:") -> showGroup(key.drop(8),true)
+            key.startsWith("code:") -> key.drop(5).forEach { ch ->
+                nativeSend(ch.code) { ime.commitText(ch.toString()) }
+            }
+            key=="⇧" || key.startsWith("pick:") || key=="nextPage" || key=="prevPage" -> return false
+            !composing -> return false
+            key=="分词" -> nativeSend(39)
+            key=="锁定" || key==" " -> nativeSend(32)
+            key=="⌫" -> nativeSend(0xff08)
+            key=="↵" -> nativeSend(0xff0d)
+            key=="Esc" -> nativeSend(RimeSession.CANCEL)
+            key=="Tab" -> nativeSend(0xff09)
+            else -> {
+                nativeSend(RimeSession.COMMIT)
+                deferredInput.add { action(key) }
+            }
+        }
+        return true
+    }
+
     private var pending=""
     private val fixed=mutableListOf<Segment>()
     private val composing get() = pending.isNotEmpty() || fixed.isNotEmpty()
@@ -165,6 +251,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     fun start(info:EditorInfo) {
         finish()
         setPadding(dp(4),dp(prefs.number("keyboard_top",2)),dp(4),dp(prefs.number("keyboard_bottom",3)))
+        pure=prefs.pure
         direct=!supports(info)
         latin=!direct && prefs.flag("latin_direct",false)
         // Browsers also tag search bars as URI. Permit conversion without learning their contents.
@@ -182,9 +269,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         lastDecodeMs=0
         upLevel=prefs.number("swipe_up",5)
         downLevel=prefs.number("swipe_down",5)
-        val wallpaper=File(ime.filesDir,"wallpaper.jpg")
-        background=if(wallpaper.isFile) BitmapDrawable(resources,wallpaper.path)
-            else painter.skin.backdrop()
+        updateBackground()
         rows.layoutParams=LayoutParams(-1,minOf(dp(prefs.number("height",236)),(resources.displayMetrics.heightPixels*.48f).toInt()))
         preview=CompositionView(ime,prefs,true).apply {
             visibility=GONE
@@ -197,12 +282,22 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         header.addView(strip,FrameLayout.LayoutParams(-1,minOf(dp(52),preview.reservedHeight),Gravity.CENTER_VERTICAL))
         buildRows()
         refresh()
-        if (!direct && selection.any { it.scheme!=null }) ime.lifecycleScope.launch {
+        if (!pure && !direct && selection.any { it.scheme!=null }) ime.lifecycleScope.launch {
             try { files.prepare() } catch (_:Exception) { /* Retried on first input. */ }
         }
     }
 
+    private fun updateBackground() {
+        val wallpaper=layout.picture(ime.filesDir)
+        background=if(wallpaper!=null) BitmapDrawable(resources,wallpaper.path)
+            else painter.skin.backdrop()
+    }
+
     fun finish() {
+        removeBackCallback?.invoke()
+        removeBackCallback=null
+        live=null
+        screen=null
         effects.clear()
         reloadJob?.cancel()
         reloadJob=null
@@ -239,6 +334,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun reset() {
+        if(nativeInput) {
+            deferredInput.clear()
+            nativeSend(RimeSession.CANCEL)
+            return
+        }
         prior=emptyList()
         groups.clear()
         cuts.clear()
@@ -272,12 +372,13 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             LayoutParams(0,-1,.55f))
     }
     private fun buildRows() {
+        syncBack()
         numberRow=null
         keys.forEach { it.cancel() }
         rows.removeAllViews()
         keys.clear()
         val tab=when { editing -> KeyboardPage.Edit; numbers -> KeyboardPage.Numbers; else -> KeyboardPage.Letters }
-        val page=layout[tab]
+        val page=layout.screens[screen] ?: layout[tab]
         val kind=page.usageKind(tab)
         val grid=KeyboardGrid(ime,page)
         for((r,row) in page.rows.withIndex()) for((c,key) in row.keys.withIndex()) {
@@ -330,10 +431,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         reloadJob=ime.lifecycleScope.launch {
             try {
                 val all=withContext(Dispatchers.IO) { files.modes() }
+                pure=prefs.pure
                 val selected=prefs.chosen(all)
                 val failed=withContext(Dispatchers.IO) { files.reload(selected) }
                 val available=selected.filterNot { it in failed }
                 if(available.isNotEmpty()) {
+                    live=null
                     selection=available
                     titles=all.associate { it.key to it.label }
                     prior=emptyList()
@@ -369,8 +472,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(latin) switchLanguage()
         reloadJob?.cancel()
         reloadJob=null
+        live=null
         selection=listOf(mode)
         prefs.save(selection)
+        screen=null
+        editing=false
         prior=emptyList()
         numbers=false
         buildRows()
@@ -510,12 +616,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun scheduleCloud(ticket:Long,selected:List<Mode>) {
         val code=pending
-        if(!CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)) return
+        if(prefs.pure || !CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)) return
         // Scheme aliases, learned words, editor contents and the fixed prefix stay local.
         val types=selected.map { it.scheme?.label ?: "Rime" }.distinct()
         cloudJob=ime.lifecycleScope.launch {
             kotlinx.coroutines.delay(600)
-            if(ticket!=serial || !personal || !prefs.flag("cloud_on",false)) return@launch
+            if(prefs.pure || ticket!=serial || !personal || !prefs.flag("cloud_on",false)) return@launch
             val extra=try {
                 CloudService.suggest(prefs,code,types)
             } catch(e:CancellationException) { throw e } catch(_:Exception) { return@launch }
@@ -534,7 +640,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun reshapeCode(index:Int,split:Boolean,fraction:Float) {
-        if(waiting) return
+        if(waiting || nativeInput) return
         val parts=fixed+choices?.sentence.orEmpty()
         val update=Boundaries(cuts,joins).reshape(parts,fixed.size,index,split,fraction)
         if(update==null) {
@@ -554,7 +660,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun tuneWord(word:Segment,action:WordAction) {
-        if(waiting || word !in menuWords()) return
+        if(waiting || word !in menuWords() || nativeInput) return
         if(action==WordAction.Pick) { pick(word); return }
         if(!personal) {
             Toast.makeText(ime,"隐私输入时不保存候选偏好",Toast.LENGTH_SHORT).show()
@@ -579,6 +685,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun edit(index:Int) {
+        if(nativeInput) return
         if(index !in (fixed+choices?.sentence.orEmpty()).indices || waiting) return
         lookup(index)
     }
@@ -587,6 +694,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun pick(word:Segment) {
         if(waiting || word !in menuWords()) return
+        if(nativeInput) {
+            val index=menuWords().indexOf(word)
+            if(index>=0) nativeSend(RimeSession.SELECT+index)
+            return
+        }
         if(word.scheme=="whole") { commit(); return }
         if(word.scheme=="path") {
             val base=choices ?: return
@@ -693,6 +805,22 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             deferredInput.add { cursor(direction) }
             return
         }
+        if(nativeInput && composing) {
+            nativeSend(when(direction) {
+                Direction.Left -> 0xff51
+                Direction.Right -> 0xff53
+                Direction.Up -> 0xff52
+                Direction.Down -> 0xff54
+            })
+            return
+        }
+        // DPAD_DOWN on an empty editor can move focus into a different
+        // field (e.g. a direct-input field). Keep the current IME session.
+        if(direction==Direction.Down && !composing) {
+            val ic=ime.currentInputConnection ?: return
+            if(ic.getTextBeforeCursor(1,0).isNullOrEmpty() && ic.getTextAfterCursor(1,0).isNullOrEmpty()
+                && ic.getSelectedText(0).isNullOrEmpty()) return
+        }
         commit()
         prior=emptyList()
         ime.sendDownUpKeyEvents(when (direction) {
@@ -703,16 +831,35 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         })
     }
 
+    fun gestureAction(key:String,down:Boolean) {
+        if(down && !composing && key in listOf("ABC","language")) return
+        action(key)
+    }
+
     fun action(key: String) {
         val groupKey=key.startsWith("letters:")
         val letter=key.length==1 && key[0] in 'a'..'z'
         if(letter && Bindings.blocked(key[0],wubiOnly,literalInput)) return
-        if (deferredInput.isNotEmpty() || (waiting && !((letter || groupKey) && pending.length<48) &&
+        if (deferredInput.isNotEmpty() || waiting && nativeInput || (waiting && !((letter || groupKey) && pending.length<48) &&
                 key !in listOf("⌫","Esc","↵","⇧"))) {
             deferredInput.add { action(key) }
             return
         }
         if(panel) { panel=false; buildRows() }
+        if(key.startsWith("page:")) {
+            val id=key.drop(5)
+            if(id !in layout.screens) {
+                Toast.makeText(ime,"此布局没有页面 · $id",Toast.LENGTH_SHORT).show()
+                return
+            }
+            screen=id
+            editing=false
+            numbers=false
+            buildRows()
+            render()
+            return
+        }
+        if(key in listOf("123","ABC","t9","qwerty","Edit")) screen=null
         if(editing && key in listOf("Edit","ABC","123","t9","qwerty")) {
             editing=false
             if(key=="Edit" || key=="ABC") {
@@ -723,6 +870,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             }
             if(!composing) render()
         }
+        if(nativeInput && nativeAction(key)) return
         val now=SystemClock.elapsedRealtime()
         if(now-previous>5000 || key=="⌫") prior=emptyList()
         if(now-previous in 1..5000) elapsed+=now-previous
@@ -835,6 +983,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             key == "123" || key == "ABC" -> {
                 numbers = key=="123"
                 buildRows()
+                render()
             }
             else -> {
                 commit()
@@ -892,7 +1041,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             view.includeFontPadding=false
             view.setSingleLine()
             androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
-                view,8,if(n==6) 11 else 13,
+                view,8,if(view.compoundDrawables[1]!=null) 11 else 13,
                 1,android.util.TypedValue.COMPLEX_UNIT_SP)
         }
         if(view is ImageView) view.setColorFilter(color)
@@ -916,31 +1065,105 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun toolbar() {
-        icon(R.drawable.ic_baseline_language_24,"切换输入法") {
-            ime.getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+        val items=layout.toolbar
+        for(item in items) when(item) {
+            "picker" -> icon(R.drawable.ic_baseline_language_24,"切换输入法") { action(item) }
+            "reload" -> if(reloadJob?.isActive==true) tool(textButton("…",20f) {}.apply {
+                contentDescription="正在重新加载方案" },active=true)
+                else icon(R.drawable.ic_refresh,"强制刷新，长按选择方案",{ ime.settings(2) }) { reloadSchemes() }
+            "settings" -> icon(R.drawable.ic_baseline_settings_24,"伏羲输入法设置") { ime.settings(-1) }
+            "Clipboard" -> icon(R.drawable.ic_clipboard,"剪贴板，长按常用语",{ action("Phrases") }) { action(item) }
+            "Phrases" -> icon(R.drawable.ic_phrases,"常用语") { action(item) }
+            "Layouts" -> icon(R.drawable.ic_layout,"切换或新建布局") { action(item) }
+            "theme" -> if(editing) tool(textButton("返回",13f) { returnToMain() },active=true)
+                else icon(R.drawable.ic_baseline_palette_24,"主题") { ime.settings(0) }
+            "width" -> tool(textButton(if(typing.wide) "全角" else "半角",11f) { setWidth(false) }.apply {
+                val icon=ime.getDrawable(if(typing.wide) R.drawable.fuxi_houtian else R.drawable.fuxi_xiantian)
+                icon?.setBounds(0,0,dp(19),dp(19))
+                setCompoundDrawables(null,icon,null,null)
+                contentDescription=if(typing.wide) "后天，全角，长按切换标点" else "先天，半角，长按切换标点"
+                setOnLongClickListener {
+                    if(haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    setWidth(true)
+                    true
+                }
+            },1.13f,typing.wide)
+            "punct" -> tool(textButton(if(typing.chinese) "中符" else "英符",13f) { setWidth(true) }.apply {
+                contentDescription=if(typing.chinese) "中文标点，切换为英文标点" else "英文标点，切换为中文标点"
+            },1.12f,typing.chinese)
+            "hide" -> icon(R.drawable.ic_baseline_keyboard_arrow_down_24,"收起键盘") { ime.requestHideSelf(0) }
+            else -> tool(textButton(ToolbarItems.labels[item] ?: item.drop(5)) { action(item) },
+                active=item=="page:$screen" || item=="language" && latin || item=="Edit" && editing || item=="123" && numbers)
         }
-        if(reloadJob?.isActive==true) tool(textButton("…",20f) {}.apply { contentDescription="正在重新加载方案" },active=true)
-        else icon(R.drawable.ic_refresh,"强制刷新，长按选择方案",{ ime.settings(2) }) { reloadSchemes() }
-        icon(R.drawable.ic_baseline_settings_24,"伏羲输入法设置") { ime.settings(-1) }
-        icon(R.drawable.ic_clipboard,"剪贴板，长按常用语",{ action("Phrases") }) { action("Clipboard") }
-        icon(R.drawable.ic_layout,"切换或新建布局") { action("Layouts") }
-        if(editing) tool(textButton("返回",13f) { action("ABC") },active=true)
-        else icon(R.drawable.ic_baseline_palette_24,"主题") { ime.settings(0) }
-        tool(textButton(if(typing.wide) "全角" else "半角",11f) { setWidth(false) }.apply {
-            val icon=ime.getDrawable(if(typing.wide) R.drawable.fuxi_houtian else R.drawable.fuxi_xiantian)
-            icon?.setBounds(0,0,dp(19),dp(19))
-            setCompoundDrawables(null,icon,null,null)
-            contentDescription=if(typing.wide) "后天，全角，长按切换标点" else "先天，半角，长按切换标点"
-            setOnLongClickListener {
-                if(haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                setWidth(true)
-                true
+    }
+
+    private var removeBackCallback:(()->Unit)?=null
+    private fun syncBack() {
+        if(android.os.Build.VERSION.SDK_INT<33) return
+        if(!subPage || !isAttachedToWindow) {
+            removeBackCallback?.invoke()
+            removeBackCallback=null
+        } else if(removeBackCallback==null) {
+            val dispatcher=findOnBackInvokedDispatcher() ?: return
+            val callback=android.window.OnBackInvokedCallback { returnToMain() }
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY,callback)
+            removeBackCallback={ dispatcher.unregisterOnBackInvokedCallback(callback) }
+        }
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        syncBack()
+    }
+
+    private val subPage get()=screen!=null || panel || editing || numbers || group
+    fun returnToMain():Boolean {
+        if(!subPage) return false
+        screen=null
+        group=false
+        highlighted=null
+        panel=false
+        editing=false
+        numbers=false
+        buildRows()
+        render()
+        return true
+    }
+
+    // Also works with 3-button navigation or when Android gives the IME
+    // the edge stream. Cancel the original key before navigating.
+    private var edgeX=0f
+    private var edgeY=0f
+    private var edgeDirection=0
+    private var returning=false
+    override fun dispatchTouchEvent(e:android.view.MotionEvent):Boolean {
+        when(e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                returning=false
+                edgeX=e.x
+                edgeY=e.y
+                edgeDirection=when {
+                    !subPage -> 0
+                    e.x<dp(16) -> 1
+                    e.x>width-dp(16) -> -1
+                    else -> 0
+                }
             }
-        },1.13f,typing.wide)
-        tool(textButton(if(typing.chinese) "中符" else "英符",13f) { setWidth(true) }.apply {
-            contentDescription=if(typing.chinese) "中文标点，切换为英文标点" else "英文标点，切换为中文标点"
-        },1.12f,typing.chinese)
-        icon(R.drawable.ic_baseline_keyboard_arrow_down_24,"收起键盘") { ime.requestHideSelf(0) }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> edgeDirection=0
+            android.view.MotionEvent.ACTION_MOVE,android.view.MotionEvent.ACTION_UP -> if(edgeDirection!=0) {
+                val distance=(e.x-edgeX)*edgeDirection
+                if(kotlin.math.abs(e.y-edgeY)>dp(24) || e.eventTime-e.downTime>450) edgeDirection=0
+                else if(distance>dp(44)) {
+                    edgeDirection=0
+                    val cancel=android.view.MotionEvent.obtain(e)
+                    cancel.action=android.view.MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    returning=true
+                    returnToMain()
+                }
+            }
+        }
+        return returning || super.dispatchTouchEvent(e)
     }
 
     fun clipboardChanged(texts:List<String>) {
@@ -948,6 +1171,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
     private fun openPanel(kind:String) {
         if(kind=="Edit") {
+            screen=null
             panel=false
             editing=true
             buildRows()
@@ -955,13 +1179,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             return
         }
         panel=true
+        syncBack()
         keys.forEach { it.cancel() }
         rows.removeAllViews()
         val exit={ panel=false; buildRows(); render() }
         val view=if(kind=="Layouts") LayoutPicker(ime,prefs,layout,{ chosen ->
             editing=false
             numbers=false
+            screen=null
             layout=chosen
+            updateBackground()
             exit()
         },exit)
         else if(kind=="Clipboard" || kind=="Phrases") ClipboardPanel(ime,prefs,personal,kind=="Phrases",
@@ -975,6 +1202,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun render() {
+        syncBack()
         if(group) return
         preview.visibility=if(composing) VISIBLE else GONE
         strip.visibility=if(composing) GONE else VISIBLE
@@ -992,6 +1220,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun literal(value: String) {
         if (waiting || deferredInput.isNotEmpty()) {
             deferredInput.add { literal(value) }
+        } else if(nativeInput && composing) {
+            nativeSend(RimeSession.COMMIT)
+            deferredInput.add { literal(value) }
         } else {
             commit()
             prior=emptyList()
@@ -1001,6 +1232,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     fun showGroup(symbols:String,letters:Boolean=false) {
         group = true
+        syncBack()
         preview.hideBubble()
         preview.visibility=GONE
         strip.visibility=VISIBLE

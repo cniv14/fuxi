@@ -31,6 +31,21 @@ class FuxiInputMethodService : LifecycleInputMethodService() {
         super.onCreate()
         clipboard.addPrimaryClipChangedListener(clipChanged)
     }
+    private var trackedBack=false
+    override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean {
+        if(keyCode==KeyEvent.KEYCODE_BACK && isInputViewShown) {
+            if(event.repeatCount==0) trackedBack=board?.returnToMain()==true
+            if(trackedBack) return true
+        }
+        return super.onKeyDown(keyCode,event)
+    }
+    override fun onKeyUp(keyCode:Int,event:KeyEvent):Boolean {
+        if(keyCode==KeyEvent.KEYCODE_BACK && trackedBack) {
+            trackedBack=false
+            return true
+        }
+        return super.onKeyUp(keyCode,event)
+    }
     override fun onEvaluateFullscreenMode() = false
     override fun onCreateInputView(): View = FuxiKeyboard(this).also { board = it }
     override fun onStartInputView(info: EditorInfo, restarting:Boolean) {

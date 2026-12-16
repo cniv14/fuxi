@@ -45,3 +45,50 @@ Java_cn_fuxi_input_fuxi_NativeRime_references(JNIEnv* env,jobject,jbyteArray dat
         return nullptr;
     }
 }
+
+// A short allow-list, no expression or arbitrary path is evaluated from the UI.
+// The original schema stays byte-for-byte intact. Merge into its standard patch.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_cn_fuxi_input_fuxi_NativeRime_settings(JNIEnv* env,jobject,jbyteArray data,jintArray edits) {
+    try {
+        std::string source(env->GetArrayLength(data),'\0');
+        env->GetByteArrayRegion(data,0,source.size(),reinterpret_cast<jbyte*>(source.data()));
+        auto root=YAML::Load(source);
+        const char* paths[]={"translator/enable_completion","translator/enable_user_dict",
+            "translator/enable_sentence","speller/auto_select","speller/max_code_length","menu/page_size"};
+        std::string result;
+        if (!edits) {
+            const YAML::Node& schema=root;
+            for (std::string path:paths) {
+                auto split=path.find('/');
+                const auto section=schema[path.substr(0,split)];
+                if (section.IsMap()) {
+                    auto node=section[path.substr(split+1)];
+                    if (node.IsScalar()) result+=node.Scalar();
+                }
+                result+='\n';
+            }
+        } else {
+            jint values[6];
+            if (env->GetArrayLength(edits)!=6) throw std::runtime_error("Invalid patch");
+            env->GetIntArrayRegion(edits,0,6,values);
+            if (!root.IsNull() && !root.IsMap()) throw std::runtime_error("Invalid custom YAML");
+            auto patch=root["patch"];
+            if (patch && !patch.IsNull() && !patch.IsMap()) throw std::runtime_error("Expected patch map");
+            for (int i=0;i<6;++i) {
+                if (values[i]<0) continue;
+                if (i<4) root["patch"][paths[i]]=bool(values[i]);
+                else if (values[i]<=64 && (i!=5 || (values[i]>=1 && values[i]<=10)))
+                    root["patch"][paths[i]]=values[i];
+                else throw std::runtime_error("Invalid setting");
+            }
+            result=YAML::Dump(root)+"\n";
+        }
+        auto bytes=env->NewByteArray(result.size());
+        if (bytes) env->SetByteArrayRegion(bytes,0,result.size(),reinterpret_cast<const jbyte*>(result.data()));
+        return bytes;
+    } catch(const std::exception&) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"),"Invalid Rime settings");
+        return nullptr;
+    }
+}

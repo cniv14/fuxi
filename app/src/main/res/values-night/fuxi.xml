@@ -1,0 +1,9 @@
+<resources>
+    <style name="Fuxi" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101C21</item>
+        <item name="android:colorAccent">#70E1C8</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#101C21</item>
+        <item name="android:statusBarColor">#101C21</item>
+    </style>
+</resources>

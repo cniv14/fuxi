@@ -31,6 +31,7 @@ class KeyboardEditor : ComponentActivity() {
         val slot=pos
         val target=key
         val targetTab=tab
+        val targetScreen=screen
         lifecycleScope.launch {
             try {
                 val id=withContext(Dispatchers.IO) {
@@ -49,21 +50,23 @@ class KeyboardEditor : ComponentActivity() {
                     image.recycle()
                     name
                 }
-                if(tab==targetTab && pos==slot && key==target) update(key.copy(image=id))
+                if(screen==targetScreen && tab==targetTab && pos==slot && key==target) update(key.copy(image=id))
                 else message("选中的按键已改变，请重新选择图片")
             } catch(e:CancellationException) { throw e }
               catch(_:Exception) { message("无法读取图片，请选择其他图片") }
         }
     }
+    private var screen:String?=null
     private var tab=KeyboardPage.Letters
     private var pos=Position(0,0)
-    private val page get()=draft[tab]
+    private val page get()=draft.screens[screen] ?: draft[tab]
     private val key get()=page[pos]
-    private data class Snapshot(val draft:CustomLayout,val tab:KeyboardPage,val pos:Position)
+    private data class Snapshot(val draft:CustomLayout,val tab:KeyboardPage,val pos:Position,val screen:String?)
     private val undo=ArrayDeque<Snapshot>()
-    private val ink=0xff153037.toInt()
-    private val accent=0xff007067.toInt()
-    private val pale=0xffddf3ed.toInt()
+    private val ink get()=if(systemNight) 0xffe3eef2.toInt() else 0xff153037.toInt()
+    private val accent get()=if(systemNight) 0xff70e1c8.toInt() else 0xff007067.toInt()
+    private val pale get()=if(systemNight) 0xff25453f.toInt() else 0xffddf3ed.toInt()
+    private val surface get()=if(systemNight) 0xff1b292f.toInt() else Color.WHITE
     private lateinit var preview:Preview
     private lateinit var details:LinearLayout
     private lateinit var tabs:LinearLayout
@@ -89,7 +92,7 @@ class KeyboardEditor : ComponentActivity() {
         addView(v,LinearLayout.LayoutParams(0,dp(44),weight).apply { setMargins(dp(2),0,dp(2),0) })
     }
     private fun LinearLayout.button(name:String,active:Boolean=false,click:()->Unit) {
-        cell(label(name,14,if(active) Color.WHITE else accent).apply {
+        cell(label(name,14,if(active) surface else accent).apply {
             background=tile(if(active) accent else pale)
             gravity=Gravity.CENTER
             typeface=Typeface.DEFAULT_BOLD
@@ -104,8 +107,9 @@ class KeyboardEditor : ComponentActivity() {
         creating=state?.getBoolean("creating") ?: false
         draft=state?.getString("draft")?.let(CustomLayout::read) ?: saved
         tab=KeyboardPage.entries.getOrElse(state?.getInt("tab") ?: 0) { KeyboardPage.Letters }
+        screen=state?.getString("screen")?.takeIf { it in draft.screens }
         if(state!=null) pos=Position(state.getInt("row"),state.getInt("column"))
-        val root=column().apply { setBackgroundColor(0xfff3f7f7.toInt()) }
+        val root=column().apply { setBackgroundColor(if(systemNight) 0xff101c21.toInt() else 0xfff3f7f7.toInt()) }
         ViewCompat.setOnApplyWindowInsetsListener(root) { v,ins ->
             val edges=ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.setPadding(edges.left+dp(10),edges.top+dp(6),edges.right+dp(10),edges.bottom)
@@ -132,7 +136,7 @@ class KeyboardEditor : ComponentActivity() {
         root.addView(tabs)
         preview=Preview()
         root.addView(preview,LinearLayout.LayoutParams(-1,dp((resources.configuration.screenHeightDp*0.32f).toInt().coerceIn(108,260))))
-        details=column().apply { background=tile(Color.WHITE); setPadding(dp(9),dp(8),dp(9),dp(16)) }
+        details=column().apply { background=tile(surface); setPadding(dp(9),dp(8),dp(9),dp(16)) }
         scroll=ScrollView(this).apply { addView(details) }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f).apply { topMargin=dp(8) })
         setContentView(root)
@@ -140,6 +144,111 @@ class KeyboardEditor : ComponentActivity() {
         render()
         if(state==null && intent.getBooleanExtra("new_layout",false)) newLayout()
     }
+    private fun modify(next:CustomLayout,id:String?=screen) {
+        if(next!=draft) {
+            if(undo.size==50) undo.removeFirst()
+            undo.addLast(Snapshot(draft,tab,pos,screen))
+            draft=next
+        }
+        if(id!=screen) {
+            screen=id
+            tab=KeyboardPage.Letters
+            pos=Position(0,0)
+        }
+        render()
+        scroll.scrollTo(0,0)
+    }
+    private val chooseBackground=registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if(uri==null) return@registerForActivityResult
+        lifecycleScope.launch {
+            try {
+                val name=withContext(Dispatchers.IO) {
+                    val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                    contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,opts) }
+                    require(opts.outWidth>0 && opts.outHeight>0)
+                    opts.inJustDecodeBounds=false
+                    opts.inSampleSize=1
+                    while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>1800) opts.inSampleSize*=2
+                    val bmp=contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,opts) }
+                        ?: error("图片格式不支持")
+                    val name=UUID.randomUUID().toString().replace("-","")
+                    val dir=File(filesDir,"backgrounds").apply { mkdirs() }
+                    try { File(dir,"$name.jpg").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.JPEG,90,it)) } }
+                    finally { bmp.recycle() }
+                    name
+                }
+                modify(draft.copy(wallpaper=name))
+            } catch(e:CancellationException) { throw e }
+              catch(_:Exception) { message("无法读取背景图") }
+        }
+    }
+
+    private fun screenMenu() {
+        val ids=draft.screens.keys.sorted()
+        choose("自定义页面",listOf("＋ 新建页面并指定 ID")+ids) { n ->
+            if(n==0) {
+                input("页面 ID · 文字、数字、下划线或短横线","",24) { id ->
+                    require(CustomLayout.validId(id) && id !in draft.screens) { "ID 无效或已存在" }
+                    choose("新建 · $id",listOf("从快捷面板开始","复制当前页面")) { copy ->
+                        val value=if(copy==0) CustomLayout.blankScreen() else page
+                        modify(draft.copy(screens=draft.screens+(id to value)),id)
+                        message("在工具栏或按键功能中绑定「$id」")
+                    }
+                }
+            } else {
+                val id=ids[n-1]
+                choose(id,listOf("编辑页面","绑定到工具栏","删除页面")) { action ->
+                    when(action) {
+                        0 -> modify(draft,id)
+                        1 -> toolbarMenu("page:$id")
+                        else -> if(draft.links(id)) message("请先解除工具栏或其他页面对此 ID 的绑定")
+                            else confirm("删除「$id」？") { modify(draft.copy(screens=draft.screens-id),null) }
+                    }
+                }
+            }
+        }
+    }
+    private fun toolbarMenu(target:String?=null) {
+        val labels=ToolbarItems.labels+draft.screens.keys.associate { "page:$it" to "页面 · $it" }
+        val items=draft.toolbar.toMutableList()
+        fun showItems() {
+            val rows=items.mapIndexed { i,v -> "${i+1}     "+labels[v] }+
+                if(items.size<9) listOf("＋ 添加按钮") else emptyList()
+            fun bind(i:Int) {
+                val free=labels.keys.filterNot { it in items }
+                choose("选择按钮",free.map { labels.getValue(it) }) { n ->
+                    if(i==items.size) items.add(free[n]) else items[i]=free[n]
+                    showItems()
+                }
+            }
+            AlertDialog.Builder(this).setTitle("工具栏 · 点按调整位置或功能")
+                .setItems(rows.toTypedArray()) { _,i ->
+                    if(i==items.size) bind(i)
+                    else choose(labels.getValue(items[i]),listOf("替换功能","交换位置","移除按钮")) { action ->
+                        when(action) {
+                            0 -> bind(i)
+                            1 -> choose("交换到",rows.take(items.size)) { j ->
+                                java.util.Collections.swap(items,i,j)
+                                showItems()
+                            }
+                            else -> {
+                                if(items.size==1) message("至少保留一个按钮") else items.removeAt(i)
+                                showItems()
+                            }
+                        }
+                    }
+                }.setNegativeButton("取消",null)
+                .setNeutralButton("恢复默认") { _,_ -> modify(draft.copy(toolbar=ToolbarItems.defaults)) }
+                .setPositiveButton("应用") { _,_ -> modify(draft.copy(toolbar=items.toList())) }.show()
+        }
+        if(target==null || target in items) showItems()
+        else if(items.size<9) { items.add(target); showItems() }
+        else choose("替换工具栏中的哪个按钮？",items.map { labels.getValue(it) }) { i ->
+            items[i]=target
+            showItems()
+        }
+    }
+
     private fun newLayout() {
         choose("新建布局",listOf("复制当前布局","全键盘","九宫格","精简起步 · 自己加键")) { choice ->
             creating=true
@@ -150,6 +259,7 @@ class KeyboardEditor : ComponentActivity() {
         outState.putBoolean("creating",creating)
         outState.putString("draft",draft.encode())
         outState.putInt("tab",tab.ordinal)
+        outState.putString("screen",screen)
         outState.putInt("row",pos.row)
         outState.putInt("column",pos.column)
         super.onSaveInstanceState(outState)
@@ -159,13 +269,18 @@ class KeyboardEditor : ComponentActivity() {
             .setPositiveButton("确定") { _,_ -> action() }.show()
     }
     private fun exitEditor() {
-        if(saved==draft) finish() else confirm("放弃未保存的修改？") { finish() }
+        fun home() {
+            startActivity(android.content.Intent(this,cn.fuxi.ControlCenter::class.java)
+                .putExtra("page",-1).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            finish()
+        }
+        if(saved==draft) home() else confirm("放弃未保存的修改？") { home() }
     }
     private fun applyPage(value:KeyPage,selected:Position=pos) {
         if(value!=page) {
             if(undo.size==50) undo.removeFirst()
-            undo.addLast(Snapshot(draft,tab,pos))
-            draft=draft.replace(tab,value)
+            undo.addLast(Snapshot(draft,tab,pos,screen))
+            draft=screen?.let { draft.copy(screens=draft.screens+(it to value)) } ?: draft.replace(tab,value)
         }
         pos=selected
         render()
@@ -205,9 +320,10 @@ class KeyboardEditor : ComponentActivity() {
     private fun loadPreset(layout:CustomLayout) {
         if(layout!=draft) {
             if(undo.size==50) undo.removeFirst()
-            undo.addLast(Snapshot(draft,tab,pos))
+            undo.addLast(Snapshot(draft,tab,pos,screen))
             draft=layout
         }
+        screen=null
         pos=Position(0,0)
         render()
         scroll.scrollTo(0,0)
@@ -216,7 +332,7 @@ class KeyboardEditor : ComponentActivity() {
 
     private fun presetMenu() {
         val names=presets.all.keys.sorted()
-        val labels=listOf("＋  将当前三页另存为预设","全键盘 · 九宫格数字","九宫格字母 · ABC、DEF","经典布局 · 横排数字")+names.map { "我的预设  ·  $it" }
+        val labels=listOf("＋  将所有页面另存为预设","全键盘 · 九宫格数字","九宫格字母 · ABC、DEF","经典布局 · 横排数字")+names.map { "我的预设  ·  $it" }
         choose("键盘预设",labels) { i ->
             when(i) {
                 0 -> input("保存字母、数字与编辑页","",28) {
@@ -237,7 +353,7 @@ class KeyboardEditor : ComponentActivity() {
                     choose(name,listOf("载入并编辑","用当前布局覆盖","重命名","删除预设")) { action ->
                         when(action) {
                             0 -> loadPreset(CustomLayout.read(value))
-                            1 -> confirm("用当前三页覆盖「$name」？") {
+                            1 -> confirm("用当前布局覆盖「$name」？") {
                                 presets.edit().putString(name,draft.encode()).apply()
                                 message("已更新预设")
                             }
@@ -258,17 +374,19 @@ class KeyboardEditor : ComponentActivity() {
     }
 
     private fun render() {
+        preview.refreshBackground()
         preview.invalidate()
         tabs.removeAllViews()
         tabs.line {
-            for(n in KeyboardPage.entries) button(n.title,tab==n) {
-                if(tab!=n) { tab=n; pos=Position(0,0); render(); scroll.scrollTo(0,0) }
+            for(n in KeyboardPage.entries) button(n.title,screen==null && tab==n) {
+                if(screen!=null || tab!=n) { screen=null; tab=n; pos=Position(0,0); render(); scroll.scrollTo(0,0) }
             }
             button("新建") { newLayout() }
             button("预设") { presetMenu() }
             button("撤销") {
                 val last=undo.removeLastOrNull() ?: return@button message("还没有修改")
                 draft=last.draft
+                screen=last.screen
                 tab=last.tab
                 pos=last.pos
                 render()
@@ -277,6 +395,15 @@ class KeyboardEditor : ComponentActivity() {
         details.removeAllViews()
         val row=page.rows[pos.row]
         with(details) {
+            line {
+                button(screen ?: "＋ 页面",screen!=null) { screenMenu() }
+                button("工具栏") { toolbarMenu() }
+                button("背景图") {
+                    choose("键盘背景",listOf("选择图片","跟随主题渐变")) {
+                        if(it==0) chooseBackground.launch("image/*") else modify(draft.copy(wallpaper=""))
+                    }
+                }
+            }
             line {
                 cell(label(key.caption.ifEmpty { Bindings.name(key.main,titles) }+"   ·   ${pos.row+1} 行 ${pos.column+1} 列",14,accent).apply { typeface=Typeface.DEFAULT_BOLD },1.4f)
                 cell(label("点选按键，拖动自动对齐",13).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },1.5f)
@@ -338,7 +465,7 @@ class KeyboardEditor : ComponentActivity() {
             }
             fun option(title:String,value:String,click:()->Unit) {
                 line {
-                    background=tile(Color.WHITE)
+                    background=tile(surface)
                     setPadding(dp(12),0,dp(10),0)
                     cell(label(title))
                     cell(label(value,14,accent).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },2.4f)
@@ -427,7 +554,7 @@ class KeyboardEditor : ComponentActivity() {
                 button("恢复本页默认布局") {
                     confirm("恢复本页默认布局？") {
                         val defaults=CustomLayout.default
-                        applyPage(defaults[tab],Position(0,0))
+                        applyPage(if(screen==null) defaults[tab] else CustomLayout.blankScreen(),Position(0,0))
                     }
                 }
             }
@@ -535,6 +662,7 @@ class KeyboardEditor : ComponentActivity() {
             add("字母键")
             add("多字母键")
             addAll(Bindings.categories.keys)
+            add("打开自定义页面")
             add("切换 Rime 方案")
             add("输入 Rime 编码")
             add("直接输入文字")
@@ -550,6 +678,11 @@ class KeyboardEditor : ComponentActivity() {
                     val group=it.lowercase().toList().distinct().joinToString("")
                     require(group.length in 2..8 && group.all { c -> c in 'a'..'z' }) { "请输入 2 至 8 个不同的英文字母" }
                     accept("letters:"+group)
+                }
+                "打开自定义页面" -> {
+                    val ids=draft.screens.keys.sorted()
+                    if(ids.isEmpty()) message("请先点「＋ 页面」新建页面")
+                    else choose("按页面 ID 打开",ids) { accept("page:"+ids[it]) }
                 }
                 "切换 Rime 方案" -> choose("切换并仅启用所选方案",modes.map { it.label }) { accept("mode:"+modes[it].key) }
                 "输入 Rime 编码" -> input("追加到当前编码",old.substringAfter("code:",""),48) {
@@ -592,9 +725,16 @@ class KeyboardEditor : ComponentActivity() {
         private var x0=0f
         private var y0=0f
         private val slop=ViewConfiguration.get(context).scaledTouchSlop
+        private var lastImage:String?=null
         init {
-            background=painter.skin.backdrop().apply { cornerRadius=dp(14).toFloat() }
+            refreshBackground()
             contentDescription="键盘预览，点按选键，拖动换位"
+        }
+        fun refreshBackground() {
+            if(lastImage==draft.wallpaper) return
+            lastImage=draft.wallpaper
+            background=draft.picture(filesDir)?.let { android.graphics.drawable.BitmapDrawable(resources,it.path) }
+                ?: painter.skin.backdrop().apply { cornerRadius=dp(14).toFloat() }
         }
         private fun candidate():Pair<KeyPage,Position> {
             val start=from ?: return (sizing ?: page) to pos
