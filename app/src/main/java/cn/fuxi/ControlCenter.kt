@@ -340,6 +340,7 @@ class ControlCenter : ComponentActivity() {
             type=when {
                 kind=="wallpaper" -> "image/*"
                 title==null -> "*/*"
+                title.endsWith(".json") -> "application/json"
                 title.endsWith(".zip") -> "application/zip"
                 title.endsWith(".tsv") -> "text/tab-separated-values"
                 else -> "application/octet-stream"
@@ -352,10 +353,27 @@ class ControlCenter : ComponentActivity() {
     private fun process(kind:String,uri:Uri)=work(when(kind) {
         "import" -> "正在识别 ZIP 中的方案…"
         "model" -> "正在验证模型…"
+        "theme_in" -> "正在检查配色…"
         "wallpaper" -> "正在处理背景…"
         else -> "正在导出…"
     },kind!="import") {
         when(kind) {
+            "theme_in" -> {
+                val bytes=ByteArray(65537)
+                var total=0
+                contentResolver.openInputStream(uri)!!.use { input ->
+                    while(total<bytes.size) {
+                        val n=input.read(bytes,total,bytes.size-total)
+                        if(n<=0) break
+                        total+=n
+                    }
+                }
+                require(total<bytes.size) { "配色文件不能超过 64 KB" }
+                val spec=ThemeSpec.decode(String(bytes,0,total,Charsets.UTF_8))
+                p.set("previous_theme",p.theme().encode())
+                p.setTheme(spec)
+            }
+            "theme_out" -> contentResolver.openOutputStream(uri,"wt")!!.bufferedWriter().use { it.write(p.theme().encode()) }
             "import" -> {
                 val current=UUID.randomUUID().toString()
                 val ids=files.unpack(current,uri,false)
@@ -423,6 +441,30 @@ class ControlCenter : ComponentActivity() {
             })
         },4)
     }
+    private fun editCandidateWheel() {
+        val items=p.wordWheel.toMutableList()
+        fun menu() {
+            val labels=items.mapIndexed { n,a -> "${n+1}    ${a.title}" }+
+                WordAction.entries.filterNot { it in items }.map { "＋ "+it.title }
+            val missing=WordAction.entries.filterNot { it in items }
+            AlertDialog.Builder(this).setTitle("按顺时针排列 · 点选修改")
+                .setItems(labels.toTypedArray()) { _,i ->
+                    if(i>=items.size) { items.add(missing[i-items.size]); menu() }
+                    else AlertDialog.Builder(this).setTitle(items[i].title)
+                        .setItems(arrayOf("移到首位","与下一项交换","隐藏")) { _,action ->
+                            when(action) {
+                                0 -> items.add(0,items.removeAt(i))
+                                1 -> java.util.Collections.swap(items,i,(i+1)%items.size)
+                                2 -> if(items.size>2) items.removeAt(i) else toast("至少保留两个操作")
+                            }
+                            menu()
+                        }.setNegativeButton("返回") { _,_ -> menu() }.show()
+                }.setPositiveButton("应用") { _,_ -> p.set("word_wheel",items.joinToString(",") { it.name }); show() }
+                .setNeutralButton("恢复默认") { _,_ -> p.set("word_wheel",""); show() }
+                .setNegativeButton("取消",null).show()
+        }
+        menu()
+    }
     private fun appearance() {
         card {
             line(0) {
@@ -447,6 +489,7 @@ class ControlCenter : ComponentActivity() {
                 toggle("下拉滑选 · 横向划过候选后松手选中","glide_pick",false)
                 note("开启后，先从候选向下拖一小段，再左右移动。滑回候选栏上方可取消。")
                 toggle("长按候选显示轮盘","candidate_wheel")
+                item("候选轮盘选项",p.wordWheel.joinToString(" · ") { it.title }) { editCandidateWheel() }
                 toggle("滑动或长按打开按键轮盘","symbol_wheel")
                 note("上下左右快滑松手直选，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
                 fun adjust(title:String,key:String,range:IntRange,initial:Int) =
@@ -488,6 +531,18 @@ class ControlCenter : ComponentActivity() {
             }
         } else if(page==0) {
             card("主题配色") {
+                addView(KeySample(this@ControlCenter),LinearLayout.LayoutParams(-1,dp(64)).apply { topMargin=dp(10) })
+                slider("渐变强度（%）","gradient",0,100,65)
+                line {
+                    button("导入配色",true) { pick("theme_in") }
+                    button("导出配色") { pick("theme_out","fuxi-theme.json") }
+                }
+                note("支持伏羲 JSON，或按下方调色盘顺序排列的九个 #RRGGBB 色值，用空格、逗号或换行分隔。")
+                if(p.string("previous_theme").isNotBlank()) button("恢复导入前的配色") {
+                    p.setTheme(ThemeSpec.decode(p.string("previous_theme")))
+                    p.store.edit().remove("previous_theme").apply()
+                    show()
+                }
                 FuxiPrefs.palettes.chunked(2).forEachIndexed { row,palettes ->
                     line(9) {
                         palettes.forEachIndexed { j,t ->
@@ -553,19 +608,16 @@ class ControlCenter : ComponentActivity() {
                 toggle("按键与选词振动","haptics")
             }
         }
-        card("自定义颜色") {
+        card("调色盘 · 点色块调整") {
             FuxiPrefs.colors.forEachIndexed { i,title ->
                 val hex="#%06X".format(p.color(i) and 0xffffff)
                 line(8) {
                     put(label(title),0,1f)
                     put(chip("  $hex  ") {
-                        val value=EditText(this@ControlCenter).apply { setText(hex); selectAll() }
-                        AlertDialog.Builder(this@ControlCenter).setTitle(title+"  ·  #RRGGBB").setView(value)
-                            .setPositiveButton("保存") { _,_ ->
-                                val raw=value.text.toString().trim().removePrefix("#")
-                                if(raw.matches(Regex("[a-fA-F0-9]{6}"))) { p.set("color$i",Color.parseColor("#$raw")); show() }
-                                else toast("请输入六位十六进制颜色")
-                            }.setNegativeButton("取消",null).show()
+                        chooseColor(this@ControlCenter,title,p.color(i)) { selected ->
+                            p.set("color$i",selected)
+                            show()
+                        }
                     }.apply {
                         background=tile(p.color(i))
                         setTextColor(if(androidx.core.graphics.ColorUtils.calculateLuminance(p.color(i))>.35f) Color.BLACK else Color.WHITE)

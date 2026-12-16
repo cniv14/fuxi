@@ -86,12 +86,12 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
             for(row in page.rows) {
                 val keys=JSONArray()
                 for(k in row.keys) keys.put(JSONObject().put("tap",k.main).put("width",k.width.toDouble())
-                    .put("image",k.image).put("upperCaption",k.upperCaption).put("lowerCaption",k.lowerCaption)
+                    .put("wheel",JSONArray(k.wheel)).put("image",k.image).put("upperCaption",k.upperCaption).put("lowerCaption",k.lowerCaption)
                     .put("caption",k.caption).put("up",k.up).put("down",k.down).put("hold",k.hold).put("group",k.more).put("before",k.before.toDouble()))
                 put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble()))
             }
         }
-        return JSONObject().put("version",6).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit)).toString()
+        return JSONObject().put("version",7).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit)).toString()
     }
     companion object {
         private val previousEdit=KeyPage(listOf(
@@ -144,7 +144,10 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                                 o.getDouble("width").toFloat(),o.optString("group"),o.optString("caption"),o.optString("hold"),
                                 o.optDouble("before",0.0).toFloat(),
                                 if(o.isNull("upperCaption")) null else o.getString("upperCaption"),
-                                if(o.isNull("lowerCaption")) null else o.getString("lowerCaption"),o.optString("image"))
+                                if(o.isNull("lowerCaption")) null else o.getString("lowerCaption"),o.optString("image"),
+                                o.optJSONArray("wheel")?.let { list ->
+                                    List(list.length()) { list.getString(it) }.takeIf(::validWheel)
+                                }.orEmpty())
                         },row.optDouble("inset",0.0).toFloat(),row.optDouble("weight",1.0).toFloat())
                     })
                 }

@@ -52,6 +52,15 @@ internal class FuxiPrefs(context: Context) {
             apply()
         }
     }
+    val wordWheel get()=string("word_wheel").split(",").mapNotNull { name ->
+        WordAction.entries.firstOrNull { it.name==name }
+    }.distinct().takeIf { it.size>=2 } ?: WordAction.entries
+    fun theme()=ThemeSpec(colors.indices.map(::color),number("gradient",65))
+    fun setTheme(spec:ThemeSpec) {
+        val editor=store.edit().putInt("gradient",spec.depth)
+        spec.colors.forEachIndexed { i,value -> editor.putInt("color$i",value) }
+        editor.apply()
+    }
     fun palette(index: Int) {
         with(store.edit()) {
             colors.indices.forEach { putInt("color$it", Color.parseColor("#"+palettes[index][it+1])) }

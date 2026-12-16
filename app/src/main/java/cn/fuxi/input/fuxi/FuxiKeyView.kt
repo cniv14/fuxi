@@ -8,8 +8,9 @@ import kotlin.math.abs
 import cn.fuxi.R
 import android.view.HapticFeedbackConstants
 
-internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key,private val usage:KeyUsage) : View(board.context) {
+internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key,private val usage:KeyUsage,numeric:Boolean) : View(board.context) {
     private val d = resources.displayMetrics.density
+    private val digit=if(numeric) key.main.singleOrNull()?.digitToIntOrNull() else null
     private var startX = 0f
     private var startY = 0f
     private var orbit:Orbit?=null
@@ -51,25 +52,30 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 held=true
                 if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 board.action(key.holdAction)
-            } else if (key.main == "⌫" && key.more.isEmpty()) {
+            } else if (key.main == "⌫" && !key.hasWheel) {
                 held = true
                 board.action("⌫")
                 postDelayed(this, 65)
-            } else if (key.more.isNotEmpty()) {
+            } else if (key.hasWheel && !key.cursor) {
                 held = true
                 val letters=key.main.startsWith("letters:") && key.more==key.main.drop(8)
                 orbit=board.symbolWheel(this@FuxiKeyView,startX,startY,key)
                 if(orbit==null) {
                     if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    board.showGroup(key.more,letters)
+                    if(key.more.isNotEmpty()) board.showGroup(key.more,letters)
+                    else if(digit!=null) board.expandDigit(digit)
                 }
+            } else if(digit!=null) {
+                held=true
+                if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                board.expandDigit(digit)
             }
         }
     }
 
     init {
         isFocusable = true
-        contentDescription = listOf(key.caption.ifEmpty { board.label(key.main) },board.hint(key.up),board.hint(key.down)).joinToString(" ")
+        contentDescription = listOf(key.caption.ifEmpty { board.label(key.main) },board.hint(key.upperAction),board.hint(key.lowerAction)).joinToString(" ")
         if(key.main !in listOf("Spacer","Stick","Trackpad")) setOnClickListener { board.action(key.main) }
         if(key.main=="Spacer") importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
     }
@@ -77,7 +83,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     override fun onDraw(canvas:Canvas) {
         val title=if(key.main==" " && key.caption=="空格" && board.label(" ")=="EN") "EN" else key.caption.ifEmpty { board.label(key.main) }
         board.painter.drawKey(canvas,key,title,
-            board.hint(key.up),board.hint(key.down),width,height,isPressed,board.shifted,swipe,stickX,stickY)
+            board.hint(key.upperAction),board.hint(key.lowerAction),width,height,isPressed,board.shifted,swipe,stickX,stickY,digit!=null)
     }
 
     private fun track(event: MotionEvent) {
@@ -85,7 +91,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         val dy = event.y - startY
         if (held) {
             if(orbit!=null) orbit?.move(event)
-            else if (key.more.isNotEmpty()) board.trackGroup(this, event.x, event.y)
+            else if (key.hasWheel) board.trackGroup(this, event.x, event.y)
             return
         }
         if(key.main=="Stick") { steer(dx,dy); return }
@@ -93,7 +99,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             drag.move(dx, dy, event.eventTime, board::cursor)
             if (drag.moved || maxOf(abs(dx),abs(dy))>8*d) removeCallbacks(hold)
         } else {
-            if(key.more.isNotEmpty() && swipe.isEmpty()) {
+            if(key.hasWheel && swipe.isEmpty()) {
                 val direction=swipeDirection(dx,dy,d,board.upLevel,board.downLevel)
                 if(direction>=0) {
                     orbit=board.symbolWheel(this,startX,startY,key,direction)
@@ -143,6 +149,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                     held -> board.releaseGroup()
                     drag.moved -> Unit
                     swipe.isNotEmpty() -> board.action(swipe)
+                    digit!=null && startX>=width*.74f && event.x>=width*.72f && abs(event.y-startY)<height*.5f ->
+                        board.expandDigit(digit)
                     abs(event.x - startX) < width && abs(event.y - startY) < height -> {
                         board.effect(this,key.main,true)
                         performClick()
@@ -192,7 +200,7 @@ internal class KeyPainter(context:android.content.Context) {
     }
     fun drawKey(canvas:Canvas,key:Key,mainText:String,upText:String,downText:String,
                 width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="",
-                stickX:Float=0f,stickY:Float=0f) {
+                stickX:Float=0f,stickY:Float=0f,digitMenu:Boolean=false) {
         if(key.main=="Spacer") return
         val w=width.toFloat()
         val h=height.toFloat()
@@ -210,30 +218,28 @@ internal class KeyPainter(context:android.content.Context) {
             "+","-","*","/","Home","End" -> skin.colors[0]
             else -> skin.accent
         }
-        val top=when {
-            pushed -> 0xff3685c9.toInt()
-            key.main=="↵" -> 0xff4786f8.toInt()
-            else -> skin.alpha(skin.mix(skin.surface,if(special) color else Color.WHITE,
-                if(special) .145f else if(skin.dark) .105f else .7f),229)
-        }
-        val bottom=when {
-            pushed -> 0xff1864a5.toInt()
-            key.main=="↵" -> 0xff3263cf.toInt()
-            else -> skin.alpha(skin.mix(skin.surface,if(special) color else skin.ink,if(special) .055f else .015f),218)
-        }
+        val face=if(colored) skin.primary else skin.mix(skin.surface,if(special) color else skin.accent,if(special) .09f else .025f)
+        val alpha=if(colored) 255 else 226
+        val top=skin.alpha(skin.mix(face,Color.WHITE,(if(skin.dark) .18f else .38f)*skin.depth),alpha)
+        val bottom=skin.alpha(skin.mix(face,if(colored) Color.BLACK else if(special) color else skin.accent,
+            (if(colored) .20f else .08f)*skin.depth),alpha)
         paint.style=Paint.Style.FILL
         paint.color=if(skin.dark) 0x50000000 else 0x251f3851
         canvas.drawRoundRect(gap,gap+1.25f*d,w-gap,h-gap+1.25f*d,radius,radius,paint)
         paint.color=Color.WHITE
-        paint.shader=gradients.getOrPut(top to height) { LinearGradient(0f,gap,0f,h-gap,top,bottom,Shader.TileMode.CLAMP) }
+        paint.shader=gradients.getOrPut(top to height) { LinearGradient(0f,gap,0f,h-gap,intArrayOf(top,skin.alpha(face,alpha),bottom),floatArrayOf(0f,.65f,1f),Shader.TileMode.CLAMP) }
         canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
         paint.shader=null
         paint.style=Paint.Style.STROKE
         paint.color=skin.edge
         paint.strokeWidth=.65f*d
         canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
+        if(skin.depth>0 && w>2*(gap+radius)) {
+            paint.color=skin.alpha(Color.WHITE,((if(skin.dark) 64 else 185)*skin.depth).toInt())
+            canvas.drawLine(gap+radius,gap+.55f*d,w-gap-radius,gap+.55f*d,paint)
+        }
         paint.style=Paint.Style.FILL
-        val fg=if(colored) Color.WHITE else if(special && key.main!=" ") color else skin.ink
+        val fg=if(colored) skin.onPrimary else if(special && key.main!=" ") color else skin.ink
         if(key.main=="Stick") {
             val r=minOf(cx,cy)-gap-2*d
             if(r<=0) return
@@ -267,7 +273,7 @@ internal class KeyPainter(context:android.content.Context) {
         fun draw(text:String,x:Float,y:Float,size:Float,bright:Boolean=false) {
             if(text.isEmpty()) return
             paint.color=when {
-                bright || colored -> Color.WHITE
+                bright || colored -> skin.onPrimary
                 y==cy || key.main in listOf("分词","锁定") -> fg
                 else -> skin.muted
             }
@@ -303,8 +309,13 @@ internal class KeyPainter(context:android.content.Context) {
             }
             else -> draw(mainText,cx,cy,main)
         }
-        draw(key.upperCaption ?: upText,cx,.19f*h,hint,swipe==key.up && isPressed)
-        draw(key.lowerCaption ?: downText,cx,.81f*h,hint,swipe==key.down && isPressed)
+        if(digitMenu && width>30*d) {
+            val x=w-gap-w*.12f
+            paint.color=if(isPressed) Color.WHITE else skin.accent
+            repeat(3) { canvas.drawCircle(x,cy+(it-1)*3.7f*d,1.05f*d,paint) }
+        }
+        draw(key.upperCaption ?: upText,cx,.19f*h,hint,swipe==key.upperAction && isPressed)
+        draw(key.lowerCaption ?: downText,cx,.81f*h,hint,swipe==key.lowerAction && isPressed)
         if(key.cursor && key.caption.isEmpty() && w>52*d) {
             draw("←",gap+11*d,cy,hint*1.4f)
             draw("→",w-gap-11*d,cy,hint*1.4f)

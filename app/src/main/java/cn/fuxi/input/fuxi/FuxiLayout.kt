@@ -7,8 +7,12 @@ internal data class Key(
     val width: Float = 1f, val more: String = "",
     val caption:String = "", val hold:String = "", val before:Float=0f,
     // null follows the action, empty hides the legend.
-    val upperCaption:String?=null, val lowerCaption:String?=null, val image:String=""
+    val upperCaption:String?=null, val lowerCaption:String?=null, val image:String="",
+    val wheel:List<String> = emptyList()
 ) {
+    val upperAction get()=wheel.getOrNull(0) ?: up
+    val lowerAction get()=wheel.getOrNull(2) ?: down
+    val hasWheel get()=more.isNotEmpty() || wheel.isNotEmpty()
     val holdAction get()=if(main==" " && hold.isEmpty() && more.isEmpty()) "language" else hold
     val cursor get()=main==" " && up=="↑" && down=="↓"
     fun withTap(action:String)=when {
@@ -20,7 +24,7 @@ internal data class Key(
         val level=if(dy<0) upLevel else downLevel
         val threshold=13+2*(5-level.coerceIn(1,9))
         if (abs(dy) < threshold * density || abs(dy) <= abs(dx) * .75f) return ""
-        return if (dy < 0) up else down
+        return if (dy < 0) upperAction else lowerAction
     }
 }
 

@@ -104,6 +104,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         }
     }
     private fun description():String=when {
+        tone>=0 && labels[toneIndex]=="更多" -> tones[tone].toString()
         tone>=0 -> tones[tone].toString()+" · "+"一二三四"[tone]+"声"
         else -> hints.getOrNull(active) ?: labels.getOrNull(active) ?: "取消"
     }
@@ -168,36 +169,59 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
     }
 }
 
-/** Overlays only. No changes to the key grid or its touch targets. */
-internal class KeyEffects(private val host:View) {
-    private data class Pulse(val x:Float,val y:Float,val end:Float,val time:Long,val title:String,val glow:Boolean)
+/** A non-touchable overlay lets a letter reach codes above the IME window. */
+internal class KeyEffects(private val host:View,private val skin:()->KeyboardSkin,private val target:()->PointF?) {
+    private data class Pulse(val x:Float,val y:Float,val time:Long,val title:String,var end:PointF?=null)
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign=Paint.Align.CENTER; typeface=Typeface.DEFAULT_BOLD }
     private val active=ArrayList<Pulse>()
     private val d=host.resources.displayMetrics.density
     private val pos=IntArray(2)
-    fun clear()=active.clear()
-    fun emit(source:View,title:String,glow:Boolean,targetY:Float) {
-        if(!glow && title.isEmpty()) return
-        source.getLocationInWindow(pos)
-        val x=pos[0]+source.width/2f
-        val y=pos[1]+source.height/2f
-        host.getLocationInWindow(pos)
-        if(active.size>=12) active.removeAt(0)
-        active.add(Pulse(x-pos[0],y-pos[1],targetY,SystemClock.uptimeMillis(),title,glow))
-        host.postInvalidateOnAnimation()
+    private val layer=object:View(host.context) {
+        override fun onDraw(canvas:Canvas) { drawFlights(canvas) }
     }
-    fun draw(canvas:Canvas) {
-        if(active.isEmpty()) return
+    private val window=PopupWindow(layer,0,0,false).apply {
+        if(Build.VERSION.SDK_INT>=29) setIsLaidOutInScreen(true)
+        isClippingEnabled=false
+        isTouchable=false
+        animationStyle=0
+        inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
+    }
+    fun clear() {
+        active.clear()
+        window.dismiss()
+    }
+    fun emit(source:View,title:String) {
+        if(!host.isAttachedToWindow) return
+        source.getLocationOnScreen(pos)
+        if(active.size>=16) active.removeAt(0)
+        active.add(Pulse(pos[0]+source.width/2f,pos[1]+source.height/2f,SystemClock.uptimeMillis(),title))
+        if(!window.isShowing) {
+            host.getLocationOnScreen(pos)
+            val extra=min(pos[1],(120*d).toInt()).coerceAtLeast(0)
+            if(Build.VERSION.SDK_INT<29) host.getLocationInWindow(pos)
+            window.width=host.width
+            window.height=host.height+extra
+            try { window.showAtLocation(host,Gravity.TOP or Gravity.LEFT,pos[0],pos[1]-extra) }
+            catch(_:WindowManager.BadTokenException) { active.clear(); return }
+        }
+        layer.postInvalidateOnAnimation()
+    }
+    private fun drawFlights(canvas:Canvas) {
+        val colors=skin()
         val now=SystemClock.uptimeMillis()
+        val aim=target()
+        layer.getLocationOnScreen(pos)
+        canvas.translate(-pos[0].toFloat(),-pos[1].toFloat())
         val it=active.iterator()
         while(it.hasNext()) {
             val p=it.next()
-            val t=(now-p.time)/380f
+            val t=(now-p.time)/335f
             if(t>=1f) { it.remove(); continue }
-            if(p.glow) {
+            val fade=minOf(1f,(1-t)*4)
+            if(p.title.isEmpty()) {
                 paint.style=Paint.Style.STROKE
                 paint.strokeWidth=d*(2.8f-2*t)
-                paint.color=Color.argb((165*(1-t)).toInt(),110,247,231)
+                paint.color=colors.alpha(colors.accent,(165*(1-t)).toInt())
                 canvas.drawCircle(p.x,p.y,d*(8+48*t),paint)
                 paint.style=Paint.Style.FILL
                 repeat(7) { i ->
@@ -205,23 +229,26 @@ internal class KeyEffects(private val host:View) {
                     val dist=(9+36*t)*d
                     canvas.drawCircle(p.x+dist*cos(a).toFloat(),p.y+dist*sin(a).toFloat(),2.1f*d*(1-t),paint)
                 }
+                continue
             }
-            if(p.title.isEmpty()) continue
+            if(aim!=null && (p.end==null || t<.60f)) p.end=aim
+            val end=p.end ?: continue
             val speed=1-(1-t)*(1-t)
-            val x=p.x+(host.width*.48f-p.x)*speed+sin(t*PI).toFloat()*16*d
-            val y=p.y+(p.end-p.y)*speed
+            val x=p.x+(end.x-p.x)*speed+sin(t*PI).toFloat()*9*d
+            val y=p.y+(end.y-p.y)*speed
             canvas.save()
             canvas.translate(x,y)
-            canvas.rotate(12*sin(t*2*PI).toFloat())
-            paint.textSize=(20-6*t)*d
-            val fade=minOf(1f,(1-t)*3)
-            val w=paint.measureText(p.title)/2+8*d
-            paint.color=Color.argb((245*fade).toInt(),165,251,230)
-            canvas.drawRoundRect(-w,-15*d,w,15*d,11*d,11*d,paint)
-            paint.color=Color.argb((255*fade).toInt(),8,48,68)
+            canvas.rotate(8*sin(t*2*PI).toFloat())
+            paint.textSize=(20-7*t)*d
+            val w=paint.measureText(p.title)/2+(8-3*t)*d
+            val h=(15-6*t)*d
+            paint.color=colors.alpha(colors.primary,(245*fade).toInt())
+            canvas.drawRoundRect(-w,-h,w,h,h*.68f,h*.68f,paint)
+            paint.color=colors.alpha(colors.onPrimary,(255*fade).toInt())
             canvas.drawText(p.title,0f,-(paint.ascent()+paint.descent())/2,paint)
             canvas.restore()
         }
-        if(active.isNotEmpty()) host.postInvalidateOnAnimation()
+        if(active.isNotEmpty()) layer.postInvalidateOnAnimation()
+        else layer.post { if(active.isEmpty()) window.dismiss() }
     }
 }

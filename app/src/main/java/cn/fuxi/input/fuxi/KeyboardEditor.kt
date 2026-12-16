@@ -355,6 +355,9 @@ class KeyboardEditor : ComponentActivity() {
                 line { cell(label(description,13,accent)) }
                 return@with
             }
+            if(!key.cursor && key.main!=" ") option("按键轮盘",if(key.wheel.isEmpty()) "自定义方向和选项" else "已配置 ${key.wheel.size} 项") {
+                editWheel()
+            }
             option("键帽文字",key.caption.ifEmpty { "自动" }) {
                 input("键帽文字 · 留空自动显示",key.caption,16) { update(key.copy(caption=it)) }
             }
@@ -371,11 +374,12 @@ class KeyboardEditor : ComponentActivity() {
             }
             legend("键帽上标",key.upperCaption) { update(key.copy(upperCaption=it)) }
             legend("键帽下标",key.lowerCaption) { update(key.copy(lowerCaption=it)) }
-            listOf(key.main,key.up,key.down,key.hold).forEachIndexed { index,action ->
+            listOf(key.main,key.upperAction,key.lowerAction,key.hold).forEachIndexed { index,action ->
                 val title=listOf("轻点","上滑","下滑","长按")[index]
                 val value=when {
                     index==3 && key.holdAction=="disabled" -> "未绑定"
                     index==3 && key.holdAction=="language" -> "切换中英"
+                    index==3 && key.wheel.isNotEmpty() && key.hold.isEmpty() -> "自定义轮盘"
                     index==3 && key.more.isNotEmpty() -> (if(key.main.startsWith("letters:")) "选字母  " else "符号组  ")+key.more
                     index==3 && key.main=="⌫" && action.isEmpty() -> "连续退格"
                     index in 1..2 && key.cursor -> "四向移动光标"
@@ -385,6 +389,10 @@ class KeyboardEditor : ComponentActivity() {
                     else -> Bindings.name(action,titles).ifEmpty { "未绑定" }
                 }
                 option(title,value) {
+                    if(key.wheel.isNotEmpty() && index in 1..2) {
+                        editWheel()
+                        return@option
+                    }
                     chooseAction(index) { a ->
                         val base=when {
                             key.cursor && index in 1..2 -> key.copy(up="",down="")
@@ -394,12 +402,13 @@ class KeyboardEditor : ComponentActivity() {
                         }
                         update(when {
                             a=="cursor" -> base.copy(up="↑",down="↓")
+                            index==0 && a==" " -> base.withTap(a).copy(wheel=emptyList(),more="")
                             index==0 && a.startsWith("letters:") -> base.withTap(a).copy(hold="",more=a.drop(8))
                             index==0 && key.main.startsWith("letters:") -> base.withTap(a).copy(more="")
                             index==0 -> base.withTap(a)
                             index==1 -> base.copy(up=a)
                             index==2 -> base.copy(down=a)
-                            a.startsWith("group:") -> base.copy(hold="",more=a.drop(6))
+                            a.startsWith("group:") -> base.copy(hold="",more=a.drop(6),wheel=emptyList())
                             else -> base.copy(hold=if(a.isEmpty() && key.main==" ") "disabled" else a,more="")
                         })
                     }
@@ -423,6 +432,82 @@ class KeyboardEditor : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun editWheel() {
+        val actions=key.wheel.ifEmpty {
+            val defaults=keyWheel(key,key.up,key.down,false).map {
+                if(it.tones.isNotEmpty()) "tones:"+it.tones else it.action ?: "text:"+it.label
+            }.distinct().toMutableList()
+            if(defaults.size<4) {
+                val fill=listOf(key.up,"text:。",key.down,"text:，","text:！","text:？").filter { it.isNotEmpty() }
+                for(action in fill) if(action !in defaults) defaults.add(action)
+            }
+            defaults.take(16)
+        }.toMutableList()
+        fun name(action:String)=when {
+            action.startsWith("tones:") -> "声调  "+action.drop(6)
+            action.startsWith("sub:") -> "二级  "+action.drop(4)
+            else -> Bindings.name(action,titles)
+        }
+        fun slot(i:Int)=listOf("↑  上滑","→  右滑","↓  下滑","←  左滑").getOrNull(i) ?: "环上第 ${i+1} 项"
+        fun menu() {
+            fun assign(index:Int,a:String) {
+                val next=actions.toMutableList()
+                if(index==actions.size) next.add(a) else next[index]=a
+                if(!validWheel(next)) {
+                    message("请勿重复，二级菜单限一个且放在四向之外")
+                } else {
+                    actions.clear()
+                    actions.addAll(next)
+                }
+                menu()
+            }
+            fun bind(index:Int) {
+                val opts=mutableListOf("输入文字或符号","绑定内置功能或方案")
+                if(index>=4) opts.add("二级半圆 · 四个字符")
+                choose(slot(index),opts) { n ->
+                    when(n) {
+                        0 -> input("原样输入的文字或符号","",32) {
+                            require(it.isNotBlank()) { "请输入文字或符号" }
+                            assign(index,"text:$it")
+                        }
+                        1 -> chooseAction(0) { assign(index,it) }
+                        2 -> input("按顺时针输入四个不同字符","",8) {
+                            require(it.length==4 && it.toSet().size==4 && it.none { c -> c.isSurrogate() || c.isWhitespace() }) { "请输入四个不同的单字符" }
+                            assign(index,"sub:$it")
+                        }
+                    }
+                }
+            }
+            val rows=actions.mapIndexed { i,a -> slot(i)+"    "+name(a) }+if(actions.size<16) listOf("＋ 添加选项") else emptyList()
+            AlertDialog.Builder(this).setTitle("轮盘 · 点按修改或交换位置")
+                .setItems(rows.toTypedArray()) { _,i ->
+                    if(i==actions.size) bind(i)
+                    else choose(slot(i),listOf("更换功能","交换位置")+(if(i>=4) listOf("移除") else emptyList())) { n ->
+                        when(n) {
+                            0 -> bind(i)
+                            1 -> choose("交换到",rows.take(actions.size)) { j ->
+                                val next=actions.toMutableList()
+                                java.util.Collections.swap(next,i,j)
+                                if(!validWheel(next)) message("二级菜单需放在四向之外")
+                                else java.util.Collections.swap(actions,i,j)
+                                menu()
+                            }
+                            2 -> { actions.removeAt(i); menu() }
+                        }
+                    }
+                }
+                .setNeutralButton("恢复自动") { _,_ -> update(key.copy(wheel=emptyList())) }
+                .setNegativeButton("取消",null)
+                .setPositiveButton("应用") { _,_ ->
+                    if(validWheel(actions)) {
+                        update(key.copy(wheel=actions.toList()))
+                        if(!prefs.flag("symbol_wheel")) message("请在候选设置中启用按键轮盘")
+                    } else message("请检查轮盘选项")
+                }.show()
+        }
+        menu()
     }
 
     private fun choose(title:String,items:List<String>,action:(Int)->Unit) {
@@ -457,7 +542,7 @@ class KeyboardEditor : ComponentActivity() {
             if(index in 1..2 && key.main==" ") add("四向移动光标")
             if(index!=0) add("清除绑定")
         }
-        val old=listOf(key.main,key.up,key.down,key.hold)[index]
+        val old=listOf(key.main,key.upperAction,key.lowerAction,key.hold)[index]
         choose("选择按键功能",choices) { i ->
             when(val category=choices[i]) {
                 "字母键" -> choose(category,('a'..'z').map { it.toString() }) { accept(('a'+it).toString()) }
@@ -525,7 +610,7 @@ class KeyboardEditor : ComponentActivity() {
                 val text=k.caption.ifEmpty { if(k.main==" ") caption else face(k.main) }
                 canvas.save()
                 canvas.translate(cell.left.toFloat(),cell.top.toFloat())
-                painter.drawKey(canvas,k,text,face(k.up),face(k.down),w,h,highlight)
+                painter.drawKey(canvas,k,text,face(k.upperAction),face(k.lowerAction),w,h,highlight,digitMenu=tab==KeyboardPage.Numbers && k.main.singleOrNull()?.isDigit()==true)
                 if(highlight) {
                     val pad=dp(2).toFloat()
                     canvas.drawRoundRect(pad,pad,w-pad,h-pad,4*pad,4*pad,border)

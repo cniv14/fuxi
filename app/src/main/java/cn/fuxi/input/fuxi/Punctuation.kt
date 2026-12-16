@@ -121,7 +121,23 @@ private val toneForms=mapOf("a" to "āáǎà","o" to "ōóǒò","e" to "ēéěè
 internal data class WheelItem(val label:String,val action:String?=null,val tones:String="")
 
 /** The first four entries are up, right, down and left. Extra symbols fill the gaps. */
-internal fun keyWheel(key:Key,up:String,down:String,shifted:Boolean):List<WheelItem> {
+internal fun validWheel(actions:List<String>):Boolean = actions.size in 4..16 &&
+    actions.all { it.isNotEmpty() && it!="text:" } && actions.distinct().size==actions.size &&
+    actions.count { it.startsWith("tones:") || it.startsWith("sub:") }<=1 &&
+    actions.withIndex().all { (index,value) ->
+        if(!value.startsWith("tones:") && !value.startsWith("sub:")) true
+        else index>=4 && value.substringAfter(':').let { it.length==4 && it.none { c -> c.isSurrogate() || c.isWhitespace() } }
+    }
+
+internal fun keyWheel(key:Key,up:String,down:String,shifted:Boolean,face:(String)->String={ it }):List<WheelItem> {
+    if(key.wheel.isNotEmpty()) return key.wheel.map { action ->
+        when {
+            action.startsWith("tones:") -> WheelItem("声调",tones=action.drop(6).let { if(shifted) it.uppercase() else it })
+            action.startsWith("sub:") -> WheelItem("更多",tones=action.drop(4))
+            action.startsWith("text:") -> WheelItem(action.drop(5))
+            else -> WheelItem(face(action).ifEmpty { "·" },action)
+        }
+    }
     val letters=key.main.startsWith("letters:") && key.main.drop(8)==key.more
     val choices=linkedMapOf<String,WheelItem>()
     fun add(item:WheelItem) {
@@ -140,4 +156,22 @@ internal fun keyWheel(key:Key,up:String,down:String,shifted:Boolean):List<WheelI
     val pinned=listOfNotNull(top,right,bottom,left)
     val tones=toneForms[key.main]?.let { if(shifted) it.uppercase() else it }
     return pinned+listOfNotNull(tones?.let { WheelItem("声调",tones=it) })+choices.values
+}
+
+/** Unicode number variants. Roman numerals start at one and have no zero. */
+internal fun numberForms(digit:Int):Map<String,List<String>> {
+    require(digit in 0..9)
+    fun at(vararg alphabets:String)=alphabets.map { it[digit].toString() }
+    val roman=if(digit==0) emptyList() else at(" ⅠⅡⅢⅣⅤⅥⅦⅧⅨ"," ⅰⅱⅲⅳⅴⅵⅶⅷⅸ")
+    return linkedMapOf(
+        "上下标" to at("⁰¹²³⁴⁵⁶⁷⁸⁹","₀₁₂₃₄₅₆₇₈₉")+listOf("⁺","⁻","₊","₋"),
+        "罗马" to (roman+listOf("Ⅹ","Ⅺ","Ⅻ","Ⅼ","Ⅽ","Ⅾ","Ⅿ","ⅹ","ⅺ","ⅻ","ⅼ","ⅽ","ⅾ","ⅿ")),
+        "圈号" to (at("⓪①②③④⑤⑥⑦⑧⑨","⓿❶❷❸❹❺❻❼❽❾")+
+            if(digit==0) listOf("⑩","❿") else at(" ➀➁➂➃➄➅➆➇➈"," ➊➋➌➍➎➏➐➑➒"," ⑴⑵⑶⑷⑸⑹⑺⑻⑼"," ⒈⒉⒊⒋⒌⒍⒎⒏⒐")),
+        "中文" to (at("〇一二三四五六七八九","零壹贰叁肆伍陆柒捌玖")+listOf("十","拾","百","佰","千","仟","万","亿")),
+        "字形" to (at("0123456789","０１２３４５６７８９")+
+            listOf(0x1d7ce,0x1d7d8,0x1d7e2,0x1d7ec,0x1d7f6).map { String(Character.toChars(it+digit)) }+
+            listOf("$digit\uFE0F\u20E3")),
+        "分数" to "½ ⅓ ⅔ ¼ ¾ ⅕ ⅖ ⅗ ⅘ ⅙ ⅚ ⅛ ⅜ ⅝ ⅞ ％ ‰ ‱".split(" ")
+    )
 }

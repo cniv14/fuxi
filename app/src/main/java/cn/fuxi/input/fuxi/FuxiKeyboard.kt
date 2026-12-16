@@ -86,31 +86,28 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private val cuts=mutableSetOf<Int>()
     private val joins=mutableSetOf<Join>()
     private var cloudJob:Job?=null
-    private val effects=KeyEffects(this)
-    override fun dispatchDraw(canvas:android.graphics.Canvas) {
-        super.dispatchDraw(canvas)
-        effects.draw(canvas)
-    }
+    private val effects=KeyEffects(this,{ painter.skin },{ if(::preview.isInitialized) preview.flightTarget() else null })
     fun effect(source:View,key:String,launch:Boolean) {
         if(!personal) return
         val letter=key.singleOrNull()?.isLetterOrDigit()==true && key[0].code<128
-        val fly=launch && prefs.flag("flight",false) && (letter || key.startsWith("letters:"))
+        val fly=launch && !literalInput && prefs.flag("flight",false) && (letter || key.startsWith("letters:"))
         val glow=!launch && prefs.flag("glow",false)
-        if(fly || glow) effects.emit(source,if(fly) label(key) else "",glow,header.top+header.height*.36f)
+        if(fly || glow) effects.emit(source,if(fly) label(key) else "")
     }
 
     fun symbolWheel(source:View,x:Float,y:Float,key:Key,direction:Int = -1):Orbit? {
         if(!prefs.flag("symbol_wheel")) return null
-        val items=keyWheel(key,hint(key.up),hint(key.down),shifted)
+        val items=keyWheel(key,hint(key.up),hint(key.down),shifted,::hint)
         if(items.size !in 2..16 || (direction>=0 && items.size<4)) return null
         val toneIndex=items.indexOfFirst { it.tones.isNotEmpty() }
         val tones=items.getOrNull(toneIndex)?.tones.orEmpty()
         val hints=items.map {
             when {
-                it.tones.isNotEmpty() -> "声调\n向外滑"
+                it.tones.isNotEmpty() -> it.label+"\n向外滑"
                 it.action!=null && it.action.length>1 -> Bindings.name(it.action,titles)
                 it.label.first().isDigit() -> "数字 "+it.label
                 it.action!=null && it.label.first().isLetter() -> it.label
+                it.label.length>1 && it.label!="……" -> it.label
                 else -> symbolHint(it.label)
             }
         }
@@ -234,6 +231,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         edits=0
         panel=false
         editing=false
+        numberRow=null
         rows.removeAllViews()
         if(::preview.isInitialized) preview.hideBubble()
         header.removeAllViews()
@@ -264,7 +262,17 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var layout=CustomLayout.default
     private var titles=emptyMap<String,String>()
     private val wubiOnly get()=selection.singleOrNull()?.scheme==Scheme.Wubi
+    private var numberRow:LinearLayout?=null
+    fun expandDigit(digit:Int) {
+        val row=numberRow ?: return
+        val old=row.getChildAt(1) as? NumberPanel
+        if(old!=null) row.removeView(old)
+        if(old?.digit==digit) return
+        row.addView(NumberPanel(ime,digit,prefs,{ value -> ime.commitText(value) },{ row.removeViewAt(1) }),
+            LayoutParams(0,-1,.55f))
+    }
     private fun buildRows() {
+        numberRow=null
         keys.forEach { it.cancel() }
         rows.removeAllViews()
         keys.clear()
@@ -273,11 +281,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val kind=page.usageKind(tab)
         val grid=KeyboardGrid(ime,page)
         for((r,row) in page.rows.withIndex()) for((c,key) in row.keys.withIndex()) {
-            val view=FuxiKeyView(this,key,KeyUsage(kind,Position(r,c).slotId()))
+            val view=FuxiKeyView(this,key,KeyUsage(kind,Position(r,c).slotId()),tab==KeyboardPage.Numbers)
             keys.add(view)
             grid.addView(view)
         }
-        rows.addView(grid,LayoutParams(-1,-1))
+        if(tab==KeyboardPage.Numbers) {
+            val holder=LinearLayout(ime)
+            numberRow=holder
+            holder.addView(grid,LayoutParams(0,-1,1f))
+            rows.addView(holder,LayoutParams(-1,-1))
+        } else rows.addView(grid,LayoutParams(-1,-1))
     }
 
     fun hint(action:String):String {

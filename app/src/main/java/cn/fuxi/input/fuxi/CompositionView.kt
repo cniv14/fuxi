@@ -77,7 +77,8 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
 
     private val spellings=WordStrip(context).apply {
         background=GradientDrawable().apply {
-            setColor(0xfaf8faff.toInt())
+            setColor(p.color(0))
+            setStroke(dp(1),p.color(3))
             cornerRadius=dp(12).toFloat()
         }
         setPadding(dp(6),0,dp(6),0)
@@ -91,6 +92,30 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
         animationStyle=0
     } else null
+
+    fun flightTarget():android.graphics.PointF? {
+        if(!isShown || !hasSnapshot) return null
+        val strip=when {
+            floating && bubble?.isShowing==true -> spellings
+            codes || previousTail.isNotEmpty() && !single -> upper
+            else -> lower
+        }
+        val index=when {
+            strip===lower -> 0
+            previousTail.isNotEmpty() -> strip.line.childCount-1
+            else -> previousFocus.coerceAtLeast(0)
+        }
+        val item=strip.line.getChildAt(index) ?: return null
+        val code=if(item is LinearLayout) item.getChildAt(0) ?: item else item
+        val pos=IntArray(2)
+        if(!code.isLaidOut || !code.isAttachedToWindow || strip.width==0) return null
+        strip.getLocationOnScreen(pos)
+        val left=pos[0].toFloat()
+        val right=left+strip.width
+        code.getLocationOnScreen(pos)
+        val end=(pos[0]+code.width-code.paddingRight-dp(4)).toFloat()
+        return android.graphics.PointF(end.coerceIn(left,right),pos[1]+code.height*.54f)
+    }
 
     fun hideBubble() {
         wheel?.close()
@@ -133,7 +158,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             offset+=word.code.length
             val mark=if(offset in boundaries) "│" else ""
             val item=label(word.code+mark,maxOf(16,codeSize),4,"code_font").apply {
-                setTextColor(if(index==at) 0xff155be0.toInt() else 0xff4086ff.toInt())
+                setTextColor(if(index==at) p.color(4) else p.color(2))
                 setPadding(dp(4),0,dp(4),0)
                 paint.isUnderlineText=index<fixedCount
                 spelling(index,edit)
@@ -141,7 +166,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             line.addView(item,LayoutParams(-2,-1))
         }
         if(tail.isNotEmpty()) line.addView(label(tail,maxOf(16,codeSize),4,"code_font").apply {
-            setTextColor(0xff4086ff.toInt())
+            setTextColor(p.color(4))
         },LayoutParams(-2,-1))
         val end=at==parts.lastIndex
         spellings.reveal(if(end) line.childCount-1 else at,end)
@@ -220,7 +245,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         var y=0f
         if(wheelPreview || p.flag("candidate_wheel")) setOnLongClickListener { v ->
             if(choosing) return@setOnLongClickListener false
-            val actions=WordAction.entries
+            val actions=p.wordWheel
             val menu=Orbit(v,actions.map { it.title },p) { choice -> tune(word,actions[choice]) }
             if(!menu.open(x,y)) return@setOnLongClickListener false
             v.parent.requestDisallowInterceptTouchEvent(true)
