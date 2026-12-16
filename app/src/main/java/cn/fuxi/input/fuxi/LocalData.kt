@@ -1,5 +1,7 @@
 package cn.fuxi.input.fuxi
 
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -53,8 +55,29 @@ internal fun KeyPage.usageKind(page:KeyboardPage):String {
 
 internal fun Position.slotId()="$row/$column"
 
-internal fun heatLevel(count:Long,peak:Long):Int {
-    if(count<=0 || peak<=0) return 0
-    // A square root scale keeps infrequent keys visible even with a dominant space bar.
-    return kotlin.math.ceil(kotlin.math.sqrt(count.toDouble()/peak)*6).toInt().coerceIn(1,6)
+/** Opaque sRGB colors shared by the keyboard and its legend. */
+internal val heatScale = IntArray(256).apply {
+    val stops = listOf(
+        0 to 0x0000ff, 43 to 0x00ffff, 85 to 0x00ff00, 128 to 0xffff00,
+        170 to 0xff8000, 213 to 0xff0000, 255 to 0x000000
+    )
+    stops.zipWithNext { (start, from), (end, to) ->
+        for (level in start..end) {
+            val fraction = (level - start).toDouble() / (end - start)
+            fun channel(shift: Int): Int {
+                val a = (from shr shift) and 255
+                val b = (to shr shift) and 255
+                return (a + fraction * (b - a)).roundToInt() shl shift
+            }
+            this[level] = 0xff000000.toInt() or channel(16) or channel(8) or channel(0)
+        }
+    }
+}
+
+internal fun heatLevel(count: Long, peak: Long): Int {
+    if (count <= 0 || peak <= 0) return 0
+    if (count >= peak) return heatScale.lastIndex
+    // Keep low counts visible even with a dominant space bar. Only peak keys get black.
+    return (sqrt(count.toDouble() / peak) * heatScale.lastIndex).roundToInt()
+        .coerceIn(1, heatScale.lastIndex - 1)
 }

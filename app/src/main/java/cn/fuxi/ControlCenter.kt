@@ -14,6 +14,7 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
@@ -264,7 +265,7 @@ class ControlCenter : ComponentActivity() {
             }
         }
         val network=if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
-        body.put(label("伏羲输入法   0.2.0-alpha.7   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
+        body.put(label("伏羲输入法   0.2.0-alpha.8   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private var token=""
@@ -1071,8 +1072,6 @@ class ControlCenter : ComponentActivity() {
         val current=pages[heatTab]
         val kind=current.usageKind(tab)
         val titles=files.modes().associate { it.key to it.label }
-        val scale=intArrayOf(0xffedf1f4.toInt(),0xffd9f2ef.toInt(),0xff9be2d4.toInt(),0xff58c7b5.toInt(),
-            0xff188679.toInt(),0xff09615f.toInt(),0xff083c4a.toInt())
         card("按键热力图") {
             line {
                 val first=when(layout.letters) {
@@ -1100,17 +1099,18 @@ class ControlCenter : ComponentActivity() {
                 var selected:View?=null
                 for((r,row) in current.rows.withIndex()) for((c,key) in row.keys.withIndex()) {
                     val count=counts[Position(r,c).slotId()] ?: 0L
-                    val level=heatLevel(count,peak)
+                    val color=heatScale[heatLevel(count,peak)]
+                    val foreground=if(ColorUtils.calculateContrast(Color.BLACK,color)>=4.5) Color.BLACK else Color.WHITE
                     val name=key.caption.ifEmpty { Bindings.name(key.main,titles) }
                     val face=if(key.caption.isEmpty() && key.main!=" ") Bindings.face(key.main,titles) else name
-                    val card=label(face,14,if(level>=4) Color.WHITE else ink,true).apply {
+                    val card=label(face,14,foreground,true).apply {
                         gravity=Gravity.CENTER
                         includeFontPadding=false
                         maxLines=if(face.length<3) 2 else 1
                         ellipsize=android.text.TextUtils.TruncateAt.END
                         androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
                             this,8,17,1,android.util.TypedValue.COMPLEX_UNIT_SP)
-                        background=tile(scale[level],7)
+                        background=tile(color,7)
                     }
                     grid.addView(FrameLayout(this@ControlCenter).apply {
                         val pad=dp(1)
@@ -1123,7 +1123,7 @@ class ControlCenter : ComponentActivity() {
                             selected=if(close) null else card
                             detail.visibility=if(close) View.GONE else View.VISIBLE
                             if(!close) {
-                                (card.background as GradientDrawable).setStroke(dp(2),0xffee9441.toInt())
+                                (card.background as GradientDrawable).setStroke(dp(2),foreground)
                                 val percent="%.1f".format(100.0*count/total.coerceAtLeast(1))
                                 detail.text="$name    ·    $count 次    ·    本页 $percent%"
                             }
@@ -1132,13 +1132,16 @@ class ControlCenter : ComponentActivity() {
                 }
                 addView(grid,LinearLayout.LayoutParams(-1,dp(48*current.rows.size)).apply { topMargin=dp(10) })
                 line(9) {
-                    put(label("未按",12,muted))
-                    for(color in scale) addView(View(this@ControlCenter).apply { background=tile(color,4) },
-                        LinearLayout.LayoutParams(0,dp(12),1f).apply { marginStart=dp(3) })
-                    put(label("最多 $peak 次",12,muted),5)
+                    put(label("0 次",12,muted))
+                    addView(View(this@ControlCenter).apply {
+                        background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,heatScale).apply {
+                            cornerRadius=dp(6).toFloat()
+                        }
+                    },LinearLayout.LayoutParams(0,dp(12),1f).apply { marginStart=dp(8) })
+                    put(label(if(peak>0) "最多 $peak 次" else "高频",12,muted),8)
                 }
                 put(detail,10)
-                note(if(total>0) "本页共 $total 次，颜色越深越常用。点按查看次数与占比。"
+                note(if(total>0) "本页共 $total 次，按相对频率分为 256 级。蓝色表示未按，黑色表示最多。点按查看次数与占比。"
                     else "此时段没有按键记录。启用统计后开始计数，旧版上屏记录不会折算为按键。")
                 note("按物理位置统计，滑动和长按均计一次。按键排布不同的预设分开计算。")
             }

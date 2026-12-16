@@ -317,9 +317,13 @@ fun main(args: Array<String>) = runBlocking {
         check(space.holdAction=="language" && space.cursor)
         check(space.copy(hold="Clipboard").holdAction=="Clipboard")
     }
-    val ratios=(0L..100L).map { heatLevel(it,100) }
-    check(ratios.first()==0 && ratios.last()==6 && ratios==ratios.sorted() && ratios.toSet().size==7)
-    check(heatLevel(1,4)==heatLevel(25,100) && heatLevel(1,1000)>0)
+    check(heatScale.size==256 && heatScale.distinct().size==256 && heatScale.all { it ushr 24 == 255 })
+    check(listOf(0,43,85,128,170,213,255).map { heatScale[it] and 0xffffff } ==
+        listOf(0x0000ff,0x00ffff,0x00ff00,0xffff00,0xff8000,0xff0000,0x000000))
+    val ratios=(0L..65025L).map { heatLevel(it,65025) }
+    check(ratios.distinct()==(0..255).toList() && ratios==ratios.sorted())
+    check(heatLevel(0,0)==0 && heatLevel(1,4)==128 && heatLevel(25,100)==128)
+    check(heatLevel(1,Long.MAX_VALUE)==1 && heatLevel(999999,1000000)==254 && heatLevel(1,1)==255)
     check(letters.usageKind(KeyboardPage.Letters)!=nine.letters.usageKind(KeyboardPage.Letters))
     check(letters.usageKind(KeyboardPage.Letters)==CustomLayout.read(layout.encode()).letters.usageKind(KeyboardPage.Letters))
     println("Width and punctuation matrix, edit page, clipboard history and JSONL OK")
