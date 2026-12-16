@@ -28,6 +28,9 @@ import java.io.File
 
 internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayout(ime) {
     companion object {
+        fun permitsHistory(info:EditorInfo)=supports(info) &&
+            info.imeOptions and 0x1000000 == 0 &&
+            info.inputType and InputType.TYPE_MASK_VARIATION!=InputType.TYPE_TEXT_VARIATION_URI
         fun supports(info: EditorInfo): Boolean {
             if (info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
             return when (info.inputType and InputType.TYPE_MASK_VARIATION) {
@@ -168,14 +171,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         direct=!supports(info)
         latin=!direct && prefs.flag("latin_direct",false)
         // Browsers also tag search bars as URI. Permit conversion without learning their contents.
-        privateField=info.imeOptions and 0x1000000 != 0 ||
-            info.inputType and InputType.TYPE_MASK_VARIATION==InputType.TYPE_TEXT_VARIATION_URI
+        privateField=!permitsHistory(info)
         numbers=info.inputType and InputType.TYPE_MASK_CLASS in listOf(
             InputType.TYPE_CLASS_PHONE,InputType.TYPE_CLASS_NUMBER,InputType.TYPE_CLASS_DATETIME)
         val modes=files.modes()
         selection=prefs.chosen(modes)
         titles=modes.associate { it.key to it.label }
         layout=CustomLayout.read(prefs.string("key_layout"))
+        painter=KeyPainter(ime)
         typing=if(direct) TypingMode() else prefs.typingMode
         nextDoubleClose=false
         nextSingleClose=false
@@ -184,8 +187,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         downLevel=prefs.number("swipe_down",5)
         val wallpaper=File(ime.filesDir,"wallpaper.jpg")
         background=if(wallpaper.isFile) BitmapDrawable(resources,wallpaper.path)
-            else GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xff345386.toInt(),0xff22284d.toInt(),0xff443758.toInt()))
+            else painter.skin.backdrop()
         rows.layoutParams=LayoutParams(-1,minOf(dp(prefs.number("height",236)),(resources.displayMetrics.heightPixels*.48f).toInt()))
         preview=CompositionView(ime,prefs,true).apply {
             visibility=GONE
@@ -257,7 +259,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         super.onDetachedFromWindow()
     }
 
-    val painter=KeyPainter(ime)
+    var painter=KeyPainter(ime)
+        private set
     private var layout=CustomLayout.default
     private var titles=emptyMap<String,String>()
     private val wubiOnly get()=selection.singleOrNull()?.scheme==Scheme.Wubi
@@ -511,7 +514,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val unique=extra.filter { item -> item.text!=base.text && local.none { it.text==item.text && it.code==code } }
             if(unique.isEmpty()) return@launch
             val order=withContext(profile.io) { profile.priorities() }
-            if(ticket!=serial || preview.touching || page!=0 || !personal || !prefs.flag("cloud_on",false)) return@launch
+            if(ticket!=serial || preview.touching || preview.browsing || page!=0 || !personal || !prefs.flag("cloud_on",false)) return@launch
             choices=base.copy(words=order.order(local.take(2)+unique.take(1)+local.drop(2)+unique.drop(1)))
             render()
         }
@@ -836,7 +839,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     "Cut" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.cut)
                     "Copy" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.copy)
                     "Paste" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.paste)
-                    "Edit","Clipboard","Emoji","符号" -> openPanel(key)
+                    "Edit","Clipboard","Phrases","Layouts","Emoji","符号" -> openPanel(key)
                     else -> insertKey(key)
                 }
             }
@@ -867,54 +870,69 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         strip.addView(view, LayoutParams(0, -1, weight).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
     }
 
-    private fun icon(id: Int, description: String, click: () -> Unit) {
-        button(ImageView(ime).apply {
-            contentDescription = description
+    private fun tool(view:View,weight:Float=1f,active:Boolean=false) {
+        val skin=painter.skin
+        val n=strip.childCount
+        val color=skin.colors[n.coerceIn(skin.colors.indices)]
+        if(view is TextView) {
+            view.setTextColor(color)
+            view.includeFontPadding=false
+            view.setSingleLine()
+            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                view,8,if(n==6) 11 else 13,
+                1,android.util.TypedValue.COMPLEX_UNIT_SP)
+        }
+        if(view is ImageView) view.setColorFilter(color)
+        view.background=android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(skin.alpha(color,55)),skin.toolbar(n,d,active),null)
+        strip.addView(view,LayoutParams(0,-1,weight).apply { setMargins(dp(2),dp(3),dp(2),dp(3)) })
+    }
+
+    private fun icon(id:Int,description:String,hold:(()->Unit)?=null,click:()->Unit) {
+        tool(ImageView(ime).apply {
+            contentDescription=description
             setImageResource(id)
-            setColorFilter(Color.WHITE)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(6),dp(6),dp(6),dp(6))
             setOnClickListener { click() }
+            if(hold!=null) setOnLongClickListener {
+                if(haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                hold()
+                true
+            }
         })
     }
 
     private fun toolbar() {
-        icon(R.drawable.ic_baseline_language_24, "切换输入法") {
+        icon(R.drawable.ic_baseline_language_24,"切换输入法") {
             ime.getSystemService(InputMethodManager::class.java).showInputMethodPicker()
         }
-        val busy=reloadJob?.isActive==true
-        button(textButton(if(busy) "…" else "↻",24f) { reloadSchemes() }.apply {
-            contentDescription=if(busy) "正在重新加载方案" else "强制刷新，长按选择方案"
-            setOnLongClickListener {
-                if(haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                ime.settings(2)
-                true
-            }
-        },active=busy)
-        icon(R.drawable.ic_baseline_settings_24, "伏羲输入法设置") { ime.settings(-1) }
-        icon(R.drawable.ic_clipboard, "打开剪贴板") { action("Clipboard") }
-        if(editing) button(textButton("返回",13f) { action("ABC") },active=true)
-        else icon(R.drawable.ic_baseline_palette_24, "主题") { ime.settings(0) }
-        button(textButton(if(typing.wide) "全角" else "半角",11f) { setWidth(false) }.apply {
+        if(reloadJob?.isActive==true) tool(textButton("…",20f) {}.apply { contentDescription="正在重新加载方案" },active=true)
+        else icon(R.drawable.ic_refresh,"强制刷新，长按选择方案",{ ime.settings(2) }) { reloadSchemes() }
+        icon(R.drawable.ic_baseline_settings_24,"伏羲输入法设置") { ime.settings(-1) }
+        icon(R.drawable.ic_clipboard,"剪贴板，长按常用语",{ action("Phrases") }) { action("Clipboard") }
+        icon(R.drawable.ic_layout,"切换或新建布局") { action("Layouts") }
+        if(editing) tool(textButton("返回",13f) { action("ABC") },active=true)
+        else icon(R.drawable.ic_baseline_palette_24,"主题") { ime.settings(0) }
+        tool(textButton(if(typing.wide) "全角" else "半角",11f) { setWidth(false) }.apply {
             val icon=ime.getDrawable(if(typing.wide) R.drawable.fuxi_houtian else R.drawable.fuxi_xiantian)
-            icon?.setBounds(0,0,dp(21),dp(21))
+            icon?.setBounds(0,0,dp(19),dp(19))
             setCompoundDrawables(null,icon,null,null)
-            includeFontPadding=false
-            setSingleLine()
             contentDescription=if(typing.wide) "后天，全角，长按切换标点" else "先天，半角，长按切换标点"
             setOnLongClickListener {
                 if(haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 setWidth(true)
                 true
             }
-        },1.18f,typing.wide)
-        button(textButton(if(typing.chinese) "中符" else "英符",13f) { setWidth(true) }.apply {
-            setSingleLine()
+        },1.13f,typing.wide)
+        tool(textButton(if(typing.chinese) "中符" else "英符",13f) { setWidth(true) }.apply {
             contentDescription=if(typing.chinese) "中文标点，切换为英文标点" else "英文标点，切换为中文标点"
-        },1.14f,typing.chinese)
-        icon(R.drawable.ic_baseline_keyboard_arrow_down_24, "收起键盘") { ime.requestHideSelf(0) }
+        },1.12f,typing.chinese)
+        icon(R.drawable.ic_baseline_keyboard_arrow_down_24,"收起键盘") { ime.requestHideSelf(0) }
     }
 
-
+    fun clipboardChanged(texts:List<String>) {
+        if(personal) (rows.getChildAt(0) as? ClipboardPanel)?.refresh(texts,false)
+    }
     private fun openPanel(kind:String) {
         if(kind=="Edit") {
             panel=false
@@ -927,10 +945,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         keys.forEach { it.cancel() }
         rows.removeAllViews()
         val exit={ panel=false; buildRows(); render() }
-        val view=if(kind=="Clipboard") ClipboardPanel(ime,prefs,personal,
+        val view=if(kind=="Layouts") LayoutPicker(ime,prefs,layout,{ chosen ->
+            editing=false
+            numbers=false
+            layout=chosen
+            exit()
+        },exit)
+        else if(kind=="Clipboard" || kind=="Phrases") ClipboardPanel(ime,prefs,personal,kind=="Phrases",
             { value -> ime.commitText(value) },
             { ime.currentInputConnection?.performContextMenuAction(android.R.id.paste) },
-            { openPanel("Edit") },exit)
+            { openPanel("Edit") },{ ime.settings(15) },{ ime.settings(15,true) },exit)
         else PalettePanel(ime,prefs,kind=="Emoji",personal,::literal,
             { typing.key(it) },
             { if(it=="⌫") ime.handleBackspaceDirectly() else ime.handleReturnKey() },exit)
@@ -949,8 +973,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
         // Retain the last complete frame until the current request wins.
         if(keepCandidates(waiting,preview.hasSnapshot)) return
-        preview.render(fixed,pending,choices,page,focus,::pick,::edit,
-            { if(!waiting) { page=it; render() } },::reset,cuts)
+        preview.render(fixed,pending,choices,page,focus,::pick,::edit,::reset,cuts)
     }
 
     private fun literal(value: String) {

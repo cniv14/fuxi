@@ -1,8 +1,6 @@
 package cn.fuxi.input.fuxi
 
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
+import android.graphics.*
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -16,6 +14,33 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private var startY = 0f
     private var orbit:Orbit?=null
     private var held = false
+    private var stickX=0f
+    private var stickY=0f
+    private var steering:Direction?=null
+    private val repeatStick=object:Runnable {
+        override fun run() {
+            val direction=steering ?: return
+            if(!isPressed) return
+            board.cursor(direction)
+            postDelayed(this,90)
+        }
+    }
+    private fun steer(dx:Float,dy:Float) {
+        val length=kotlin.math.hypot(dx,dy).coerceAtLeast(18*d)
+        stickX=dx/length
+        stickY=dy/length
+        val direction=stickDirection(dx,dy,6*d)
+        if(steering!=direction) {
+            removeCallbacks(repeatStick)
+            steering=direction
+            if(direction!=null) {
+                board.cursor(direction)
+                if(board.haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                postDelayed(repeatStick,335)
+            }
+        }
+        invalidate()
+    }
     private var swipe = ""
     private var drag = CursorDrag(14f * d)
     private val hold = object : Runnable {
@@ -45,13 +70,14 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     init {
         isFocusable = true
         contentDescription = listOf(key.caption.ifEmpty { board.label(key.main) },board.hint(key.up),board.hint(key.down)).joinToString(" ")
-        setOnClickListener { board.action(key.main) }
+        if(key.main !in listOf("Spacer","Stick","Trackpad")) setOnClickListener { board.action(key.main) }
+        if(key.main=="Spacer") importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     override fun onDraw(canvas:Canvas) {
         val title=if(key.main==" " && key.caption=="空格" && board.label(" ")=="EN") "EN" else key.caption.ifEmpty { board.label(key.main) }
         board.painter.drawKey(canvas,key,title,
-            board.hint(key.up),board.hint(key.down),width,height,isPressed,board.shifted,swipe)
+            board.hint(key.up),board.hint(key.down),width,height,isPressed,board.shifted,swipe,stickX,stickY)
     }
 
     private fun track(event: MotionEvent) {
@@ -62,8 +88,9 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             else if (key.more.isNotEmpty()) board.trackGroup(this, event.x, event.y)
             return
         }
-        if (key.cursor) {
-            drag.move(dx, dy, board::cursor)
+        if(key.main=="Stick") { steer(dx,dy); return }
+        if (key.cursor || key.main=="Trackpad") {
+            drag.move(dx, dy, event.eventTime, board::cursor)
             if (drag.moved || maxOf(abs(dx),abs(dy))>8*d) removeCallbacks(hold)
         } else {
             if(key.more.isNotEmpty() && swipe.isEmpty()) {
@@ -87,6 +114,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if(key.main=="Spacer") return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 board.keyDown(usage)
@@ -99,7 +127,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 isPressed = true
                 if (board.haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 board.dismissGroup()
-                postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                if(key.main!="Stick" && key.main!="Trackpad")
+                    postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> if (isPressed) track(event)
             MotionEvent.ACTION_UP -> {
@@ -109,6 +138,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 orbit=null
                 cancel()
                 when {
+                    key.main=="Stick" || key.main=="Trackpad" -> Unit
                     menu!=null -> menu.close(true)
                     held -> board.releaseGroup()
                     drag.moved -> Unit
@@ -131,7 +161,11 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         orbit?.close()
         orbit=null
         isPressed = false
+        steering=null
+        stickX=0f; stickY=0f
+        removeCallbacks(repeatStick)
         removeCallbacks(hold)
+        invalidate()
     }
 
     override fun onDetachedFromWindow() {
@@ -143,61 +177,137 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
 internal class KeyPainter(context:android.content.Context) {
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
-    private val accent=prefs.color(4)
-    private val active=prefs.color(3)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val icons=mapOf("⌫" to R.drawable.ic_baseline_backspace_24,"↵" to R.drawable.ic_baseline_keyboard_return_24)
-        .mapValues { context.getDrawable(it.value)?.mutate()?.apply { setTint(Color.WHITE) } }
-    fun drawKey(canvas: Canvas,key:Key,mainText:String,upText:String,downText:String,
-                width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="") {
-        val navigation=key.main=="Left" || key.main=="Right" || key.main=="Up" || key.main=="Down" || key.main=="Clipboard"
-        val icon=if(key.caption.isEmpty()) icons[key.main] else null
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val cx = w / 2
-        val cy = h / 2
-        val gap = minOf(3f * d, w * .085f, h * .07f)
-        val radius = minOf(8f * d, w * .18f)
-        paint.color = 0x70000000
-        canvas.drawRoundRect(gap, gap + d, w - gap, h - gap + d, radius, radius, paint)
-        paint.color = when {
-            isPressed || (key.main == "⇧" && shifted) -> 0xff397dbb.toInt()
-            navigation -> active
-            key.main == "↵" -> 0xff6097f6.toInt()
-            key.main in listOf("⌫", "123", "ABC") -> 0xf0333540.toInt()
-            else -> 0x98132243.toInt()
+    val skin=KeyboardSkin(prefs)
+    private val corner=prefs.number("radius",9)*d
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val imageRoot=java.io.File(context.filesDir,"key_icons")
+    private val assets=android.util.LruCache<String,Bitmap>(64)
+    private val gradients=mutableMapOf<Pair<Int,Int>,LinearGradient>()
+    private val icons=mapOf("⌫" to R.drawable.ic_baseline_backspace_24,"↵" to R.drawable.ic_baseline_keyboard_return_24,
+        "⇧" to R.drawable.ic_shift,"Clipboard" to R.drawable.ic_clipboard,"Phrases" to R.drawable.ic_phrases,"Layouts" to R.drawable.ic_layout)
+        .mapValues { context.getDrawable(it.value)?.mutate() }
+    private fun picture(id:String):Bitmap? {
+        if(id.length!=32 || id.any { it !in "0123456789abcdef" }) return null
+        return assets.get(id) ?: BitmapFactory.decodeFile(java.io.File(imageRoot,"$id.png").path)?.also { assets.put(id,it) }
+    }
+    fun drawKey(canvas:Canvas,key:Key,mainText:String,upText:String,downText:String,
+                width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="",
+                stickX:Float=0f,stickY:Float=0f) {
+        if(key.main=="Spacer") return
+        val w=width.toFloat()
+        val h=height.toFloat()
+        val cx=w/2
+        val cy=h/2
+        val gap=minOf(2.65f*d,w*.077f,h*.07f)
+        val radius=minOf(corner,w*.27f,h*.27f)
+        val pushed=isPressed || (key.main=="⇧" && shifted)
+        val colored=pushed || key.main=="↵"
+        val special=key.main.length>1 || key.main in listOf("⌫","⇧"," ","+","-","*","/")
+        val color=when(key.main) {
+            "⌫","Del" -> skin.colors[5]
+            "⇧","ABC","123","Undo","Redo" -> skin.colors[2]
+            "Clipboard","Cut","Copy","Paste","Phrases" -> skin.colors[3]
+            "+","-","*","/","Home","End" -> skin.colors[0]
+            else -> skin.accent
         }
-        canvas.drawRoundRect(gap, gap, w - gap, h - gap, radius, radius, paint)
-        fun draw(text: String, x: Float, y: Float, size: Float, bright: Boolean = false) {
-            if (text.isEmpty()) return
-            paint.color=when {
-                bright -> 0xff6ef5de.toInt()
-                navigation && !isPressed -> accent
-                y==cy || key.main in listOf("分词","锁定") -> Color.WHITE
-                else -> 0xffc6d7ee.toInt()
+        val top=when {
+            pushed -> 0xff3685c9.toInt()
+            key.main=="↵" -> 0xff4786f8.toInt()
+            else -> skin.alpha(skin.mix(skin.surface,if(special) color else Color.WHITE,
+                if(special) .145f else if(skin.dark) .105f else .7f),229)
+        }
+        val bottom=when {
+            pushed -> 0xff1864a5.toInt()
+            key.main=="↵" -> 0xff3263cf.toInt()
+            else -> skin.alpha(skin.mix(skin.surface,if(special) color else skin.ink,if(special) .055f else .015f),218)
+        }
+        paint.style=Paint.Style.FILL
+        paint.color=if(skin.dark) 0x50000000 else 0x251f3851
+        canvas.drawRoundRect(gap,gap+1.25f*d,w-gap,h-gap+1.25f*d,radius,radius,paint)
+        paint.color=Color.WHITE
+        paint.shader=gradients.getOrPut(top to height) { LinearGradient(0f,gap,0f,h-gap,top,bottom,Shader.TileMode.CLAMP) }
+        canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
+        paint.shader=null
+        paint.style=Paint.Style.STROKE
+        paint.color=skin.edge
+        paint.strokeWidth=.65f*d
+        canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
+        paint.style=Paint.Style.FILL
+        val fg=if(colored) Color.WHITE else if(special && key.main!=" ") color else skin.ink
+        if(key.main=="Stick") {
+            val r=minOf(cx,cy)-gap-2*d
+            if(r<=0) return
+            paint.color=skin.mix(skin.base,skin.accent,.08f)
+            canvas.drawCircle(cx,cy,r,paint)
+            paint.style=Paint.Style.STROKE
+            paint.strokeWidth=1.55f*d
+            paint.strokeCap=Paint.Cap.ROUND
+            paint.strokeJoin=Paint.Join.ROUND
+            paint.color=skin.accent
+            canvas.save()
+            repeat(4) {
+                canvas.drawLine(cx-.104f*r,cy-.71f*r,cx,cy-.81f*r,paint)
+                canvas.drawLine(cx,cy-.81f*r,cx+.104f*r,cy-.71f*r,paint)
+                canvas.rotate(90f,cx,cy)
             }
-            paint.textSize = size
-            val tw = paint.measureText(text)
+            canvas.restore()
+            paint.style=Paint.Style.FILL
+            val x=cx+stickX*r*.40f
+            val y=cy+stickY*r*.40f
+            paint.color=0x46000000
+            canvas.drawCircle(x,y+d,.495f*r,paint)
+            paint.color=skin.accent
+            canvas.drawCircle(x,y,.485f*r,paint)
+            paint.color=skin.mix(skin.base,skin.accent,.30f)
+            canvas.drawCircle(x,y,.397f*r,paint)
+            paint.color=skin.accent
+            canvas.drawCircle(x,y,.127f*r,paint)
+            return
+        }
+        fun draw(text:String,x:Float,y:Float,size:Float,bright:Boolean=false) {
+            if(text.isEmpty()) return
+            paint.color=when {
+                bright || colored -> Color.WHITE
+                y==cy || key.main in listOf("分词","锁定") -> fg
+                else -> skin.muted
+            }
+            paint.typeface=if(y==cy && special) Typeface.create("sans-serif-medium",Typeface.NORMAL) else Typeface.DEFAULT
+            paint.textSize=size
+            val tw=paint.measureText(text)
             val available=(w-2*gap-if(key.cursor && key.caption.isEmpty() && w>52*d && x==cx) 32*d else 2*d).coerceAtLeast(d)
-            if (tw>available) paint.textSize *= available/tw
-            canvas.drawText(text, x, y - (paint.ascent() + paint.descent()) / 2, paint)
+            if(tw>available) paint.textSize*=available/tw
+            canvas.drawText(text,x,y-(paint.ascent()+paint.descent())/2,paint)
         }
-        val hint = minOf(10f * d, h * .148f)
-        val main = if(key.caption.isNotEmpty() && mainText.length>1) minOf(17f*d,h*.34f) else minOf(25f*d,h*.405f)
-        if(key.main in listOf("分词","锁定") && mainText.length==2 && w<32*d) {
-            draw(mainText.take(1),cx,h*.36f,main*.52f)
-            draw(mainText.takeLast(1),cx,h*.64f,main*.52f)
-        } else if (icon == null) draw(mainText, cx, cy, main) else {
-            val r = minOf(main * .57f, w * .34f)
-            icon.setBounds((cx-r).toInt(), (cy-r).toInt(), (cx+r).toInt(), (cy+r).toInt())
-            icon.draw(canvas)
+        val hint=minOf(10f*d,h*.148f)
+        val main=if(special && mainText.length>1) minOf(17f*d,h*.34f) else minOf(24f*d,h*.405f)
+        val bitmap=picture(key.image)
+        val icon=if(key.caption.isEmpty()) icons[key.main] else null
+        when {
+            bitmap!=null -> {
+                val halfH=h*if(upText.isEmpty() && downText.isEmpty() && key.upperCaption.isNullOrEmpty() && key.lowerCaption.isNullOrEmpty()) .37f else .225f
+                val ratio=minOf((cx-gap-1*d).coerceAtLeast(1f)/bitmap.width,halfH/bitmap.height)
+                val x=bitmap.width*ratio
+                val y=bitmap.height*ratio
+                paint.color=Color.WHITE
+                canvas.drawBitmap(bitmap,null,RectF(cx-x,cy-y,cx+x,cy+y),paint)
+            }
+            icon!=null -> {
+                val r=minOf(main*.58f,w*.32f)
+                icon.setTint(fg)
+                icon.setBounds((cx-r).toInt(),(cy-r).toInt(),(cx+r).toInt(),(cy+r).toInt())
+                icon.draw(canvas)
+            }
+            key.main in listOf("分词","锁定") && mainText.length==2 && w<32*d -> {
+                draw(mainText.take(1),cx,h*.36f,main*.63f)
+                draw(mainText.takeLast(1),cx,h*.64f,main*.63f)
+            }
+            else -> draw(mainText,cx,cy,main)
         }
-        draw(key.upperCaption ?: upText, cx, .19f * h, hint, swipe == key.up && isPressed)
-        draw(key.lowerCaption ?: downText, cx, .81f * h, hint, swipe == key.down && isPressed)
-        if (key.cursor && key.caption.isEmpty() && w>52*d) {
-            draw("←", gap + 11*d, cy, hint * 1.4f)
-            draw("→", w - gap - 11*d, cy, hint * 1.4f)
+        draw(key.upperCaption ?: upText,cx,.19f*h,hint,swipe==key.up && isPressed)
+        draw(key.lowerCaption ?: downText,cx,.81f*h,hint,swipe==key.down && isPressed)
+        if(key.cursor && key.caption.isEmpty() && w>52*d) {
+            draw("←",gap+11*d,cy,hint*1.4f)
+            draw("→",w-gap-11*d,cy,hint*1.4f)
         }
     }
-
 }

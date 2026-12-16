@@ -77,24 +77,75 @@ internal object WheelSettings {
     val vertical = -100..100
 }
 
-internal data class WheelBounds(val left:Int,val top:Int,val size:Int)
-
-internal fun wheelBounds(x:Float,y:Float,count:Int,density:Float,percent:Int,dx:Int,dy:Int,
-                         left:Int,top:Int,right:Int,bottom:Int,paddingFactor:Float=1f):WheelBounds {
-    val base=if(count>7) 226 else 202
-    val size=minOf((base*density*paddingFactor*percent.coerceIn(WheelSettings.scale)/100).roundToInt(),
-        right-left,bottom-top).coerceAtLeast(0)
-    fun origin(touch:Float,shift:Int,start:Int,end:Int)=
-        (touch+shift*density-size/2f).roundToInt().coerceIn(start,maxOf(start,end-size))
-    return WheelBounds(origin(x,dx.coerceIn(WheelSettings.horizontal),left,right),
-        origin(y,dy.coerceIn(WheelSettings.vertical),top,bottom),size)
+internal data class WheelSlice(val angle:Float,val start:Float,val width:Float,val inner:Float,val outer:Float) {
+    val middle get()=(inner+outer)/2
+    fun contains(degrees:Float)=(degrees-start+720f)%360f<=width
 }
 
-internal fun wheelSector(x:Float,y:Float,radius:Float,count:Int):Int {
-    val distance=kotlin.math.hypot(x,y)
-    if(count<=0 || distance<radius*.39f || distance>radius*1.45f) return -1
-    val fraction=kotlin.math.atan2(x.toDouble(),-y.toDouble())/(2*Math.PI)
-    return ((fraction+1)*count).roundToInt()%count
+internal data class WheelFan(val cx:Float,val cy:Float,val radius:Float,val start:Float,val sweep:Float,
+                            val slices:List<WheelSlice>,val tones:List<WheelSlice>) {
+    fun hit(angle:Float,fraction:Float):Int {
+        if(fraction<.38f || fraction>1.48f) return -1
+        return slices.indexOfFirst { it.contains(angle) && (if(it.outer<.9f) fraction<.66f else it.inner<.6f || fraction>=.66f) }
+    }
+}
+
+internal fun wheelTravel(percent:Int)=percent.coerceIn(20,100)/100f
+
+/** Find the largest arc that fits the visible window, keeping the pivot at the press. */
+internal fun wheelFan(x:Float,y:Float,density:Float,percent:Int,dx:Int,dy:Int,
+                      left:Int,top:Int,right:Int,bottom:Int,angles:List<Float>,toneIndex:Int):WheelFan {
+    val cx=(x+dx.coerceIn(WheelSettings.horizontal)*density).coerceIn(left.toFloat(),right.toFloat())
+    val cy=(y+dy.coerceIn(WheelSettings.vertical)*density).coerceIn(top.toFloat(),bottom.toFloat())
+    val extent=if(toneIndex>=0) 1.46f else 1f
+    val radius=minOf((if(angles.size>7) 113 else 101)*density*percent.coerceIn(WheelSettings.scale)/100,
+        minOf(right-left,bottom-top)/(2f*extent))
+    val reach=radius*extent
+    val full=cx-left>=reach && right-cx>=reach && cy-top>=reach && bottom-cy>=reach
+    var start=0f
+    var sweep=360f
+    if(!full) {
+        // Scan twice to include a sector crossing twelve o'clock.
+        val fits=BooleanArray(360) { i ->
+            val rad=Math.toRadians(i.toDouble())
+            val px=cx+kotlin.math.sin(rad)*reach
+            val py=cy-kotlin.math.cos(rad)*reach
+            px>=left && px<=right && py>=top && py<=bottom
+        }
+        var run=0
+        var longest=0
+        for(i in 0 until 720) {
+            run=if(fits[i%360]) run+1 else 0
+            if(run>longest) { longest=run; start=((i-run+1)%360).toFloat() }
+        }
+        sweep=(longest-1).coerceIn(1,360).toFloat()
+    }
+    val slots=if(full) angles.map { a ->
+        val before=angles.minOf { if(it==a) 360f else (a-it+360f)%360f }/2f
+        val after=angles.minOf { if(it==a) 360f else (it-a+360f)%360f }/2f
+        WheelSlice(a,a-before,before+after,.515f,.925f)
+    } else {
+        // Rotate the order, preserving clockwise neighbours even across the zero angle.
+        val first=start+(sweep-360f)/2f
+        val order=angles.indices.sortedBy { (angles[it]-first+720f)%360f }.toMutableList()
+        val inner=if(sweep/angles.size<19f) (angles.size*.4f).roundToInt() else 0
+        if(toneIndex in order.take(inner)) { order.remove(toneIndex); order.add(toneIndex) }
+        angles.indices.map { i ->
+            val j=order.indexOf(i)
+            val inside=j<inner
+            val width=sweep/(if(inside) inner else angles.size-inner)
+            val a=start+width*(if(inside) j else j-inner)
+            WheelSlice((a+width/2f)%360f,a,width,if(inside) .355f else if(inner>0) .68f else .49f,
+                if(inside) .64f else .97f)
+        }
+    }
+    val tones=if(toneIndex<0) emptyList() else {
+        val width=minOf(sweep,180f)
+        val center=slots[toneIndex].angle
+        val first=if(full) center-90f else start+((center-start+360f)%360f-width/2f).coerceIn(0f,sweep-width)
+        List(4) { i -> WheelSlice((first+(i+.5f)*width/4)%360f,first+i*width/4,width/4,1.015f,1.425f) }
+    }
+    return WheelFan(cx,cy,radius,start,sweep,slots,tones)
 }
 
 // Screen angles, clockwise from the top. Each quadrant shares its space equally.
@@ -111,13 +162,6 @@ internal fun wheelAngles(count:Int):List<Float> {
 
 internal fun wheelAngle(x:Float,y:Float) =
     (Math.toDegrees(kotlin.math.atan2(x.toDouble(),-y.toDouble())).toFloat()+360f)%360f
-internal fun angleDelta(angle:Float,base:Float)=(angle-base+540f)%360f-180f
-
-internal fun toneSector(angle:Float,base:Float):Int {
-    val offset=angleDelta(angle,base)
-    return if(kotlin.math.abs(offset)>90f) -1 else ((offset+90f)/45f).toInt().coerceIn(0,3)
-}
-
 internal fun swipeDirection(dx:Float,dy:Float,density:Float,up:Int,down:Int):Int {
     if(kotlin.math.abs(dx)>kotlin.math.abs(dy))
         return if(kotlin.math.abs(dx)<16*density) -1 else if(dx>0) 1 else 3

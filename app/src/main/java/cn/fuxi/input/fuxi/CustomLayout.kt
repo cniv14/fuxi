@@ -86,15 +86,15 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
             for(row in page.rows) {
                 val keys=JSONArray()
                 for(k in row.keys) keys.put(JSONObject().put("tap",k.main).put("width",k.width.toDouble())
-                    .put("upperCaption",k.upperCaption).put("lowerCaption",k.lowerCaption)
+                    .put("image",k.image).put("upperCaption",k.upperCaption).put("lowerCaption",k.lowerCaption)
                     .put("caption",k.caption).put("up",k.up).put("down",k.down).put("hold",k.hold).put("group",k.more).put("before",k.before.toDouble()))
                 put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble()))
             }
         }
-        return JSONObject().put("version",5).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit)).toString()
+        return JSONObject().put("version",6).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit)).toString()
     }
     companion object {
-        private val defaultEdit=KeyPage(listOf(
+        private val previousEdit=KeyPage(listOf(
             listOf("Sel","Copy","Cut","Paste","Clipboard"),
             listOf("Home","Left","Up","Right","End"),
             listOf("Undo","Redo","Down","Del","⌫"),
@@ -107,6 +107,18 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                 else -> Bindings.name(action,emptyMap())
             }).withTap(action)
         }) })
+        private val defaultEdit=KeyPage(listOf(
+            previousEdit.rows.first(),
+            KeyRow(listOf(Key("Home",caption="行首"),Key("Undo",caption="撤销"),
+                Key("Stick",width=2f),Key("Redo",caption="重做"),Key("End",caption="行尾")),weight=1.7f),
+            KeyRow(listOf(Key("ABC",caption="返回"),Key("Del",caption="向后删"),
+                Key(" ","↑","↓",width=1.6f,caption="空格"),Key("⌫"),Key("↵")))
+        ))
+        val builtIns get()=linkedMapOf("全键盘" to default,"九宫格" to nine,"经典数字" to classic)
+        fun starter()=default.copy(letters=KeyPage(listOf(
+            KeyRow(listOf(Key("a"),Key("b"),Key("c"))),
+            KeyRow(listOf(Key("123"),Key(" ","↑","↓",2f),Key("⌫"),Key("↵")))
+        )))
         private fun initial(rows:List<List<Key>>)=KeyPage(rows.mapIndexed { i,keys ->
             KeyRow(keys,if(i==1) .5f else 0f)
         })
@@ -132,12 +144,15 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                                 o.getDouble("width").toFloat(),o.optString("group"),o.optString("caption"),o.optString("hold"),
                                 o.optDouble("before",0.0).toFloat(),
                                 if(o.isNull("upperCaption")) null else o.getString("upperCaption"),
-                                if(o.isNull("lowerCaption")) null else o.getString("lowerCaption"))
+                                if(o.isNull("lowerCaption")) null else o.getString("lowerCaption"),o.optString("image"))
                         },row.optDouble("inset",0.0).toFloat(),row.optDouble("weight",1.0).toFloat())
                     })
                 }
                 val numbers=page("numbers")
-                val unchanged=root.optInt("version",1)==1 && numbers==classic.numbers
+                val prior=root.optInt("version",1)<6
+                val unchanged=root.optInt("version",1)==1 && numbers==classic.numbers ||
+                    prior && numbers==KeyPage(FuxiLayout.previousNumbers.map { KeyRow(it) })
+                val edit=if(root.has("edit")) page("edit") else defaultEdit
                 val letters=page("letters")
                 val upgrade=root.optInt("version",1)<3 && letters.rows.getOrNull(1)==oldLetters.rows[1] &&
                     letters.rows.flatMap { it.keys }.none { it.main=="分词" || it.main=="锁定" }
@@ -145,7 +160,7 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                 val oldBottom=Position(3,0)
                 val stock=extended.replace(oldBottom,extended[oldBottom].copy(hold=""))
                 CustomLayout(if(upgrade && migrated==stock) extended else migrated,
-                    if(unchanged) default.numbers else numbers,if(root.has("edit")) page("edit") else defaultEdit)
+                    if(unchanged) default.numbers else numbers,if(prior && edit==previousEdit) defaultEdit else edit)
             } catch(_:Exception) { default }
         }
     }
@@ -157,14 +172,22 @@ internal object Bindings {
         "输入与候选" to linkedMapOf("分词" to "分词","锁定" to "锁定"," " to "空格","⌫" to "退格","↵" to "回车","⇧" to "Shift","Tab" to "Tab",
             "Esc" to "取消编码","nextPage" to "下一页","prevPage" to "上一页","，" to "逗号","。" to "句号"),
         "键盘与面板" to linkedMapOf("t9" to "九宫格","qwerty" to "全键盘","123" to "数字键盘","ABC" to "字母键盘","Emoji" to "表情","符号" to "符号",
-            "Edit" to "编辑面板","Clipboard" to "剪贴板","language" to "切换中英","reload" to "刷新方案","punct" to "中英符号","width" to "全角半角","schemes" to "选择方案",
+            "Edit" to "编辑面板","Layouts" to "切换布局","Clipboard" to "剪贴板","Phrases" to "常用语","language" to "切换中英","reload" to "刷新方案","punct" to "中英符号","width" to "全角半角","schemes" to "选择方案",
             "settings" to "设置","hide" to "收起键盘","picker" to "系统输入法"),
         "光标与编辑" to linkedMapOf("Left" to "←","Right" to "→","Up" to "↑","Down" to "↓","Home" to "行首",
             "End" to "行尾","Del" to "向后删除","Sel" to "全选","Copy" to "复制","Paste" to "粘贴","Cut" to "剪切",
             "Undo" to "撤销","Redo" to "重做"),
         "选择候选" to (1..12).associate { "pick:$it" to "候选 $it" }
     )
-    val names=categories.values.flatMap { it.entries }.associate { it.key to it.value }
+    val components=linkedMapOf("Stick" to "方向摇杆","Trackpad" to "触控板","Spacer" to "留白",
+        "Layouts" to "切换布局","Phrases" to "常用语","Clipboard" to "剪贴板","language" to "中英切换",
+        "punct" to "中英标点","width" to "全半角","Emoji" to "表情","符号" to "符号面板")
+    fun component(action:String)=when(action) {
+        "Stick","Trackpad" -> Key(action,width=2.5f)
+        "Spacer" -> Key(action,width=.75f)
+        else -> Key(action,width=1.5f,caption=components[action].orEmpty())
+    }
+    val names=components+categories.values.flatMap { it.entries }.associate { it.key to it.value }
     fun name(action:String,titles:Map<String,String>):String=when {
         action.startsWith("letters:") -> action.drop(8).uppercase()
         action.startsWith("mode:") -> titles[action.drop(5)] ?: "方案已移除"

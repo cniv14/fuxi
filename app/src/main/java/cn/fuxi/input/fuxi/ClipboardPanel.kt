@@ -2,35 +2,46 @@ package cn.fuxi.input.fuxi
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 
-/** Only read the current clip when the user opens this panel or explicitly refreshes it. */
+// Never resolve URIs or coerce non-text data. This also handles multi-item clips.
+internal fun ClipboardManager.safeTextItems():List<String> = try {
+    val clip=primaryClip
+    if(clip==null || Build.VERSION.SDK_INT>=24 &&
+        clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE",false)==true) emptyList()
+    else (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString() }.filter { it.isNotBlank() }
+} catch(_:SecurityException) { emptyList() }
+
 internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,private val personal:Boolean,
-    private val paste:(String)->Unit,private val systemPaste:()->Unit,private val edit:()->Unit,
-    private val exit:()->Unit):LinearLayout(context) {
+    startPhrases:Boolean,private val paste:(String)->Unit,private val systemPaste:()->Unit,
+    private val edit:()->Unit,private val manage:()->Unit,private val newPhrase:()->Unit,private val exit:()->Unit):LinearLayout(context) {
     private val manager=context.getSystemService(ClipboardManager::class.java)
-    private val list=LinearLayout(context).apply { orientation=VERTICAL }
-    private val scroll=ScrollView(context)
     private val accent=prefs.color(4)
     private val ink=prefs.color(2)
+    private val bar=LinearLayout(context)
+    private val tools=LinearLayout(context)
+    private val list=ListView(context)
+    private var phrases=personal && startPhrases
     private var current=""
-    private var sensitive=false
-    private var history=if(personal) ClipHistory.read(prefs.string("clip_history","[]")) else ClipHistory()
     private var confirming=false
+    private var enabling=false
+    private var entries=emptyList<ClipEntry>()
+    private var saved=emptyList<String>()
     private fun dp(n:Int)=(resources.displayMetrics.density*n+.5f).toInt()
-    private fun tile(color:Int)=GradientDrawable().apply { setColor(color); cornerRadius=dp(10).toFloat() }
+    private fun tile(color:Int)=GradientDrawable().apply { setColor(color); cornerRadius=dp(11).toFloat() }
     private fun label(s:String,size:Int=14,color:Int=ink)=TextView(context).apply {
         text=s
         textSize=size.toFloat()
         setTextColor(color)
         gravity=Gravity.CENTER_VERTICAL
-        setPadding(dp(8),0,dp(8),0)
+        setPadding(dp(9),0,dp(9),0)
         maxLines=2
         ellipsize=TextUtils.TruncateAt.END
     }
@@ -46,87 +57,120 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             }
         },LayoutParams(0,-1,weight).apply { setMargins(dp(2),dp(2),dp(2),dp(2)) })
     }
-    private fun row(block:LinearLayout.()->Unit) {
-        list.addView(LinearLayout(context).apply {
-            gravity=Gravity.CENTER_VERTICAL
-            background=tile(prefs.color(1))
-            block()
-        },LayoutParams(-1,dp(52)).apply { setMargins(dp(4),dp(2),dp(4),dp(2)) })
-    }
-    private fun save(value:ClipHistory) {
-        if(!personal) return
-        history=value
-        prefs.set("clip_history",history.encode())
-        confirming=false
-        drawItems()
-    }
-    private fun refresh() {
-        current=""
-        sensitive=false
-        confirming=false
-        if(personal) try {
-            val clip=manager.primaryClip
-            if(clip!=null && clip.itemCount>0) {
-                sensitive=Build.VERSION.SDK_INT>=24 &&
-                    clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE",false)==true
-                if(!sensitive) current=clip.getItemAt(0).text?.toString().orEmpty()
+    private val adapter=object:BaseAdapter() {
+        override fun getCount()=entries.size
+        override fun getItem(position:Int)=entries[position]
+        override fun getItemId(position:Int)=position.toLong()
+        override fun getView(position:Int,convertView:View?,parent:ViewGroup):View {
+            val item=getItem(position)
+            val value=item.text
+            val row=(convertView as? LinearLayout) ?: LinearLayout(context).apply {
+                layoutParams=AbsListView.LayoutParams(-1,dp(54))
+                background=tile(prefs.color(1))
             }
-        } catch(_:SecurityException) { sensitive=true }
-        if(personal && prefs.flag("remember_clips",false) && current.isNotBlank()) save(history.add(current))
-        else drawItems()
-        scroll.scrollTo(0,0)
-    }
-    private fun drawItems() {
-        list.removeAllViews()
-        val hidden=!personal || sensitive
-        row {
-            val title=when {
-                hidden -> "内容已隐藏，点此粘贴"
-                current.isEmpty() -> "无文本预览，尝试系统粘贴"
-                else -> current.take(180)
-            }
-            addView(label(title,15,accent).apply {
-                setOnClickListener { if(current.isEmpty()) systemPaste() else paste(current) }
-            },LayoutParams(0,-1,4f))
-            if(!hidden && current.isNotBlank() && current.length<=4096 && history.items.none { it.text==current })
-                control("收藏",1.1f,true) { save(history.add(current,true)) }
-        }
-        if(!personal) return
-        val tools=LinearLayout(context).apply {
-            val enabled=prefs.flag("remember_clips",false)
-            control(if(enabled) "打开时保存 ✓" else "打开时保存",1.6f,enabled) {
-                prefs.set("remember_clips",!enabled)
-                if(!enabled) save(history.add(current)) else drawItems()
-            }
-            addView(label("${history.items.size} / 30",13).apply { gravity=Gravity.CENTER },LayoutParams(0,-1,1f))
-            control(if(confirming) "确认清空" else "清空本地",1.2f,confirming) {
-                if(confirming) save(ClipHistory()) else { confirming=true; drawItems() }
-            }
-        }
-        list.addView(tools,LayoutParams(-1,dp(39)))
-        if(history.items.isEmpty()) list.addView(label("点文本粘贴，收藏后可反复使用。仅保存在本机。",13),LayoutParams(-1,dp(48)))
-        history.items.forEach { item ->
-            row {
-                addView(label(item.text.take(180),15).apply { setOnClickListener { paste(item.text) } },LayoutParams(0,-1,4f))
-                control(if(item.pinned) "取消置顶" else "置顶",1.35f,item.pinned) {
-                    save(history.add(item.text,!item.pinned))
+            row.removeAllViews()
+            row.addView(label(value.take(180),15,if(item.pinned) accent else ink).apply {
+                setOnClickListener { paste(value) }
+            },LayoutParams(0,-1,4.6f))
+            if(phrases) {
+                if(position>0) row.control("置顶") { prefs.phrases=listOf(value)+saved; render() }
+            } else {
+                val favorite=value in saved
+                if(value.length<=4096) row.control(if(favorite) "★" else "☆",.85f,favorite) {
+                    prefs.phrases=if(favorite) saved-value else listOf(value)+saved
+                    render()
                 }
-                control("删除",.9f) { save(history.remove(item.text)) }
+                if(value.length<=4096) row.control(if(item.pinned) "取消" else "置顶",1f,item.pinned) {
+                    val history=prefs.clips
+                    if(!item.pinned && history.items.count { it.pinned }>=prefs.clipLimit) {
+                        Toast.makeText(context,"请先取消一条置顶或提高容量",Toast.LENGTH_SHORT).show()
+                    } else prefs.clips=history.add(value,!item.pinned,prefs.clipLimit)
+                    render()
+                }
             }
+            row.control("删除") {
+                if(phrases) prefs.phrases=saved-value else {
+                    prefs.clips=prefs.clips.remove(value)
+                    if(current==value) current=""
+                }
+                render()
+            }
+            return row
         }
     }
+    fun refresh(texts:List<String> = if(personal) manager.safeTextItems() else emptyList(),record:Boolean=true) {
+        current=texts.firstOrNull().orEmpty()
+        if(record && personal && (prefs.flag("auto_clips",false) || prefs.flag("remember_clips",false))) prefs.capture(texts)
+        confirming=false
+        if(!phrases) render()
+    }
+    private fun render() {
+        bar.removeAllViews()
+        tools.removeAllViews()
+        if(!personal) {
+            bar.control("系统粘贴",2f,true,systemPaste)
+            bar.control("返回",click=exit)
+            tools.addView(label("隐私输入时隐藏剪贴板和常用语。"))
+            return
+        }
+        saved=prefs.phrases
+        val history=prefs.clips.items
+        bar.control("剪贴板",1.25f,!phrases) { phrases=false; refresh() }
+        bar.control("常用语",1.25f,phrases) { phrases=true; confirming=false; render() }
+        bar.control("编辑",click=edit)
+        bar.control("管理",click=manage)
+        bar.control("返回",click=exit)
+        if(enabling && !phrases) {
+            tools.addView(label("键盘收起时也在本机保存复制文本",12),LayoutParams(0,-1,3f))
+            tools.control("开启",1f,true) {
+                prefs.set("auto_clips",true)
+                enabling=false
+                refresh()
+            }
+            tools.control("取消") { enabling=false; render() }
+            return
+        }
+        if(phrases) {
+            enabling=false
+            entries=saved.map { ClipEntry(it,false) }
+            tools.control("＋ 新建常用语",1.6f,true,newPhrase)
+            tools.control("从剪贴板添加") {
+                val value=manager.safeTextItems().firstOrNull()
+                if(value==null || value.length>4096) Toast.makeText(context,"没有可添加的短文本",Toast.LENGTH_SHORT).show()
+                else { prefs.phrases=listOf(value)+saved; render() }
+            }
+        } else {
+            val enabled=prefs.flag("auto_clips",false)
+            tools.control(if(enabled) "自动记录 ✓" else "开启自动记录",1.6f,enabled) {
+                if(enabled) prefs.set("auto_clips",false) else enabling=true
+                confirming=false
+                render()
+            }
+            tools.control("${history.size} / ${prefs.clipLimit}",1.1f,false,manage)
+            tools.control(if(current.isEmpty()) "粘贴" else "刷新") { if(current.isEmpty()) systemPaste() else refresh() }
+            tools.control(if(confirming) "确认清空" else "清空",1.15f,confirming) {
+                if(confirming) { prefs.clips=ClipHistory(); confirming=false; current="" } else confirming=true
+                render()
+            }
+            entries=if(current.isNotEmpty() && history.none { it.text==current }) listOf(ClipEntry(current,false))+history else history
+        }
+        adapter.notifyDataSetChanged()
+        list.setSelection(0)
+        empty.text=if(phrases) "点剪贴板里的 ☆，或新建一句常用语" else "点此使用系统粘贴"
+        empty.setOnClickListener { if(phrases) newPhrase() else systemPaste() }
+    }
+    private val empty=label("",14,accent).apply { gravity=Gravity.CENTER }
     init {
         orientation=VERTICAL
         background=tile(prefs.color(0))
-        val bar=LinearLayout(context).apply {
-            addView(label("剪贴板",17,accent).apply { typeface=Typeface.DEFAULT_BOLD },LayoutParams(0,-1,1.7f))
-            control("刷新") { refresh() }
-            control("编辑") { edit() }
-            control("返回",active=true) { exit() }
-        }
         addView(bar,LayoutParams(-1,dp(42)))
-        scroll.addView(list)
-        addView(scroll,LayoutParams(-1,0,1f))
-        refresh()
+        addView(tools,LayoutParams(-1,dp(36)))
+        list.adapter=adapter
+        list.divider=null
+        list.dividerHeight=dp(3)
+        addView(empty,LayoutParams(-1,0,1f))
+        list.emptyView=empty
+        addView(list,LayoutParams(-1,0,1f))
+        if(phrases) render() else refresh()
     }
 }

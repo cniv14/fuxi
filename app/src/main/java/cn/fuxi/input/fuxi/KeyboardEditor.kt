@@ -4,6 +4,11 @@ import android.app.AlertDialog
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.*
+import java.io.File
+import java.util.UUID
 import android.text.InputFilter
 import android.text.TextUtils
 import android.view.*
@@ -20,6 +25,36 @@ class KeyboardEditor : ComponentActivity() {
     private val titles by lazy { modes.associate { it.key to it.label } }
     private val saved by lazy { CustomLayout.read(prefs.string("key_layout")) }
     private var draft=CustomLayout.default
+    private var creating=false
+    private val chooseImage=registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if(uri==null) return@registerForActivityResult
+        val slot=pos
+        val target=key
+        val targetTab=tab
+        lifecycleScope.launch {
+            try {
+                val id=withContext(Dispatchers.IO) {
+                    val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                    contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it,null,options) }
+                    require(options.outWidth>0 && options.outHeight>0)
+                    options.inJustDecodeBounds=false
+                    options.inSampleSize=1
+                    while(maxOf(options.outWidth,options.outHeight)/options.inSampleSize>192)
+                        options.inSampleSize*=2
+                    val image=contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it,null,options) }
+                        ?: error("无效图片")
+                    val name=UUID.randomUUID().toString().replace("-","")
+                    val dir=File(filesDir,"key_icons").apply { mkdirs() }
+                    File(dir,"$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
+                    image.recycle()
+                    name
+                }
+                if(tab==targetTab && pos==slot && key==target) update(key.copy(image=id))
+                else message("选中的按键已改变，请重新选择图片")
+            } catch(e:CancellationException) { throw e }
+              catch(_:Exception) { message("无法读取图片，请选择其他图片") }
+        }
+    }
     private var tab=KeyboardPage.Letters
     private var pos=Position(0,0)
     private val page get()=draft[tab]
@@ -66,6 +101,7 @@ class KeyboardEditor : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)
+        creating=state?.getBoolean("creating") ?: false
         draft=state?.getString("draft")?.let(CustomLayout::read) ?: saved
         tab=KeyboardPage.entries.getOrElse(state?.getInt("tab") ?: 0) { KeyboardPage.Letters }
         if(state!=null) pos=Position(state.getInt("row"),state.getInt("column"))
@@ -79,9 +115,17 @@ class KeyboardEditor : ComponentActivity() {
             button("返回") { exitEditor() }
             cell(label("自定义键盘",19).apply { typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.CENTER },2.6f)
             button("保存",true) {
-                prefs.set("key_layout",draft.encode())
-                message("已保存，下次打开键盘时生效")
-                finish()
+                fun saveLayout() {
+                    useLayout(prefs,draft,layoutChoices(this@KeyboardEditor,prefs))
+                    message("已保存，下次打开键盘时生效")
+                    finish()
+                }
+                if(creating) input("新布局名称","",28) { raw ->
+                    val name=raw.trim()
+                    require(name.isNotEmpty() && !presets.contains(name) && name !in CustomLayout.builtIns) { "请填写未使用的名称" }
+                    presets.edit().putString(name,draft.encode()).apply()
+                    saveLayout()
+                } else saveLayout()
             }
         }
         tabs=column()
@@ -94,8 +138,16 @@ class KeyboardEditor : ComponentActivity() {
         setContentView(root)
         onBackPressedDispatcher.addCallback(this) { exitEditor() }
         render()
+        if(state==null && intent.getBooleanExtra("new_layout",false)) newLayout()
+    }
+    private fun newLayout() {
+        choose("新建布局",listOf("复制当前布局","全键盘","九宫格","精简起步 · 自己加键")) { choice ->
+            creating=true
+            loadPreset(listOf(draft,CustomLayout.default,CustomLayout.nine,CustomLayout.starter())[choice])
+        }
     }
     override fun onSaveInstanceState(outState:Bundle) {
+        outState.putBoolean("creating",creating)
         outState.putString("draft",draft.encode())
         outState.putInt("tab",tab.ordinal)
         outState.putInt("row",pos.row)
@@ -119,17 +171,22 @@ class KeyboardEditor : ComponentActivity() {
         render()
     }
     private fun update(k:Key)=applyPage(page.replace(pos,k))
-    private fun add(newRow:Boolean) {
+    private fun add(newRow:Boolean,component:Boolean=false) {
         val r=pos.row
         val row=page.rows[r]
         if(newRow && page.rows.size==7) return message("最多 7 行")
         if(!newRow && row.keys.size==14) return message("每行最多 14 个键")
-        chooseAction(0) { action ->
-            val added=if(action.startsWith("letters:")) FuxiLayout.group(action.drop(8)) else Key(action).withTap(action)
+        fun insert(added:Key) {
             if(newRow) applyPage(KeyPage(page.rows.toMutableList().apply { add(r+1,KeyRow(listOf(added))) }),Position(r+1,0))
             else applyPage(page.change(r,row.copy(keys=row.keys.toMutableList().apply { add(pos.column+1,added) })),
                 Position(r,pos.column+1))
             scroll.scrollTo(0,0)
+        }
+        if(component) {
+            val items=Bindings.components.entries.toList()
+            choose("插入组件",items.map { it.value }) { insert(Bindings.component(items[it].key)) }
+        } else chooseAction(0) { action ->
+            insert(if(action.startsWith("letters:")) FuxiLayout.group(action.drop(8)) else Key(action).withTap(action))
         }
     }
     private fun removeKey() {
@@ -207,6 +264,7 @@ class KeyboardEditor : ComponentActivity() {
             for(n in KeyboardPage.entries) button(n.title,tab==n) {
                 if(tab!=n) { tab=n; pos=Position(0,0); render(); scroll.scrollTo(0,0) }
             }
+            button("新建") { newLayout() }
             button("预设") { presetMenu() }
             button("撤销") {
                 val last=undo.removeLastOrNull() ?: return@button message("还没有修改")
@@ -224,6 +282,7 @@ class KeyboardEditor : ComponentActivity() {
                 cell(label("点选按键，拖动自动对齐",13).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },1.5f)
             }
             line {
+                button("＋ 组件") { add(false,true) }
                 button("＋ 按键") { add(false) }
                 button("＋ 新行") { add(true) }
                 button("删除键") { removeKey() }
@@ -247,6 +306,36 @@ class KeyboardEditor : ComponentActivity() {
                 button("整行上移") { moveRow(-1) }
                 button("整行下移") { moveRow(1) }
             }
+            fun sizeSlider(title:String,value:Float,min:Float,limit:Float,change:(Float)->KeyPage) {
+                val caption=label("$title   $value",13,accent)
+                line {
+                    cell(caption)
+                    cell(SeekBar(this@KeyboardEditor).apply {
+                        max=((limit-min)*4).toInt()
+                        progress=((value-min)*4).toInt()
+                        setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                            override fun onStartTrackingTouch(bar:SeekBar) {}
+                            override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean) {
+                                if(!user) return
+                                val v=min+n/4f
+                                caption.text="$title   $v"
+                                preview.sizing=change(v)
+                                preview.invalidate()
+                            }
+                            override fun onStopTrackingTouch(bar:SeekBar) {
+                                preview.sizing=null
+                                applyPage(change(min+bar.progress/4f))
+                            }
+                        })
+                    },2.2f)
+                }
+            }
+            sizeSlider("键宽",key.width,.5f,8f) { page.replace(pos,key.copy(width=it)) }
+            sizeSlider("行高",row.weight,.5f,3f) { page.change(pos.row,row.copy(weight=it)) }
+            if(key.main !in listOf("Spacer","Stick","Trackpad")) line {
+                button(if(key.image.isEmpty()) "选择图片图标" else "更换图片图标") { chooseImage.launch("image/*") }
+                if(key.image.isNotEmpty()) button("移除图标") { update(key.copy(image="")) }
+            }
             fun option(title:String,value:String,click:()->Unit) {
                 line {
                     background=tile(Color.WHITE)
@@ -256,6 +345,15 @@ class KeyboardEditor : ComponentActivity() {
                     addView(label("  ›",19,accent))
                     setOnClickListener { click() }
                 }
+            }
+            if(key.main in listOf("Stick","Trackpad","Spacer")) {
+                val description=when(key.main) {
+                    "Stick" -> "拖动摇杆移动光标，按住会连续移动。"
+                    "Trackpad" -> "在触控板上滑动，按距离移动光标。"
+                    else -> "留白只占布局空间，不响应按键。"
+                }
+                line { cell(label(description,13,accent)) }
+                return@with
             }
             option("键帽文字",key.caption.ifEmpty { "自动" }) {
                 input("键帽文字 · 留空自动显示",key.caption,16) { update(key.copy(caption=it)) }
@@ -314,9 +412,7 @@ class KeyboardEditor : ComponentActivity() {
                     button("＋") { change((current+.25f).coerceAtMost(hi)) }
                 }
             }
-            stepper("按键宽度",key.width,.5f,8f) { update(key.copy(width=it)) }
             stepper("键前留白",key.before,0f,4f) { update(key.copy(before=it)) }
-            stepper("本行高度",row.weight,.5f,3f) { applyPage(page.change(pos.row,row.copy(weight=it))) }
             stepper("整行两侧留白",row.inset,0f,3f) { applyPage(page.change(pos.row,row.copy(inset=it))) }
             line {
                 button("恢复本页默认布局") {
@@ -405,18 +501,18 @@ class KeyboardEditor : ComponentActivity() {
             val face=Bindings.face(binding,titles)
             return if(binding.length==1) prefs.typingMode.key(face,tab==KeyboardPage.Numbers) else face
         }
+        var sizing:KeyPage?=null
         private var from:Position?=null
         private var target:Position?=null
         private var x0=0f
         private var y0=0f
         private val slop=ViewConfiguration.get(context).scaledTouchSlop
         init {
-            background=GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xff345386.toInt(),0xff22284d.toInt(),0xff443758.toInt())).apply { cornerRadius=dp(14).toFloat() }
+            background=painter.skin.backdrop().apply { cornerRadius=dp(14).toFloat() }
             contentDescription="键盘预览，点按选键，拖动换位"
         }
         private fun candidate():Pair<KeyPage,Position> {
-            val start=from ?: return page to pos
+            val start=from ?: return (sizing ?: page) to pos
             return page.move(start,target ?: start)
         }
         override fun onDraw(canvas:Canvas) {

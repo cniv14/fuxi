@@ -59,7 +59,7 @@ class ControlCenter : ComponentActivity() {
         val state=savedInstanceState
         super.onCreate(state)
         page=state?.getInt("page") ?: if(intent.getIntExtra("page",-1)==-1 && !p.flag("guide_v4",false)) 8
-            else intent.getIntExtra("page",-1).coerceIn(-1,7)
+            else intent.getIntExtra("page",-1).coerceIn(-1,15)
         action=state?.getString("action") ?: ""
         token=state?.getString("importId") ?: ""
         if(token.isNotEmpty()) {
@@ -79,6 +79,7 @@ class ControlCenter : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this) { when(page) { -1 -> finish(); 8 -> closeGuide(); in 9..12 -> go(page-1); else -> go(-1) } }
         show()
+        if(state==null && page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
     override fun onResume() {
         super.onResume()
@@ -86,7 +87,8 @@ class ControlCenter : ComponentActivity() {
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
-        go(intent.getIntExtra("page",-1).coerceIn(-1,7))
+        go(intent.getIntExtra("page",-1).coerceIn(-1,15))
+        if(page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
     override fun onSaveInstanceState(outState:Bundle) {
         val state=outState
@@ -208,6 +210,7 @@ class ControlCenter : ComponentActivity() {
         }
         when(page) {
             0,1 -> appearance()
+            15 -> clipboardSettings()
             14 -> {
                 body.line(0) {
                     put(chip(" ‹ 返回 ") { go(-1) })
@@ -253,6 +256,7 @@ class ControlCenter : ComponentActivity() {
         card {
             item("候选设置","分词手势 · 候选轮盘 · 飞字与光波 · 单双列") { go(13) }
             item("云端候选",if(p.flag("cloud_on",false)) "已启用 · "+p.string("cloud_model") else "默认关闭 · 千问、DeepSeek、OpenAI 及自定义接口") { go(14) }
+            item("剪贴板与常用语","自动记录 · 最多 ${p.clipLimit} 条 · 编辑常用语") { go(15) }
             item("自定义键盘","字母页、数字页和编辑页 · 拖动对齐 · 保存预设") { openEditor() }
             item("使用引导","启用、选方案、试打、手势和键盘预设") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
@@ -265,7 +269,7 @@ class ControlCenter : ComponentActivity() {
             }
         }
         val network=if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
-        body.put(label("伏羲输入法   0.2.0-alpha.8   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
+        body.put(label("伏羲输入法   0.2.0-alpha.9   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private var token=""
@@ -447,12 +451,14 @@ class ControlCenter : ComponentActivity() {
                 note("上下左右快滑松手直选，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
                 fun adjust(title:String,key:String,range:IntRange,initial:Int) =
                     slider(title,key,range.first,range.last,initial)
+                slider("轮盘动作距离（%）","wheel_travel",20,100,100)
+                note("设为 30% 时，手指滑过三成距离即可选中对应项。贴近边缘时会自动展开扇形。")
                 adjust("轮盘大小（%）","wheel_scale",WheelSettings.scale,100)
                 adjust("水平偏移（dp）","wheel_dx",WheelSettings.horizontal,0)
                 adjust("垂直偏移（dp）","wheel_dy",WheelSettings.vertical,0)
                 note("负值向左或向上，正值向右或向下。长按上方预览中的候选可试用轮盘，不改变词频。")
-                button("恢复轮盘大小和位置") {
-                    p.store.edit().remove("wheel_scale").remove("wheel_dx").remove("wheel_dy").apply()
+                button("恢复轮盘默认设置") {
+                    p.store.edit().remove("wheel_travel").remove("wheel_scale").remove("wheel_dx").remove("wheel_dy").apply()
                     show()
                 }
                 note("沿圆环拖到目标后松开，移回中心取消。忘记会清除本地学习和优先级，内置词仍可出现。")
@@ -475,7 +481,7 @@ class ControlCenter : ComponentActivity() {
                     toggle("在键盘上方悬浮显示分段编码","floating_code",true,true)
                     toggle("显示候选编码提示","show_tips",true,true)
                 }
-                slider("每页候选数","menu_rows",3,12,7)
+                slider("自定义翻页键步长","menu_rows",3,12,7)
                 slider("上边距（dp）","candidate_top",0,16,p.number("candidate_inset",2))
                 slider("下边距（dp）","candidate_bottom",0,16,p.number("candidate_inset",2))
                 slider("词组间距","gap",0,60,4)
@@ -520,7 +526,7 @@ class ControlCenter : ComponentActivity() {
                 }
             }
             card("布局") {
-                slider("每页候选数","menu_rows",3,12,7)
+                slider("自定义翻页键步长","menu_rows",3,12,7)
                 item("候选设置","切换单双列和调整候选边距") { go(13) }
                 slider("键盘上边距（dp）","keyboard_top",0,40,2)
                 slider("键盘下边距（dp）","keyboard_bottom",0,60,3)
@@ -728,6 +734,79 @@ class ControlCenter : ComponentActivity() {
         }
     }
 
+    private fun clipboardSettings() {
+        body.line(0) {
+            put(chip(" ‹ 返回 ") { go(-1) })
+            put(label("剪贴板与常用语",21,ink,true),12,1f)
+        }
+        card("剪贴板历史") {
+            toggle("自动记录复制的文本","auto_clips",false,true)
+            note("开启后，伏羲作为默认输入法且服务运行时会将复制的文本保存在本机，即使键盘已收起。跳过敏感标记、隐私输入和超过 4096 个字符的文本。")
+            if(!p.flag("auto_clips",false)) toggle("仅打开剪贴板时保存","remember_clips",false)
+            item("历史上限","${p.clipLimit} 条 · 点此调整（1 至 300）") {
+                val field=EditText(this@ControlCenter).apply {
+                    inputType=android.text.InputType.TYPE_CLASS_NUMBER
+                    setText(p.clipLimit.toString())
+                    selectAll()
+                }
+                AlertDialog.Builder(this@ControlCenter).setTitle("历史条数（1 至 300）").setView(field)
+                    .setNegativeButton("取消",null).setPositiveButton("保存") { _,_ ->
+                        val n=field.text.toString().toIntOrNull()
+                        if(n==null || n !in 1..300) toast("请输入 1 至 300 的整数")
+                        else {
+                            fun applyLimit() {
+                                val kept=ClipHistory(p.clips.items.take(n))
+                                p.set("clip_limit",n)
+                                p.clips=kept
+                                show()
+                            }
+                            if(n<p.clips.items.size) confirm("只保留前 $n 条记录，超出的记录将删除，置顶优先保留。常用语不受影响。") { applyLimit() }
+                            else applyLimit()
+                        }
+                    }.show()
+            }
+            button("清空本机历史",red=true) { confirm("清空本机剪贴板历史？系统剪贴板和常用语将保留。") {
+                p.clips=ClipHistory()
+                show()
+            } }
+        }
+        card("常用语") {
+            button("＋ 新建常用语",true) { editPhrase(null) }
+            note("点工具栏第 4 个图标打开剪贴板，长按直达常用语。☆ 可将剪贴内容加入常用语。")
+            for(value in p.phrases) line {
+                put(label(value,15).apply {
+                    maxLines=2
+                    ellipsize=android.text.TextUtils.TruncateAt.END
+                    setOnClickListener { editPhrase(value) }
+                },0,1f)
+                put(chip("编辑") { editPhrase(value) },6)
+                put(chip("删除",red=true) { confirm("删除这条常用语？") { p.phrases=p.phrases-value; show() } },5)
+            }
+        }
+    }
+
+    private fun editPhrase(old:String?) {
+        val field=EditText(this).apply {
+            hint="输入常用语"
+            setText(old.orEmpty())
+            minLines=2
+            maxLines=6
+            imeOptions=imeOptions or 0x1000000
+            filters=arrayOf(android.text.InputFilter.LengthFilter(4096))
+        }
+        val dialog=AlertDialog.Builder(this).setTitle(if(old==null) "新建常用语" else "编辑常用语")
+            .setView(field).setNegativeButton("取消",null).setPositiveButton("保存",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val value=field.text.toString()
+            if(value.isBlank()) { field.error="请填写内容"; return@setOnClickListener }
+            val entries=p.phrases
+            if(value!=old && value in entries) { field.error="已存在相同内容"; return@setOnClickListener }
+            p.phrases=if(old==null) listOf(value)+entries else entries.map { if(it==old) value else it }
+            dialog.dismiss()
+            show()
+        }
+    }
+
     private fun openEditor() = startActivity(Intent(this,KeyboardEditor::class.java))
 
     private fun closeGuide() {
@@ -792,7 +871,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("候选跟随末词。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「候选设置」切换单双列和动效。")
+                    note("候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「候选设置」切换单双列和动效。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })

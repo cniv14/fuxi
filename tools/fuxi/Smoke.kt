@@ -66,14 +66,6 @@ fun main(args: Array<String>) = runBlocking {
     check(Priorities(mapOf(hello to -1)).apply(options).text==secondChoice.text)
     check(Priorities(mapOf(secondChoice to 100)).apply(options).text==secondChoice.text)
     check(nextPriority(1,WordAction.Forget)==0 && nextPriority(3,WordAction.Lower)==2)
-    check(wheelSector(0f,-75f,100f,4)==0 && wheelSector(75f,0f,100f,4)==1)
-    check(wheelSector(-75f,0f,100f,4)==3 && wheelSector(0f,20f,100f,4)==-1)
-    check(wheelSector(0f,160f,100f,4)==-1)
-    check(wheelBounds(200f,400f,6,1f,100,0,0,0,24,400,780)==WheelBounds(99,299,202))
-    check(wheelBounds(200f,400f,6,1f,100,-20,60,0,24,400,780)==WheelBounds(79,359,202))
-    check(wheelBounds(5f,775f,9,1f,150,-30,40,10,24,390,780)==WheelBounds(10,441,339))
-    check(wheelBounds(590f,1f,9,2f,150,0,0,0,30,600,430)==WheelBounds(200,30,400))
-    check(wheelBounds(200f,200f,6,2f,70,0,0,0,0,600,600).size==283)
     check(CloudProtocol.eligible("nihao",true,true,false))
     check(!CloudProtocol.eligible("nihao",true,false,false) && !CloudProtocol.eligible("nihao",true,true,true))
     check(!CloudProtocol.eligible("nihao",false,true,false) && !CloudProtocol.eligible("a123b",true,true,false))
@@ -167,6 +159,25 @@ fun main(args: Array<String>) = runBlocking {
     check(withLegends.letters[top].swipe(0f,-30f,1f)=="1" && withLegends.letters[top].swipe(0f,30f,1f)=="!")
     check(CustomLayout.read(org.json.JSONObject(layout.encode()).put("version",4).toString())==layout)
     check(withLegends.letters.usageKind(KeyboardPage.Letters)==letters.usageKind(KeyboardPage.Letters))
+    for(n in 4..16) for(x in listOf(5f,200f,395f)) for(y in listOf(28f,400f,775f)) {
+        val fan=wheelFan(x,y,1f,100,0,0,0,24,400,780,wheelAngles(n),3)
+        check(fan.cx==x && fan.cy==y && fan.tones.size==4)
+        check((fan.sweep==360f)==(x==200f && y==400f))
+        check(fan.hit(0f,.1f)==-1 && fan.hit(0f,1.8f)==-1)
+        for((i,slice) in fan.slices.withIndex()) {
+            check(fan.hit(slice.angle,slice.middle)==i) { "$i $slice $fan" }
+            val travel=slice.middle*fan.radius*.30f
+            check(fan.hit(slice.angle,travel/(fan.radius*wheelTravel(30)))==i)
+        }
+        for(slice in fan.slices+fan.tones) {
+            val rad=Math.toRadians(slice.angle.toDouble())
+            val px=x+kotlin.math.sin(rad)*slice.outer*fan.radius
+            val py=y-kotlin.math.cos(rad)*slice.outer*fan.radius
+            check(px in 0.0..400.0 && py in 24.0..780.0)
+        }
+        fan.tones.forEachIndexed { i,t -> check(fan.tones.indexOfFirst { it.contains(t.angle) }==i) }
+    }
+    println("Finger-centered wheel, edges, corners, tone sectors and 30% gesture gain OK")
     for(n in 4..16) {
         val positions=wheelAngles(n)
         check(positions.size==n && positions.distinct().size==n && positions.all { it>=0 && it<360 })
@@ -175,8 +186,6 @@ fun main(args: Array<String>) = runBlocking {
     check(swipeDirection(0f,-18f,1f,5,5)==0 && swipeDirection(18f,0f,1f,5,5)==1)
     check(swipeDirection(0f,18f,1f,5,5)==2 && swipeDirection(-18f,0f,1f,5,5)==3)
     check(swipeDirection(2f,2f,1f,5,5)==-1)
-    check(listOf(337.5f,22.5f,67.5f,112.5f).map { toneSector(it,45f) }==listOf(0,1,2,3))
-    check(toneSector(180f,45f)==-1)
     for(mode in listOf(TypingMode(),TypingMode(true),TypingMode(false,true),TypingMode(true,false))) {
         val alphabet=FuxiLayout.rows.flatten().filter { it.main.length==1 && it.main[0] in 'a'..'z' }
         val greek=mutableSetOf<Char>()
@@ -345,12 +354,28 @@ fun main(args: Array<String>) = runBlocking {
     val changed=altered.replace(KeyboardPage.Edit,altered.edit.replace(top,Key("Clipboard")))
     check(changed.letters==altered.letters && changed.numbers==altered.numbers && changed.edit!=altered.edit)
     check(CustomLayout.read(changed.encode())==changed)
-    check(layout.edit.rows.flatMap { it.keys }.map { it.main }.containsAll(listOf("Clipboard","Copy","ABC","Left","Right","Up","Down")))
+    check(layout.edit.rows.flatMap { it.keys }.map { it.main }.containsAll(listOf("Clipboard","Copy","ABC","Stick")))
+    check(layout.edit.rows.flatMap { it.keys }.none { it.main in listOf("Left","Right","Up","Down") })
+    check(stickDirection(2f,-3f,6f)==null && stickDirection(12f,-8f,6f)==Direction.Right)
+    check(stickDirection(-10f,-12f,6f)==Direction.Up && stickDirection(-15f,1f,6f)==Direction.Left)
+    check(stickDirection(1f,11f,6f)==Direction.Down)
+    val pictured=customKey.copy(image="0".repeat(32))
+    val art=layout.copy(letters=letters.replace(top,pictured))
+    check(CustomLayout.read(art.encode())==art)
+    val oldPad=layout.copy(numbers=KeyPage(FuxiLayout.previousNumbers.map { KeyRow(it) }))
+    check(CustomLayout.read(org.json.JSONObject(oldPad.encode()).put("version",5).toString())==layout)
+    check(CustomLayout.read(org.json.JSONObject(art.encode()).put("version",5).toString())==art)
+    check(CustomLayout.read(CustomLayout.starter().encode())==CustomLayout.starter())
     var clips=ClipHistory().add("置顶",true)
     for(i in 0..35) clips=clips.add("保存 $i")
     check(clips.items.size==30 && clips.items.first().pinned)
     check(clips.add("保存 35")==clips && clips.add("字".repeat(4097))==clips)
     check(ClipHistory.read(clips.encode())==clips)
+    val clipBatch=ClipHistory().add("常驻",true).capture(listOf("甲","乙","乙",""),5).capture(listOf("丙","丁"),5)
+    check(clipBatch.items.map { it.text }==listOf("常驻","丙","丁","甲","乙"))
+    check(clipBatch.capture(listOf("乙"),3).items.map { it.text }==listOf("常驻","乙","丙"))
+    check(clipBatch.capture(listOf("甲"),1).items.single().pinned)
+    check(ClipHistory().capture((1..350).map { it.toString() },300).items.size==300)
     check(clips.remove("置顶").items.none { it.pinned })
     val entry=TypingEntry(300L,"conversion",TypingMode(false,true),"Pinyin","你好","nihao",pair,pair,142L,11L,2,true)
     val json=org.json.JSONObject(entry.line())
@@ -396,12 +421,22 @@ fun main(args: Array<String>) = runBlocking {
     check(all.getValue("123").swipe(2f, -36f, 2f) == "Tab")
     val directions = mutableListOf<Direction>()
     val drag = CursorDrag(10f)
-    drag.move(8f, 3f, directions::add)
+    drag.move(5f,3f,0,directions::add)
     check(!drag.moved)
-    for ((x,y) in listOf(22 to 0, 20 to 11, 8 to 11, 8 to 0))
-        drag.move(x.toFloat(), y.toFloat(), directions::add)
-    check(drag.moved && directions == listOf(Direction.Right, Direction.Right, Direction.Down,
-        Direction.Left, Direction.Up))
+    drag.move(9f,0f,10,directions::add)
+    drag.move(31f,0f,20,directions::add)
+    drag.move(31f,0f,100,directions::add)
+    check(directions==listOf(Direction.Right))
+    drag.move(52f,0f,120,directions::add)
+    drag.move(52f,11f,150,directions::add)
+    drag.move(30f,11f,190,directions::add)
+    drag.move(30f,0f,210,directions::add)
+    check(drag.moved && directions==listOf(Direction.Right,Direction.Right,Direction.Down,Direction.Left,Direction.Up))
+    val flick=CursorDrag(14f)
+    val steps=mutableListOf<Direction>()
+    flick.move(-68f,0f,0,steps::add)
+    flick.move(-68f,0f,72,steps::add)
+    check(steps==listOf(Direction.Left))
     check(FuxiLayout.rows.map { it.size } == listOf(10, 9, 9, 5))
     val data = java.io.ByteArrayOutputStream()
     for (i in 0..1) {

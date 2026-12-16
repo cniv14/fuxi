@@ -7,7 +7,7 @@ internal data class Key(
     val width: Float = 1f, val more: String = "",
     val caption:String = "", val hold:String = "", val before:Float=0f,
     // null follows the action, empty hides the legend.
-    val upperCaption:String?=null, val lowerCaption:String?=null
+    val upperCaption:String?=null, val lowerCaption:String?=null, val image:String=""
 ) {
     val holdAction get()=if(main==" " && hold.isEmpty() && more.isEmpty()) "language" else hold
     val cursor get()=main==" " && up=="↑" && down=="↓"
@@ -63,16 +63,31 @@ internal object FuxiLayout {
 
     private fun numberRow(left:Key,digits:String,right:Key)=
         listOf(left)+digits.map { Key(it.toString(),width=1.4f) }+right
-    val numbers=listOf(
+    val previousNumbers=listOf(
         numberRow(Key("+","%","="),"123",Key("⌫","Esc")),
         numberRow(Key("-","×","÷"),"456",Key("符号")),
         numberRow(Key("/",":","@"),"789",Key(" ","↑","↓",caption="空格")),
         listOf(Key("ABC"),Key("*",width=1.4f),Key("0",width=1.4f),
             Key(".",",","?",1.4f),Key("↵"))
     )
+    // Three equal digit columns flanked by arithmetic and editing controls.
+    val numbers=listOf(
+        numberRow(Key("+","%","="),"123",Key("⌫","Esc")),
+        numberRow(Key("-","(",")"),"456",Key("符号","Clipboard","Phrases")),
+        numberRow(Key("*",caption="×",up="^",down="#"),"789",Key(" ","↑","↓",caption="空格")),
+        listOf(Key("/",caption="÷",up=":",down=";"),Key("ABC",width=1.4f),
+            Key("0",width=1.4f),Key(".",",","?",1.4f),Key("↵"))
+    )
+
 }
 
 internal enum class Direction { Left, Right, Up, Down }
+
+internal fun stickDirection(dx:Float,dy:Float,deadZone:Float):Direction? = when {
+    maxOf(abs(dx),abs(dy))<deadZone -> null
+    abs(dx)>abs(dy) -> if(dx<0) Direction.Left else Direction.Right
+    else -> if(dy<0) Direction.Up else Direction.Down
+}
 
 // Track displacement since the last step, discarding minor perpendicular jitter.
 // Once a drag has started it must never turn back into a space on release.
@@ -82,22 +97,27 @@ internal class CursorDrag(private val step: Float) {
     var moved = false
         private set
 
-    fun move(dx: Float, dy: Float, send: (Direction) -> Unit) {
+    private var lastHorizontal:Long?=null
+    fun move(dx:Float,dy:Float,timeMs:Long,send:(Direction)->Unit) {
         val horizontal = abs(dx - x) >= abs(dy - y)
         val delta = if (horizontal) dx - x else dy - y
-        val count = (abs(delta) / step).toInt()
-        if (count == 0) return
-        moved = true
-        val distance = if (delta > 0) step * count else -step * count
-        val direction = if (horizontal) {
-            x += distance
-            y = dy
-            if (delta > 0) Direction.Right else Direction.Left
+        if(horizontal) {
+            // First notch is light. Discard excess travel instead of queuing a jump on UP.
+            val last=lastHorizontal
+            if(abs(delta)<step*(if(last==null) .8f else 1.85f)) return
+            x=dx
+            y=dy
+            if(last!=null && timeMs-last<55) return
+            lastHorizontal=timeMs
+            moved=true
+            send(if(delta>0) Direction.Right else Direction.Left)
         } else {
-            y += distance
-            x = dx
-            if (delta > 0) Direction.Down else Direction.Up
+            val count=(abs(delta)/step).toInt()
+            if(count==0) return
+            moved=true
+            x=dx
+            y+=if(delta>0) step*count else -step*count
+            repeat(count.coerceAtMost(16)) { send(if(delta>0) Direction.Down else Direction.Up) }
         }
-        repeat(count.coerceAtMost(16)) { send(direction) }
     }
 }

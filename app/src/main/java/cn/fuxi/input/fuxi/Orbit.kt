@@ -25,53 +25,51 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         animationStyle=0
         inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
     }
-    private val paddingFactor=if(toneIndex>=0) 1.46f else 1f
-    private val centers=angles ?: List(labels.size) { it*360f/labels.size }
-    private val arcs=centers.map { angle ->
-        val before=centers.minOf { if(it==angle) 360f else (angle-it+360f)%360f }/2f
-        val after=centers.minOf { if(it==angle) 360f else (it-angle+360f)%360f }/2f
-        before to after
-    }
+    private val travelScale=wheelTravel(prefs.number("wheel_travel",100))
+    private lateinit var fan:WheelFan
+    private var originX=0f
+    private var originY=0f
     private var toneOpen=false
     private var tone=-1
     private var quick=false
     private var openedAt=0L
     private var active=-1
-    private val point=IntArray(2)
     private val touch=FloatArray(2)
-    private var dragged=false
-    private val animated=prefs.flag("glow",false)
     fun open(x:Float,y:Float,initial:Int = -1):Boolean {
         if(!anchor.isAttachedToWindow || labels.isEmpty()) return false
-        openedAt=SystemClock.uptimeMillis()
-        active=initial
-        quick=initial>=0
+        val point=IntArray(2)
         anchor.getLocationOnScreen(point)
         touch[0]=point[0]+x
         touch[1]=point[1]+y
         val frame=Rect()
         anchor.getWindowVisibleDisplayFrame(frame)
-        val bounds=wheelBounds(touch[0],touch[1],labels.size,d,prefs.number("wheel_scale",100),
-            prefs.number("wheel_dx",0),prefs.number("wheel_dy",0),frame.left,frame.top,frame.right,frame.bottom,paddingFactor)
-        if(bounds.size<=0) return false
-        popup.width=bounds.size
-        popup.height=bounds.size
-        // Drop-down positioning can flip above its anchor near the keyboard's bottom row.
-        var left=bounds.left
-        var top=bounds.top
+        if(frame.isEmpty) return false
+        val centers=angles ?: List(labels.size) { it*360f/labels.size }
+        fan=wheelFan(touch[0],touch[1],d,prefs.number("wheel_scale",100),prefs.number("wheel_dx",0),
+            prefs.number("wheel_dy",0),frame.left,frame.top,frame.right,frame.bottom,centers,toneIndex)
+        val extent=fan.radius*(if(toneIndex>=0) 1.46f else 1f)
+        var left=max(frame.left,floor(fan.cx-extent).toInt())
+        var top=max(frame.top,floor(fan.cy-extent).toInt())
+        originX=fan.cx-left
+        originY=fan.cy-top
+        popup.width=min(frame.right,ceil(fan.cx+extent).toInt())-left
+        popup.height=min(frame.bottom,ceil(fan.cy+extent).toInt())-top
         if(Build.VERSION.SDK_INT<29) {
             val local=IntArray(2)
             anchor.getLocationInWindow(local)
             left+=local[0]-point[0]
             top+=local[1]-point[1]
         }
-        try {
-            popup.showAtLocation(anchor,Gravity.LEFT or Gravity.TOP,left,top)
-        } catch(_:WindowManager.BadTokenException) { return false }
+        openedAt=SystemClock.uptimeMillis()
+        active=initial
+        quick=initial>=0
+        try { popup.showAtLocation(anchor,Gravity.LEFT or Gravity.TOP,left,top) }
+        catch(_:WindowManager.BadTokenException) { return false }
         if(prefs.flag("haptics")) anchor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        if(animated) {
-            scaleX=.74f; scaleY=.74f; alpha=.1f
-            animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(130).start()
+        if(prefs.flag("glow",false)) {
+            pivotX=originX; pivotY=originY
+            scaleX=.82f; scaleY=.82f; alpha=.1f
+            animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(115).start()
         }
         return true
     }
@@ -80,43 +78,29 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         val dx=event.rawX-touch[0]
         val dy=event.rawY-touch[1]
         val travel=hypot(dx,dy)
-        if(quick && travel<4*d) {
+        if(travel<max(3*d,6*d*travelScale)) {
             quick=false
-            select(-1)
-            return
-        }
-        if(quick && (width==0 || event.eventTime-openedAt<100 || travel<width*.215f/paddingFactor)) {
-            val side=if(abs(dx)>abs(dy)) (if(dx>0) 1 else 3) else (if(dy<0) 0 else 2)
-            select(side)
-            return
-        }
-        quick=false
-        if(width==0) return
-        if(travel>minOf(12*d,width*.13f)) dragged=true
-        getLocationOnScreen(point)
-        val half=width*scaleX/2f
-        val x=event.rawX-point[0]-half
-        val y=event.rawY-point[1]-half
-        val radius=half/paddingFactor
-        val fraction=hypot(x,y)/radius
-        val angle=wheelAngle(x,y)
-        if(!dragged || fraction<.39f) {
             toneOpen=false
             select(-1)
             return
         }
-        if(angles==null) {
-            select(wheelSector(x,y,radius,labels.size))
+        val x=event.rawX-fan.cx
+        val y=event.rawY-fan.cy
+        val fraction=hypot(x,y)/(fan.radius*travelScale)
+        if(quick && (event.eventTime-openedAt<85 || travel<fan.radius*.41f*travelScale)) {
+            select(if(abs(dx)>abs(dy)) (if(dx>0) 1 else 3) else (if(dy<0) 0 else 2))
             return
         }
-        val nearest=angles.indices.minBy { abs(angleDelta(angle,angles[it])) }
-        if(toneIndex>=0 && nearest==toneIndex && fraction<=1.55f) toneOpen=true
+        quick=false
+        val angle=wheelAngle(x,y)
+        val slot=fan.hit(angle,fraction)
+        if(toneIndex>=0 && slot==toneIndex) toneOpen=true
         if(toneOpen && fraction>=1f) {
-            val index=if(fraction<=1.70f) toneSector(angle,angles[toneIndex]) else -1
-            select(if(index<0) -1 else toneIndex,index)
+            val mark=if(fraction>1.75f) -1 else fan.tones.indexOfFirst { it.contains(angle) }
+            select(if(mark<0) -1 else toneIndex,mark)
         } else {
-            toneOpen=nearest==toneIndex
-            select(if(fraction<=1.45f) nearest else -1)
+            toneOpen=slot>=0 && slot==toneIndex
+            select(slot)
         }
     }
     private fun description():String=when {
@@ -139,58 +123,47 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         if(accept && result>=0 && result!=toneIndex) choose(result)
     }
     override fun onDraw(canvas:Canvas) {
-        val r=width/2f/paddingFactor
-        canvas.translate(width/2f,height/2f)
-        paint.color=0xe9122035.toInt()
-        canvas.drawCircle(0f,0f,r-2*d,paint)
-        val path=RectF(-r*.72f,-r*.72f,r*.72f,r*.72f)
-        for((i,title) in labels.withIndex()) {
-            val angle=centers[i]-90f
-            val (before,after)=arcs[i]
-            val selected=i==active
+        val r=fan.radius
+        canvas.translate(originX,originY)
+        paint.color=0xf0152036.toInt()
+        canvas.drawArc(RectF(-r,-r,r,r),fan.start-90f,fan.sweep,true,paint)
+        fun slice(s:WheelSlice,title:String,selected:Boolean) {
+            val offset=s.middle*r
             paint.style=Paint.Style.STROKE
-            paint.strokeWidth=r*(if(selected) .48f else .41f)
+            paint.strokeWidth=(s.outer-s.inner)*r
             paint.color=when {
-                selected && title=="忘记" -> 0xffbe4457.toInt()
-                selected -> 0xff087e82.toInt()
-                else -> 0xff2a4059.toInt()
+                selected && title=="忘记" -> 0xffc04458.toInt()
+                selected -> 0xff047e88.toInt()
+                s.inner>=1f -> 0xff324c73.toInt()
+                else -> 0xff2b405c.toInt()
             }
-            canvas.drawArc(path,angle-before+1.3f,before+after-2.6f,false,paint)
+            val gap=min(1.2f,s.width*.065f)
+            canvas.drawArc(RectF(-offset,-offset,offset,offset),s.start-90f+gap,s.width-2*gap,false,paint)
             paint.style=Paint.Style.FILL
-            paint.color=if(selected) 0xffffffff.toInt() else 0xffd3e5f8.toInt()
-            val radians=angle*PI/180
-            paint.textSize=r*if(title.length==1) .21f else .15f
+            paint.color=if(selected) Color.WHITE else 0xffe3f1ff.toInt()
+            val a=(s.angle-90f)*PI/180
+            paint.textSize=r*(if(title.length==1) .213f else .15f)
+            val limit=min((s.outer-s.inner)*r*.94f,offset*s.width*.014f)
             val span=paint.measureText(title)
-            val limit=r*minOf(.36f,(before+after)*.011f)
             if(span>limit) paint.textSize*=limit/span
-            val x=cos(radians).toFloat()*r*.72f
-            val y=sin(radians).toFloat()*r*.72f
-            canvas.drawText(title,x,y-(paint.ascent()+paint.descent())/2,paint)
+            canvas.drawText(title,cos(a).toFloat()*offset,sin(a).toFloat()*offset-(paint.ascent()+paint.descent())/2,paint)
         }
-        if(toneOpen) {
-            val outside=RectF(-1.22f*r,-1.22f*r,1.22f*r,1.22f*r)
-            for((i,letter) in tones.withIndex()) {
-                val start=centers[toneIndex]-180f+i*45f
-                paint.style=Paint.Style.STROKE
-                paint.strokeWidth=r*.40f
-                paint.color=if(tone==i) 0xff087e82.toInt() else 0xff192f4b.toInt()
-                canvas.drawArc(outside,start+1,43f,false,paint)
-                paint.style=Paint.Style.FILL
-                paint.color=Color.WHITE
-                paint.textSize=.24f*r
-                val a=(start+22.5f)*PI/180
-                canvas.drawText(letter.toString(),cos(a).toFloat()*r*1.22f,
-                    sin(a).toFloat()*r*1.22f-(paint.ascent()+paint.descent())/2,paint)
-            }
-        }
-        paint.color=0xff92eddf.toInt()
+        for((i,s) in fan.slices.withIndex()) slice(s,labels[i],active==i)
+        if(toneOpen) for((i,s) in fan.tones.withIndex()) slice(s,tones[i].toString(),tone==i)
         val lines=description().split('\n')
+        val half=minOf(r*.34f,width*.45f)
+        val h=minOf(if(lines.size>1) r*.17f else r*.11f,height*.45f)
+        val cx=originX.coerceIn(half,width-half)-originX
+        val cy=originY.coerceIn(h,height-h)-originY
+        paint.color=0xf6122034.toInt()
+        canvas.drawRoundRect(cx-half,cy-h,cx+half,cy+h,h*.6f,h*.6f,paint)
+        paint.color=0xff92eddf.toInt()
         for((index,line) in lines.withIndex()) {
-            paint.textSize=.145f*r
+            paint.textSize=.138f*r
             val length=paint.measureText(line)
-            if(length>r*.84f) paint.textSize*=r*.84f/length
-            val y=(index-(lines.size-1)*.5f)*r*.20f
-            canvas.drawText(line,0f,y-(paint.ascent()+paint.descent())/2,paint)
+            if(length>half*1.9f) paint.textSize*=half*1.9f/length
+            val y=cy+(index-(lines.size-1)*.5f)*r*.155f
+            canvas.drawText(line,cx,y-(paint.ascent()+paint.descent())/2,paint)
         }
     }
 }

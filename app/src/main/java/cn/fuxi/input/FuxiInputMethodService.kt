@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 package cn.fuxi.input
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -14,6 +15,22 @@ import kotlinx.coroutines.*
 class FuxiInputMethodService : LifecycleInputMethodService() {
     private var board: FuxiKeyboard? = null
     private var unload: Job? = null
+    private val prefs by lazy { FuxiPrefs(this) }
+    private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
+    private val clipChanged=ClipboardManager.OnPrimaryClipChangedListener {
+        if(prefs.flag("auto_clips",false) && !prefs.flag("private",false)) {
+            val info=currentInputEditorInfo
+            if(info==null || FuxiKeyboard.permitsHistory(info)) {
+                val texts=clipboard.safeTextItems()
+                prefs.capture(texts)
+                board?.clipboardChanged(texts)
+            }
+        }
+    }
+    override fun onCreate() {
+        super.onCreate()
+        clipboard.addPrimaryClipChangedListener(clipChanged)
+    }
     override fun onEvaluateFullscreenMode() = false
     override fun onCreateInputView(): View = FuxiKeyboard(this).also { board = it }
     override fun onStartInputView(info: EditorInfo, restarting:Boolean) {
@@ -32,12 +49,13 @@ class FuxiInputMethodService : LifecycleInputMethodService() {
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
+        clipboard.removePrimaryClipChangedListener(clipChanged)
         board?.finish()
         super.onDestroy()
         FuxiEngine.release()
     }
-    fun settings(page:Int) {
-        startActivity(Intent(this,ControlCenter::class.java).putExtra("page",page)
+    fun settings(page:Int,newPhrase:Boolean=false) {
+        startActivity(Intent(this,ControlCenter::class.java).putExtra("page",page).putExtra("new_phrase",newPhrase)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
     }
     fun commitText(value:String) = currentInputConnection?.commitText(value,1)==true

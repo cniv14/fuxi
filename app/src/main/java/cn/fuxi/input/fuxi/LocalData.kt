@@ -8,10 +8,16 @@ import org.json.JSONObject
 internal data class ClipEntry(val text:String,val pinned:Boolean)
 
 internal data class ClipHistory(val items:List<ClipEntry> = emptyList()) {
-    fun add(text:String,pin:Boolean=items.any { it.text==text && it.pinned }):ClipHistory {
+    fun add(text:String,pin:Boolean=items.any { it.text==text && it.pinned },limit:Int=30):ClipHistory {
         if(text.isBlank() || text.length>4096) return this
         val next=(listOf(ClipEntry(text,pin))+items.filterNot { it.text==text }).sortedByDescending { it.pinned }
-        return ClipHistory(next.take(30))
+        return ClipHistory(next.take(limit))
+    }
+    fun capture(texts:List<String>,limit:Int):ClipHistory {
+        val incoming=texts.filter { it.isNotBlank() && it.length<=4096 }.distinct().take(limit)
+        val pinned=items.filter { it.pinned }
+        val others=(incoming.map { ClipEntry(it,false) }+items)
+        return ClipHistory((pinned+others).distinctBy { it.text }.take(limit))
     }
     fun remove(text:String)=ClipHistory(items.filterNot { it.text==text })
     fun encode()=JSONArray().apply {

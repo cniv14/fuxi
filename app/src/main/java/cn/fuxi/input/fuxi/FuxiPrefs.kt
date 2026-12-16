@@ -20,6 +20,24 @@ internal class FuxiPrefs(context: Context) {
         val colors = listOf("整句背景","候选背景","候选文字","选中底色","强调色","五笔","拼音","英文","原文")
     }
     val store = context.getSharedPreferences("fuxi", Context.MODE_PRIVATE)
+    // Keep the potentially large clipboard history out of frequently written settings.
+    private val historyStore by lazy { context.getSharedPreferences("fuxi_history", Context.MODE_PRIVATE) }
+    val clipLimit get()=number("clip_limit",30).coerceIn(1,300)
+    var clips:ClipHistory
+        get()=ClipHistory.read(historyStore.getString("items",null) ?: string("clip_history","[]"))
+        set(value) {
+            historyStore.edit().putString("items",value.encode()).apply()
+            if(store.contains("clip_history")) store.edit().remove("clip_history").apply()
+        }
+    var phrases:List<String>
+        get()=ClipHistory.read(string("phrases","[]")).items.map { it.text }
+        set(value) { set("phrases",ClipHistory(value.distinct().map { ClipEntry(it,false) }).encode()) }
+    fun capture(texts:List<String>) {
+        if(texts.isEmpty() || flag("private",false)) return
+        val old=clips
+        val updated=old.capture(texts,clipLimit)
+        if(old!=updated) clips=updated
+    }
     fun flag(key: String, default: Boolean = true) = store.getBoolean(key, default)
     fun number(key: String, default: Int) = store.getInt(key, default)
     fun string(key: String, default: String = "") = store.getString(key, default) ?: default

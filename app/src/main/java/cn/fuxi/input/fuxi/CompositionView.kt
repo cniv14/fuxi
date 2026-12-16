@@ -39,8 +39,6 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val upper=WordStrip(context)
     private val lower=WordStrip(context)
     private val close=label("×",22,2).apply { contentDescription="取消输入" }
-    private val back=label("‹",21,4).apply { contentDescription="上一页" }
-    private val next=label("›",21,4).apply { contentDescription="下一页" }
     private var previousParts=emptyList<Segment>()
     private var previousTail=""
     private var previousFocus=-1
@@ -48,6 +46,8 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private var previousTarget:Segment?=null
     private var previousWords=emptyList<Segment>()
     private var previousTip=""
+    private var previousPending=""
+    val browsing get()=lower.scrollX>0
     val hasSnapshot get()=previousPage>=0
 
     private fun label(value:String,size:Int,ink:Int,font:String="menu_font")=TextView(context).apply {
@@ -161,9 +161,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         },LayoutParams(-1,sentenceHeight))
         addView(LinearLayout(context).apply {
             background=bg(1)
-            addView(back,LayoutParams(dp(32),-1))
             addView(lower,LayoutParams(0,-1,1f))
-            addView(next,LayoutParams(dp(32),-1))
             if(single) addView(close,LayoutParams(dp(32),-1))
         },LayoutParams(-1,menuHeight))
     }
@@ -289,7 +287,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     }
 
     fun render(fixed:List<Segment>,pending:String,result:Choices?,page:Int=0,focus:Int=-1,
-               pick:(Segment)->Unit={},edit:(Int)->Unit={},turn:(Int)->Unit={},cancel:()->Unit={},
+               pick:(Segment)->Unit={},edit:(Int)->Unit={},cancel:()->Unit={},
                boundaries:Set<Int> = emptySet()) {
         val converted=result?.sentence.orEmpty()
         val parts=fixed+converted
@@ -331,18 +329,14 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         }
         close.tap(cancel)
         val words=candidateWords(single,fixed,result)
-        val visible=words.drop(page*max).take(max)
+        val visible=words
         val tip=when {
             words.isNotEmpty() -> ""
             result!=null && pending.isNotEmpty() -> "  回车输入原码"
             pending.isEmpty() && fixed.isNotEmpty() -> "  空格提交整句"
             else -> ""
         }
-        back.visibility=if(page>0) VISIBLE else GONE
-        next.visibility=if((page+1)*max<words.size) VISIBLE else GONE
-        back.tap { turn(page-1) }
-        next.tap { turn(page+1) }
-        val resetMenu=page!=previousPage || at!=previousFocus || target!=previousTarget
+        val resetMenu=at!=previousFocus || target!=previousTarget || pending!=previousPending
         if(resetMenu || visible!=previousWords || tip!=previousTip) {
             val cells=lower.line
             wheel?.close()
@@ -351,7 +345,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             visible.forEachIndexed { i,word ->
                 cells.addView(cell().apply {
                     minimumWidth=dp(36)
-                    if(i==0 && page==0) background=bg(3)
+                    if(i==0) background=bg(3)
                     val mark=when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
                     if(hints) addView(label(mark+word.code,10,4,"code_font"))
                     val title=if(word.scheme=="path") {
@@ -363,8 +357,9 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                 },LayoutParams(-2,-1))
             }
             if(tip.isNotEmpty()) cells.addView(label(tip,13,8),LayoutParams(-2,-1))
-            if(resetMenu) lower.reveal(0,false)
         }
+        if(resetMenu || page!=previousPage) lower.reveal(page*max,false,true)
+        previousPending=pending
         previousFixed=fixed.size
         previousCuts=boundaries.toSet()
         previousParts=parts
@@ -382,6 +377,7 @@ private class WordStrip(context:Context):HorizontalScrollView(context) {
     val line=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
     private var anchor=-1
     private var followTail=false
+    private var alignStart=false
     private var touching=false
     private var allowFling=false
     override fun fling(velocityX:Int) {
@@ -405,11 +401,12 @@ private class WordStrip(context:Context):HorizontalScrollView(context) {
         line.removeAllViews()
         scrollTo(0,0)
     }
-    fun reveal(index:Int,tail:Boolean) {
+    fun reveal(index:Int,tail:Boolean,start:Boolean=false) {
         if(touching) return
         allowFling=false
         anchor=index
         followTail=tail
+        alignStart=start
         requestLayout()
     }
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
@@ -425,7 +422,7 @@ private class WordStrip(context:Context):HorizontalScrollView(context) {
         anchor=-1
         if(index<0 || touching || width==0) return
         val cell=line.getChildAt(index) ?: return
-        val x=revealWord(scrollX,width-paddingLeft-paddingRight,line.width,cell.left,cell.right,followTail)
+        val x=if(alignStart) cell.left else revealWord(scrollX,width-paddingLeft-paddingRight,line.width,cell.left,cell.right,followTail)
         if(x!=scrollX) scrollTo(x,0)
     }
 }
