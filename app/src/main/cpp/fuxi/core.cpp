@@ -533,7 +533,7 @@ struct Engine {
         if(frost && enabled("pinyin",2)) frost_edges(*frost,"pinyin");
         if(natural && enabled("natural",8)) frost_edges(*natural,"natural");
         for(const auto& d:dictionaries) {
-            if(!enabled(d.id,d.id=="wubi86"?1:4)) continue;
+            if(!enabled(d.id,d.id=="wubi86"?1:d.id=="pinyin"?2:d.id=="natural"?8:4)) continue;
             std::string code;
             size_t budget=2400;
             auto walk=[&](auto&& self,size_t pos,uint32_t node)->void {
@@ -961,6 +961,25 @@ struct Engine {
         if (raw_option != menu.end() && std::find(seen.begin(), seen.end(), raw_option->edge) == seen.end()) {
             if (!seen.empty()) out << ',';
             write_path(out, *raw_option);
+        }
+        // Reserve one complete path per possible trailing boundary, independent
+        // of how many high-frequency synonyms occupy the ordinary menu.
+        out << "],\"tails\":[";
+        std::unordered_set<size_t> starts;
+        for (const auto& item : trailing) {
+            if (starts.size() >= 10) break;
+            if (item.edge->scheme=="raw" || starts.count(item.edge->begin)) continue;
+            std::vector<Path> chain;
+            chain.reserve(n-start+1);
+            chain.push_back({item.score,item.edge});
+            for (size_t at=item.edge->begin; at>start && prefix[at].edge; at=prefix[at].from) {
+                if (prefix[at].edge->scheme=="raw") { chain.clear(); break; }
+                chain.push_back({item.score,prefix[at].edge,&chain.back()});
+            }
+            if (chain.empty()) continue;
+            if (!starts.empty()) out << ',';
+            starts.insert(item.edge->begin);
+            write_path(out,chain.back());
         }
         suggestions.clear();
         for (const auto* e : seen) suggestions.push_back({e->text, e->scheme, e->end});

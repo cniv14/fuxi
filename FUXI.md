@@ -33,11 +33,20 @@
 
 沿用 Windows 版组词长度限制。两个相邻词可以组合，三到四段要求每段一个汉字，最多八个汉字和 48 码。输入整句时会在同方案的连续编码段中查询个人词库。旧版无法确认来源的组合词不再参与排序，仍能在「词频与学习」中查看或忘记。
 
+## 切分与交互
+
+- 译码器从前缀最优路径和各个可能的末词起点重建完整切法，至多保留 10 条。点选中间段时会继续向后查找更长的匹配。手动分词、合并与锁定会限制查词区间。选择较长的词时，若剩余部分恰好从原词边界开始，保留后续词。否则重新译码剩余按键。
+- 上滑切分会根据横向落点在编码内部选择分隔位置，下滑会将相邻片段放到同一段里查词。没有整段匹配时保留组合文本，组合占位项不参与自造词。↶ 展示其他切法，点选后可继续调整。
+- 候选轮盘的中心为取消区。手动排序按方案、编码和词条持久化，保存在本机 SQLite。提高、降低、置顶会改变优先级，还原只清除优先级，忘记同时清除个人词频与自造词记录。隐私输入停用个人排序和偏好写入。
+- 飞字、触点光波、下拉滑选均可在「候选设置」开启。飞字与光波只绘制在键盘上层，不修改按键位置或候选栏高度。
+
 ## 模型与隐私
 
 - 内置 Student 来自用户提供的 `run-20261214-133100-943615/student.npz`。本地 CPU 默认开启，可选 OpenGL ES 3.1 计算着色器，无法使用时回退 CPU。模型开关对所有已勾选的方案生效。内置译码器提供路径得分，Rime 外部接口没有同量纲分数，使用候选顺序作为先验。对最多八个完整候选或同码替换词组成的句子评分。模型页可选择或删除导入的模型，自动释放的秒数从键盘收起时计算。
 - 支持训练脚本生成的四元 Student、五元 FuxiLang NPZ，要求小端 uint32 排序 keys、uint16 counts、float32 参数、32 个隐藏单元。移动端未集成桌面 Qwen GGUF、CUDA 服务和训练环境。
-- 应用不申请互联网、麦克风或广泛存储权限。词频学习和打字统计默认开启。密码、邮箱、数字等输入框直接输入，隐私模式和要求禁止个性化的编辑器跳过学习、统计、样本记录和个人排序。键盘不会为采样读取输入框中的上文。
+- 应用声明 INTERNET 权限，用于可选的 HTTPS 云端候选。不申请麦克风或广泛存储权限。词频学习和打字统计默认开启。密码、邮箱、数字等输入框直接输入，隐私模式和要求禁止个性化的编辑器跳过学习、统计、样本记录和个人排序。键盘不会为采样读取输入框中的上文。
+- 只有配置密钥并确认启用后才会请求云端候选。密钥用 Android Keystore 中的 AES-GCM 密钥加密，绑定到接口地址。接口必须是以 /chat/completions 结尾的 HTTPS URL，禁止重定向。请求只包含提示语、待转换的字母编码和方案类型。云服务可接触原始编码，请自行评估服务商的留存与费用政策。密钥失效时可重新保存。
+- 停顿 600 毫秒后请求。切换输入框、切换编码、重选词位或提交会取消待处理的结果。固定前缀不发送，隐私模式、直输和手动切分时不生成云端候选。响应只取最多三项汉字串，用户手动选择后才会上屏。
 - 「打字日志」是独立选项，默认关闭。JSONL 记录上屏时间 time_ms、输入方式 source、方案 scheme、编码 input、上屏 committed、分段 parts、前 12 个候选 candidates、末词在原候选中的序号 chosen（从零开始，未匹配为 -1）、输入耗时 elapsed_ms、最近一次查词耗时 decode_ms、退格次数 backspaces、多字母键 multi_letter、全角 wide 和中文标点 chinese_symbols。仅保留最近 5000 条，不含剪贴板或输入框上下文。
 - 按键热力图复用统计开关，按天、布局和格位累计按下次数。颜色按本页最大值的相对比例开平方分成六档，零次单独显示灰色。历史输入无法补算。点按显示选中键的次数和占比。清空打字统计会清空热力图。
 - 剪贴板只在打开面板和手动刷新时获取当前文本，不在后台监听。自动保存默认关闭。系统标记为敏感的内容只允许调用系统粘贴，不预览、不收藏。历史和置顶共用 30 个本机名额。
@@ -48,6 +57,8 @@
 
 在安装 librime 和 libyaml-cpp.so.0.8 的 Linux 主机上运行 `tools/fuxi/smoke.sh`。设置 JAVA_HOME 为 JDK 17，GRADLE_HOME 为 Gradle 9.6.1 解压路径，JSON_JAR 为 org.json:json:20250517 的 JAR 文件，RIME_LIB 指向含 librime.so.1 的目录。CHECKPOINT 可指定原始 student.npz。另设 GPU_TEST=1 和 GLES_INCLUDE（包含 EGL、GLES3、KHR 头文件）可用 Mesa 检查计算着色器。
 
+可另设 FUXI_TRIALS 指向自己的 JSONL，在本机逐条回放编码，并输出条数和切分统计。测试不会调用云端服务。
+
 测试覆盖实际译码器注册、自然码声母补全及退格、空格简称、键盘布局保存与跨行吸附、离线依赖补齐、单项删除和编辑回滚、混输、独占方案、大小写、词库开关、模型分数、TSV 部署、ZIP 重新导入、多方案自动识别、跨方案排序、选词位置切换、路径拦截、滑动和空格方向判定。桌面 JNI 测试不能验证安卓设备上的窗口、触感、文件选择器或厂商图形驱动。
 
 ## 来源与许可
@@ -55,4 +66,4 @@
 - Android 输入法生命周期和部分工具图标源自 [Fcitx5 Android](https://github.com/fxliang/fcitx5-android/tree/57cb3517dc4da3c03030df84ce19188fc9b356e9)，沿用 LGPL 许可，见 LICENSE。已移除原设置页、插件工程、联网更新和旧候选窗口。
 - 伏羲候选图、译码器设计、图标和模型来自提供的伏羲 Windows 工程及模型归档。应用图标使用原版青蓝后天八卦。
 - librime 的 C++ 接口头文件取自 [1.16.1](https://github.com/rime/librime/tree/1.16.1)，许可见 app/src/main/cpp/include/LICENSE。Android 静态库与 Boost 头文件由 [prebuilt](https://github.com/fcitx5-android/prebuilt/tree/86ce2c95d42f1132746fbf60c278193aa1f4b758) 提供。
-- 五笔来自极点五笔 86 主表 4.3（MIT）。[白霜拼音](https://github.com/gaboolic/rime-frost/tree/fa324e58fc2df99e19c903c33b37c98ab6cc0132) 使用 8105、41448、GB18030-2022、base、ext、others、corrections 七张表和通用配置，不含腾讯及可选细胞词库。英文来自 [Rime Ice](https://github.com/iDvel/rime-ice/blob/main/en_dicts/en.dict.yaml)。白霜、英文与五笔各自许可文本见 app/src/main/res/raw。文件来源及散列值见 tools/fuxi/manifest.json。
+- 五笔来自极点五笔 86 主表 4.3（MIT）。[白霜拼音](https://github.com/gaboolic/rime-frost/tree/fa324e58fc2df99e19c903c33b37c98ab6cc0132) 使用 8105、41448、GB18030-2022、base、ext、others、corrections 七张表和通用配置。另用同一版本的部分细胞词库补充全拼、自然码和五笔。五笔用极点单字全码按词长取码。执行 `python3 tools/fuxi/expand.py /path/to/rime-frost` 可重新生成三份补充表，来源和散列值见 tools/fuxi/extra_manifest.json。英文来自 [Rime Ice](https://github.com/iDvel/rime-ice/blob/main/en_dicts/en.dict.yaml)。白霜、英文与五笔各自许可文本见 app/src/main/res/raw。文件来源及散列值见 tools/fuxi/manifest.json。

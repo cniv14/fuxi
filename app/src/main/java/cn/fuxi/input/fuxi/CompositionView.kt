@@ -15,6 +15,15 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         setColor(p.color(index))
         cornerRadius=dp(p.number("radius",9)).toFloat()
     }
+    var reshape:(Int,Boolean,Float)->Unit={ _,_,_ -> }
+    var tune:(Segment,WordAction)->Unit={ _,_ -> }
+    private var wheel:Orbit?=null
+    var touching=false
+        private set
+    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        touching=event.actionMasked!=MotionEvent.ACTION_UP && event.actionMasked!=MotionEvent.ACTION_CANCEL
+        return super.dispatchTouchEvent(event)
+    }
     private val codeSize=p.number("code_size",11)
     private val textSize=p.number("text_size",18)
     private val menuSize=p.number("menu_size",18)
@@ -84,6 +93,9 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     } else null
 
     fun hideBubble() {
+        wheel?.close()
+        wheel=null
+        touching=false
         bubble?.dismiss()
     }
 
@@ -124,7 +136,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                 setTextColor(if(index==at) 0xff155be0.toInt() else 0xff4086ff.toInt())
                 setPadding(dp(4),0,dp(4),0)
                 paint.isUnderlineText=index<fixedCount
-                tap { edit(index) }
+                spelling(index,edit)
             }
             line.addView(item,LayoutParams(-2,-1))
         }
@@ -159,6 +171,98 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         setOnClickListener {
             if(interactive && p.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             action()
+        }
+    }
+    private fun View.spelling(index:Int,edit:(Int)->Unit) {
+        tap { edit(index) }
+        if(!interactive || !p.flag("code_swipe")) return
+        var x=0f
+        var y=0f
+        var vertical=false
+        setOnTouchListener { v,e ->
+            val dy=e.y-y
+            when(e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { x=e.x; y=e.y; vertical=false }
+                MotionEvent.ACTION_MOVE -> if(kotlin.math.abs(dy)>dp(12) && kotlin.math.abs(dy)>kotlin.math.abs(e.x-x)) {
+                    vertical=true
+                    v.parent.requestDisallowInterceptTouchEvent(true)
+                    v.isPressed=false
+                }
+                MotionEvent.ACTION_CANCEL -> vertical=false
+                MotionEvent.ACTION_UP -> if(vertical) {
+                    if(kotlin.math.abs(dy)>dp(16)) {
+                        if(p.flag("haptics")) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        val ratio=(x-v.paddingLeft)/(v.width-v.paddingLeft-v.paddingRight).coerceAtLeast(1)
+                        reshape(index,dy<0,ratio.coerceIn(0f,1f))
+                    }
+                    v.isPressed=false
+                    return@setOnTouchListener true
+                }
+            }
+            false
+        }
+    }
+
+    private fun View.candidate(word:Segment,pick:(Segment)->Unit) {
+        tap { pick(word) }
+        if(!interactive) return
+        val glide=p.flag("glide_pick",false)
+        var choosing=false
+        var over:View?=null
+        fun hover(v:View?) {
+            if(v===over) return
+            over?.apply { scaleX=1f; scaleY=1f; translationY=0f }
+            over=v
+            v?.apply {
+                scaleX=1.07f; scaleY=1.07f; translationY=-dp(2).toFloat()
+                if(p.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
+        var x=0f
+        var y=0f
+        if(p.flag("candidate_wheel")) setOnLongClickListener { v ->
+            if(choosing) return@setOnLongClickListener false
+            val actions=WordAction.entries
+            val menu=Orbit(v,actions.map { it.title },p) { choice -> tune(word,actions[choice]) }
+            if(!menu.open(x,y)) return@setOnLongClickListener false
+            v.parent.requestDisallowInterceptTouchEvent(true)
+            wheel=menu
+            true
+        }
+        setOnTouchListener { _,e ->
+            when(e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { x=e.x; y=e.y; choosing=false }
+                MotionEvent.ACTION_MOVE -> {
+                    if(glide && !choosing && wheel==null && e.y-y>dp(16) && e.y-y>kotlin.math.abs(e.x-x)) {
+                        choosing=true
+                        cancelLongPress()
+                        parent.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if(choosing) {
+                        val pos=IntArray(2)
+                        lower.line.getLocationOnScreen(pos)
+                        val finger=e.rawX-pos[0]
+                        hover(if(e.rawY<pos[1] || e.rawY>pos[1]+height+dp(100)) null else
+                            (0 until lower.line.childCount).map { lower.line.getChildAt(it) }
+                                .firstOrNull { finger>=it.left && finger<it.right })
+                    } else wheel?.move(e)
+                }
+                MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
+                    if(choosing) {
+                        val selected=over
+                        hover(null)
+                        choosing=false
+                        isPressed=false
+                        if(e.actionMasked==MotionEvent.ACTION_UP) selected?.performClick()
+                        return@setOnTouchListener true
+                    }
+                    val menu=wheel
+                    wheel=null
+                    menu?.move(e)
+                    menu?.close(e.actionMasked==MotionEvent.ACTION_UP)
+                }
+            }
+            false
         }
     }
     private fun cell()=LinearLayout(context).apply {
@@ -216,7 +320,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                     addView(label(word.text+if(boundary) "│" else "",textSize,tint,"text_font").apply {
                         paint.isUnderlineText=i<fixed.size
                     })
-                    tap { edit(i) }
+                    spelling(i,edit)
                 }
                 line.addView(block,LayoutParams(-2,-1))
             }
@@ -241,14 +345,21 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         val resetMenu=page!=previousPage || at!=previousFocus || target!=previousTarget
         if(resetMenu || visible!=previousWords || tip!=previousTip) {
             val cells=lower.line
+            wheel?.close()
+            wheel=null
             cells.removeAllViews()
             visible.forEachIndexed { i,word ->
                 cells.addView(cell().apply {
                     minimumWidth=dp(36)
                     if(i==0 && page==0) background=bg(3)
-                    if(hints) addView(label(word.code,10,4,"code_font"))
-                    addView(label(word.text,menuSize,2))
-                    tap { pick(word) }
+                    val mark=when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
+                    if(hints) addView(label(mark+word.code,10,4,"code_font"))
+                    val title=if(word.scheme=="path") {
+                        val path=result?.paths?.firstOrNull { it.pathWord()==word }.orEmpty()
+                        (if(path.size>3) "…" else "")+path.takeLast(3).joinToString("·") { it.text }
+                    } else word.text
+                    addView(label((if(hints) "" else mark)+title,menuSize,if(word.scheme=="cloud") 4 else 2))
+                    candidate(word,pick)
                 },LayoutParams(-2,-1))
             }
             if(tip.isNotEmpty()) cells.addView(label(tip,13,8),LayoutParams(-2,-1))

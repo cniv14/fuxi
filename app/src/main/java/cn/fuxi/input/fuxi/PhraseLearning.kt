@@ -5,7 +5,7 @@ package cn.fuxi.input.fuxi
  * using the same schema_id cannot borrow each other's words. */
 internal fun Segment.canJoin():Boolean {
     if(scheme=="natural" && code.length%2!=0) return false
-    if(scheme in listOf("","english","raw","literal","phrase") ||
+    if(scheme in listOf("","english","raw","literal","phrase","cloud","bundle","path","whole") ||
         code.length !in 1..48 || text.isEmpty() || code.any { it !in 'a'..'z' }) return false
     var at=0
     while(at<text.length) {
@@ -59,5 +59,5 @@ internal fun personalize(code:String,base:Choices,learned:List<Learned>,spans:Li
             else { add(hit.second); i=hit.first }
         }
     }
-    return Choices(sentence,(sentence.take(1)+whole.map { it.part }+base.words).distinctBy { it.text to it.code })
+    return base.copy(sentence=sentence,words=(sentence.take(1)+whole.map { it.part }+base.words).distinctBy { it.text to it.code })
 }

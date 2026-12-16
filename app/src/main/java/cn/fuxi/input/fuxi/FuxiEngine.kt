@@ -16,7 +16,8 @@ internal val defaultMask=Scheme.Pinyin.bit or Scheme.English.bit
 
 internal data class Segment(val text: String, val code: String, val scheme: String)
 
-internal data class Choices(val sentence: List<Segment>, val words: List<Segment>) {
+internal data class Choices(val sentence:List<Segment>,val words:List<Segment>,
+    val paths:List<List<Segment>> = emptyList()) {
     val text = sentence.joinToString("") { it.text }
 }
 
@@ -41,10 +42,10 @@ internal object FuxiEngine {
     private lateinit var frost: ByteBuffer
     private lateinit var natural: ByteBuffer
 
-    private external fun initialize(wubi: ByteArray, pinyin: ByteBuffer, natural: ByteBuffer, english: ByteArray, root: String): Boolean
+    private external fun initialize(wubi: ByteArray, pinyin: ByteBuffer, natural: ByteBuffer, english: ByteArray, root: String, extraPinyin:ByteArray, extraNatural:ByteArray): Boolean
     private external fun decode(input: String, mode: Int, mask: Int, englishCase: Int,alternatives:String?): ByteArray?
 
-    data class Tables(val wubi: ByteArray, val pinyin: ByteBuffer, val natural: ByteBuffer, val english: ByteArray, val root: String, val model: ByteArray? = null)
+    data class Tables(val wubi: ByteArray, val pinyin: ByteBuffer, val natural: ByteBuffer, val english: ByteArray, val root: String, val extraPinyin:ByteArray,val extraNatural:ByteArray,val model: ByteArray? = null)
 
     suspend fun prepare(load: () -> Tables) = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -54,7 +55,7 @@ internal object FuxiEngine {
                 frost = tables.pinyin
                 natural = tables.natural
                 tables.model?.let { student = Student(it) }
-                ready = initialize(tables.wubi, frost, natural, tables.english, tables.root)
+                ready = initialize(tables.wubi, frost, natural, tables.english, tables.root,tables.extraPinyin,tables.extraNatural)
                 check(ready)
             }
         }
@@ -84,7 +85,7 @@ internal object FuxiEngine {
         if(paths.size<2) return merged
         val scores=model.score(paths.mapIndexed { i,path -> path.scoreInput(i) },gpu)
         val order=paths.indices.sortedByDescending { scores[it] }.map { paths[it] }
-        return Choices(order.first(),(order.map { it.first() }+merged.words).distinctBy { it.text to it.code })
+        return merged.copy(sentence=order.first(),words=(order.map { it.first() }+merged.words).distinctBy { it.text to it.code })
     }
 
     fun focusWords(parts:List<Segment>,at:Int,candidates:List<Segment>,enabled:Boolean,gpu:Boolean,keys:List<String> = emptyList()):List<Segment> {
@@ -136,7 +137,9 @@ internal object FuxiEngine {
         val words = List(menu.length()) {
             segment(menu.getJSONObject(it).getJSONArray("segments").getJSONObject(0))
         }
-        return Choices(sentence, (ranked.map { it.first() } + words).distinctBy { it.text to it.code })
+        val tails=json.optJSONArray("tails")
+        val varied=if(tails==null) emptyList() else List(tails.length()) { parts(tails.getJSONObject(it)) }
+        return Choices(sentence,(ranked.map { it.first() } + words).distinctBy { it.text to it.code },varied)
     }
 }
 
@@ -152,21 +155,24 @@ internal fun mergeChoices(code:String,groups:List<Choices>):Choices {
         for(i in 0 until ordered.maxOf { it.words.size })
             for(group in ordered) group.words.getOrNull(i)?.let { add(it) }
     }
-    return Choices(ordered.first().sentence,interleaved.distinctBy { it.text to it.code })
+    return ordered.first().copy(words=interleaved.distinctBy { it.text to it.code },paths=groups.flatMap { it.paths })
 }
 
 /** A full replacement keeps the following words. A shorter match re-decodes the remaining code. */
 internal data class Revision(val confirmed:List<Segment>,val pending:String,val keep:List<Segment>)
 internal fun revise(parts:List<Segment>,raw:String,index:Int,word:Segment,keys:List<String> = emptyList()):Revision? {
     val target=parts.getOrNull(index) ?: return null
-    if(word.code.isEmpty() || word.code.length>target.code.length) return null
+    if(word.code.isEmpty() || word.code.length>target.code.length && !keys.accepts(word.code)) return null
     val accepted=keys.accepts(word.code)
     if(!target.code.startsWith(word.code) && !accepted) return null
     val confirmed=parts.take(index)+word
     val prefix=confirmed.joinToString("") { it.code }
     if(!raw.startsWith(prefix) && !(accepted && raw.startsWith(prefix.dropLast(word.code.length)))) return null
     val remaining=raw.drop(prefix.length)
-    val keep=if(target.code.length==word.code.length) parts.drop(index+1) else emptyList()
+    var consumed=0
+    var end=index
+    while(end<parts.size && consumed<word.code.length) consumed+=parts[end++].code.length
+    val keep=if(consumed==word.code.length) parts.drop(end) else emptyList()
     return Revision(confirmed,remaining,keep)
 }
 

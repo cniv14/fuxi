@@ -37,7 +37,8 @@ internal class FuxiFiles(private val context: Context) {
         File(root,"user").mkdirs()
         context.assets.list("builtin")!!.forEach { asset("builtin",it,source) }
         fun bytes(id: Int) = resources.openRawResource(id).use { it.readBytes() }
-        FuxiEngine.Tables(bytes(R.raw.fuxi_wubi86),mapped(),mapped(R.raw.fuxi_natural),bytes(R.raw.fuxi_english),root.path)
+        FuxiEngine.Tables(bytes(R.raw.fuxi_wubi86)+bytes(R.raw.extra_wubi),mapped(),mapped(R.raw.fuxi_natural),
+            bytes(R.raw.fuxi_english),root.path,bytes(R.raw.extra_pinyin),bytes(R.raw.extra_natural))
     }
 
     /** Close the active native session and deploy the checked schemas again from local sources. */
@@ -149,7 +150,10 @@ internal class FuxiFiles(private val context: Context) {
             null -> SchemeFiles(File(mode.root!!,"source")).export(out)
             Scheme.Wubi,Scheme.English -> resources.openRawResource(
                 if (mode.scheme==Scheme.Wubi) R.raw.fuxi_wubi86 else R.raw.fuxi_english
-            ).use { it.copyTo(out) }
+            ).use {
+                it.copyTo(out)
+                if(mode.scheme==Scheme.Wubi) resources.openRawResource(R.raw.extra_wubi).use { more -> more.copyTo(out) }
+            }
             Scheme.Pinyin,Scheme.Natural -> {
                 val data = mapped().order(ByteOrder.LITTLE_ENDIAN)
                 val natural=if(mode.scheme==Scheme.Natural) mapped(R.raw.fuxi_natural).order(ByteOrder.LITTLE_ENDIAN) else null
@@ -173,6 +177,10 @@ internal class FuxiFiles(private val context: Context) {
                         stream.write(buf,n,m)
                         stream.write(10)
                     }
+                    resources.openRawResource(if(natural==null) R.raw.extra_pinyin else R.raw.extra_natural)
+                        .bufferedReader().useLines { lines ->
+                            for(line in lines) stream.write((line.split('\t',limit=3).take(2).joinToString("\t")+"\n").toByteArray())
+                        }
                 }
             }
             else -> error("请选择一个词库")

@@ -42,7 +42,7 @@ void fx::registerTranslator() {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_cn_fuxi_input_fuxi_FuxiEngine_initialize(
-    JNIEnv *env, jobject, jbyteArray wubi, jobject pinyin, jobject natural, jbyteArray english, jstring root) {
+    JNIEnv *env, jobject, jbyteArray wubi, jobject pinyin, jobject natural, jbyteArray english, jstring root, jbyteArray extraPinyin, jbyteArray extraNatural) {
     std::lock_guard<std::mutex> guard(fx::gate);
     if (decoder) return JNI_TRUE;
     try {
@@ -57,7 +57,8 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_initialize(
                               env->GetDirectBufferCapacity(pinyin));
         engine->natural.emplace(static_cast<const char *>(env->GetDirectBufferAddress(natural)),
                                 env->GetDirectBufferCapacity(natural), &engine->frost.value());
-        engine->build_prior();
+        loadTable(env,*engine,"pinyin",extraPinyin);
+        loadTable(env,*engine,"natural",extraNatural);
         loadTable(env, *engine, "english", english);
         engine->english_case = 4; // Preserve the case of typed English.
         decoder = std::move(engine);

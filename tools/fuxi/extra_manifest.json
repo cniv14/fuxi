@@ -1,0 +1,34 @@
+{
+  "frost": {
+    "cn_dicts_cell/inputmethod.dict.yaml": "20008c6997112c269061d45572d353df5b9bd83c47bbd1c5bc35ccf64c7855f6",
+    "cn_dicts_cell/computer.dict.yaml": "a92fe61d48b53d1d20f1e66be4ca83ac2e8be0caa1fa3f383c5c15de6cb7d5ea",
+    "cn_dicts_cell/exthot.dict.yaml": "d1510996d669e303735933afbc3a81aafc501c468c9fa3cfb8767c4a9606da42",
+    "cn_dicts_cell/industry_product.dict.yaml": "83bac41f9c637d5653772a4a20665cd10f73ac1762cc3a979b236a65a6c8d8e0",
+    "cn_dicts_cell/shulihua.dict.yaml": "87fd06c33065443f68a16ab2faa3f12ec0c42b4cd582a1b18001bc5b599d008e",
+    "cn_dicts_cell/geography.dict.yaml": "f78cec3f88f6bbcb8970c6174d68819df16d0f1a7731fa8ecf30f7e15602b956",
+    "cn_dicts_cell/place.dict.yaml": "ccb073f705ee4c70b2638e94edaed96193ebe5ddcfe2767e3a9b78646a6251a8",
+    "cn_dicts_cell/idiom.dict.yaml": "341d777d4fd077ddb534e47f8ba27a8dd80d085fd0b847548a97a6666d644113",
+    "cn_dicts_cell/sport.dict.yaml": "c3d379d99c028ed33fcbed050d3713a0868e902d06406a492409df7065698045",
+    "cn_dicts_cell/history.dict.yaml": "ef2a7e08e9d2729d36d1e24cbd3f3444cca1b0eb4fae11cc0e0f925cf1525305",
+    "cn_dicts_cell/food.dict.yaml": "1423b4aa5a421145454dff855c0c3a4b2a8540ec3e45dea95ace3870f2996cd7",
+    "cn_dicts_cell/game.dict.yaml": "ccabb6b02c9f6197dee007e3c2f701d913ea10f50ed77b95aa34f716b8d8d243",
+    "cn_dicts/base.dict.yaml": "db5825b653107eb349627d39ae74833208e06d52eb0231ce10c3bb59b94e4f86",
+    "cn_dicts/ext.dict.yaml": "be99d72f2155e45ef57aeb7936a58d44f90e7d4000925e949934f9d7b334ab5e",
+    "cn_dicts/others.dict.yaml": "6817d8dccbe6108c0b3eefcfa984a6969fc81ef348cf65f945d5fc73650696de"
+  },
+  "wubi86": "1faf0e5e2e7c2e0016befbfa182e1f62fb328a2c82a95d6c813357f63e71d10c",
+  "compiled": {
+    "extra_wubi.tsv": {
+      "entries": 50000,
+      "sha256": "44f378018b113535f15c4a0adfec2a33070d3f1c71784e4a4900d82d22e8afd6"
+    },
+    "extra_pinyin.tsv": {
+      "entries": 17990,
+      "sha256": "75f399f07f22c4188c632a483546f9ceb425d6acb2ee7a9d295904be5c9e7cd4"
+    },
+    "extra_natural.tsv": {
+      "entries": 19569,
+      "sha256": "5fc34058294d614e867fc8dc4c32a2a7e74d6cdad09fac759e147ac89da33efb"
+    }
+  }
+}

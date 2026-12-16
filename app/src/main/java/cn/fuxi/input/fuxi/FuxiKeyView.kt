@@ -14,6 +14,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private val d = resources.displayMetrics.density
     private var startX = 0f
     private var startY = 0f
+    private var orbit:Orbit?=null
     private var held = false
     private var swipe = ""
     private var drag = CursorDrag(14f * d)
@@ -31,8 +32,12 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 postDelayed(this, 65)
             } else if (key.more.isNotEmpty()) {
                 held = true
-                if (board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                board.showGroup(key.more,key.main.startsWith("letters:") && key.more==key.main.drop(8))
+                val letters=key.main.startsWith("letters:") && key.more==key.main.drop(8)
+                orbit=board.symbolWheel(this@FuxiKeyView,startX,startY,key.more,letters)
+                if(orbit==null) {
+                    if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    board.showGroup(key.more,letters)
+                }
             }
         }
     }
@@ -53,7 +58,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         val dx = event.x - startX
         val dy = event.y - startY
         if (held) {
-            if (key.more.isNotEmpty()) board.trackGroup(this, event.x, event.y)
+            if(orbit!=null) orbit?.move(event)
+            else if (key.more.isNotEmpty()) board.trackGroup(this, event.x, event.y)
             return
         }
         if (key.cursor) {
@@ -73,6 +79,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 board.keyDown(usage)
+                board.effect(this,"",false)
                 startX = event.x
                 startY = event.y
                 held = false
@@ -87,12 +94,18 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             MotionEvent.ACTION_UP -> {
                 if (!isPressed) return true
                 track(event)
+                val menu=orbit
+                orbit=null
                 cancel()
                 when {
+                    menu!=null -> menu.close(true)
                     held -> board.releaseGroup()
                     drag.moved -> Unit
                     swipe.isNotEmpty() -> board.action(swipe)
-                    abs(event.x - startX) < width && abs(event.y - startY) < height -> performClick()
+                    abs(event.x - startX) < width && abs(event.y - startY) < height -> {
+                        board.effect(this,key.main,true)
+                        performClick()
+                    }
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -104,6 +117,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 
     fun cancel() {
+        orbit?.close()
+        orbit=null
         isPressed = false
         removeCallbacks(hold)
     }

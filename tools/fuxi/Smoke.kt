@@ -27,14 +27,77 @@ fun main(args: Array<String>) = runBlocking {
         val natural = File(raw, "fuxi_natural.fxd").inputStream().channel.use {
             it.map(FileChannel.MapMode.READ_ONLY, 0, it.size())
         }
-        FuxiEngine.Tables(File(raw, "fuxi_wubi86.tsv").readBytes(), mapped, natural,
-            File(raw, "fuxi_english.tsv").readBytes(), root.absolutePath, model)
+        FuxiEngine.Tables(File(raw, "fuxi_wubi86.tsv").readBytes()+File(raw,"extra_wubi.tsv").readBytes(), mapped, natural,
+            File(raw, "fuxi_english.tsv").readBytes(), root.absolutePath, File(raw,"extra_pinyin.tsv").readBytes(),File(raw,"extra_natural.tsv").readBytes(),model)
     }
     for (code in listOf("nihao","wqvb","wqvbshurufa","yij","wqvbPythonxiedaima",
         "qjbfkcqriijsjpingguo","zhongguo","Python","wo","a","b","shijieshang","rengrancunzai")) {
         val a = FuxiEngine.lookup(code, Scheme.Mixed, false)
         val b = FuxiEngine.lookup(code, Scheme.Mixed, true)
         println("$code ${a.text} → ${b.text}")
+    }
+    check(FuxiEngine.lookup("qtdn",Scheme.Wubi,true).words.any { it.text=="键盘布局" })
+    check(FuxiEngine.lookup("abeierqun",Scheme.Pinyin,false).words.any { it.text=="阿贝尔群" })
+    check(FuxiEngine.lookup("aabidaer",Scheme.Natural,false).words.any { it.text=="阿比达尔" })
+    check(FuxiEngine.lookup("aabidaer",Scheme.English,false).words.none { it.scheme=="natural" })
+    val splitWords=listOf(Segment("你","ni","pinyin"),Segment("好","hao","pinyin"),Segment("吗","ma","pinyin"))
+    val hello=Segment("你好","nihao","pinyin")
+    val extended=revise(splitWords,"nihaoma",0,hello,"nihaoma".map { it.toString() })!!
+    check(extended.confirmed==listOf(hello) && extended.pending=="ma" && extended.keep==splitWords.takeLast(1))
+    check(revise(splitWords,"nihaoma",0,hello,listOf("n","i"))==null)
+    val initial=Boundaries(emptySet(),emptySet())
+    val joined=initial.reshape(splitWords,0,0,false,.5f)!!
+    check(joined.joins==setOf(Join(0,5)))
+    check(initial.reshape(splitWords,1,0,false,.5f)==null)
+    check(initial.reshape(splitWords,0,2,false,.5f)?.joins==setOf(Join(2,7)))
+    val cutAgain=joined.reshape(listOf(hello,splitWords.last()),0,0,true,.4f)!!
+    check(cutAgain.cuts==setOf(2) && cutAgain.joins.isEmpty())
+    check(Choices(splitWords.take(2),listOf(hello)).joined("nihao").sentence==listOf(hello))
+    check(!Choices(splitWords,emptyList()).joined("nihaoma").sentence.first().canJoin())
+    val paths=FuxiEngine.lookup("nihao",Scheme.Pinyin,true)
+    check(paths.paths.map { it.last().code.length }.distinct().size>=2)
+    check(paths.paths.all { it.joinToString("") { seg -> seg.code }=="nihao" })
+    check(paths.menuWithPaths(listOf(hello)).any { it.scheme=="path" })
+    val pathChoice=paths.menuWithPaths(listOf(hello)).first { it.scheme=="path" }
+    check(Priorities(mapOf(pathChoice to 100)).apply(paths).text==pathChoice.text)
+    check(nextPriority(100,WordAction.Raise)==100 && nextPriority(100,WordAction.Lower)==0)
+    val secondChoice=hello.copy(text="你号")
+    val options=Choices(listOf(hello),listOf(hello,secondChoice))
+    check(Priorities(mapOf(hello to -1)).apply(options).text==secondChoice.text)
+    check(Priorities(mapOf(secondChoice to 100)).apply(options).text==secondChoice.text)
+    check(nextPriority(1,WordAction.Forget)==0 && nextPriority(3,WordAction.Lower)==2)
+    check(wheelSector(0f,-75f,100f,4)==0 && wheelSector(75f,0f,100f,4)==1)
+    check(wheelSector(-75f,0f,100f,4)==3 && wheelSector(0f,20f,100f,4)==-1)
+    check(wheelSector(0f,160f,100f,4)==-1)
+    check(CloudProtocol.eligible("nihao",true,true,false))
+    check(!CloudProtocol.eligible("nihao",true,false,false) && !CloudProtocol.eligible("nihao",true,true,true))
+    check(!CloudProtocol.eligible("nihao",false,true,false) && !CloudProtocol.eligible("a123b",true,true,false))
+    for(provider in providers.dropLast(1)) {
+        check(CloudProtocol.endpoint(provider.endpoint)==provider.endpoint)
+        val obj=org.json.JSONObject(CloudProtocol.request(provider.model,"nihao",listOf("全拼")))
+        check(obj.getJSONArray("messages").getJSONObject(1).getString("content")=="全拼\nnihao")
+    }
+    for(url in listOf("http://example.org/chat/completions","https://bad@example.org/chat/completions","https://example.org/chat/completions?secret=1"))
+        check(runCatching { CloudProtocol.endpoint(url) }.isFailure)
+    val answerJson="""{"choices":[{"message":{"content":"你好\n你好\n<script>\n你号\n1.你好"}}]}"""
+    check(CloudProtocol.parse(answerJson,"nihao").map { it.text }==listOf("你好","你号"))
+    check(!Segment("你好","nihao","cloud").canJoin())
+    println("Supplement, forward revisions, alternative tails, wheel, ranking and cloud protocol OK")
+    System.getenv("FUXI_TRIALS")?.let { filename ->
+        var seen=0
+        var varied=0
+        var long=0
+        File(filename).forEachLine { line ->
+            val code=org.json.JSONObject(line).getString("input")
+            if(code.isNotEmpty()) {
+                val lookup=FuxiEngine.lookup(code,Scheme.Mixed,true,7,0)
+                check(lookup.sentence.joinToString("") { it.code }.equals(code,true)) { "incomplete trial #$seen" }
+                if(lookup.paths.map { it.last().code.length }.distinct().size>1) varied++
+                if(code.length>4) long++
+                seen++
+            }
+        }
+        println("Local replay: $seen commits, $long long inputs, $varied with distinct tail lengths")
     }
     check(FuxiEngine.lookup("wqvb", Scheme.Wubi, true).text == "你好")
     check(FuxiEngine.lookup("nihao", Scheme.Pinyin, true).text == "你好")

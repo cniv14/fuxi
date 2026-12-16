@@ -207,6 +207,14 @@ class ControlCenter : ComponentActivity() {
         }
         when(page) {
             0,1 -> appearance()
+            14 -> {
+                body.line(0) {
+                    put(chip(" ‹ 返回 ") { go(-1) })
+                    put(label("云端候选",22,ink,true),14,1f)
+                    put(label(if(p.flag("cloud_on",false)) "已启用" else "已关闭",13,accent,true))
+                }
+                cloudSettings()
+            }
             13 -> {
                 body.line(0) {
                     put(chip(" ‹ 返回 ") { go(-1) })
@@ -242,7 +250,8 @@ class ControlCenter : ComponentActivity() {
             }
         }
         card {
-            item("候选设置","单列或双列 · 悬浮编码 · 上下边距") { go(13) }
+            item("候选设置","分词手势 · 候选轮盘 · 飞字与光波 · 单双列") { go(13) }
+            item("云端候选",if(p.flag("cloud_on",false)) "已启用 · "+p.string("cloud_model") else "默认关闭 · 千问、DeepSeek、OpenAI 及自定义接口") { go(14) }
             item("自定义键盘","字母页、数字页和编辑页 · 拖动对齐 · 保存预设") { openEditor() }
             item("使用引导","启用、选方案、试打、手势和键盘预设") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
@@ -254,7 +263,8 @@ class ControlCenter : ComponentActivity() {
                 ids.forEach { i -> item(titles[i],notes[i]) { go(i) } }
             }
         }
-        body.put(label("伏羲输入法   0.2.0-alpha.6   ·   cn.fuxi   ·   离线运行",12,muted).apply { gravity=Gravity.CENTER },20)
+        val network=if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
+        body.put(label("伏羲输入法   0.2.0-alpha.7   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private var token=""
@@ -425,6 +435,20 @@ class ControlCenter : ComponentActivity() {
             },12)
         }
         if(page==13) {
+            card("分词和轮盘") {
+                toggle("滑动编码拆合","code_swipe")
+                note("点编码可向后找长词。上滑在手指所在位置切开，下滑与下一词合并。最后一词下滑与前一词合并。点 ↶ 预览另一种末尾切法，按空格确认。")
+                toggle("下拉滑选 · 横向划过候选后松手选中","glide_pick",false)
+                note("开启后，先从候选向下拖一小段，再左右移动。滑回候选栏上方可取消。")
+                toggle("长按候选显示轮盘","candidate_wheel")
+                toggle("长按标点和字母组显示轮盘","symbol_wheel")
+                note("沿圆环拖到目标后松开，移回中心取消。忘记会清除本地学习和优先级，内置词仍可出现。")
+            }
+            card("键盘动效") {
+                toggle("飞字 · 字母飞向候选栏","flight",false)
+                toggle("光波 · 触点星芒与轮盘展开","glow",false)
+                note("两个效果独立开关。隐私输入时停用按键特效。")
+            }
             card("候选栏布局") {
                 val single=p.flag("candidate_single",false)
                 line {
@@ -727,7 +751,7 @@ class ControlCenter : ComponentActivity() {
                         startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
                     }
                     button(if(active) "✓  已选中伏羲输入法" else "2   选择伏羲输入法",enabled!=null) { manager.showInputMethodPicker() }
-                    note("输入法可接触你输入的内容。伏羲在本机运行，个人词频和打字统计默认开启，原文样本默认关闭。")
+                    note("输入法可接触你输入的内容。默认本地输入。云端候选需单独启用，会发送当前编码和方案类型。个人词频和打字统计默认开启，原文样本默认关闭。")
                     toggle("开启隐私模式","private",false)
                 }
             }
@@ -755,7 +779,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("候选默认跟随最后一个词，首页「候选设置」可以切换单列和双列。点前面的编码可以改词。空格上屏整句，回车输入原码。")
+                    note("候选跟随末词。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「候选设置」切换单双列和动效。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -831,6 +855,18 @@ class ControlCenter : ComponentActivity() {
             line {
                 button("模型推理") { go(6) }
                 button("数据导出") { go(5) }
+            }
+        }
+        card("候选优先级") {
+            note("长按候选，拖到提高、降低、置顶、还原、忘记或选中。回到中心松开可取消。")
+            query(this,{ db.rows("SELECT word,code,scheme,level FROM priorities ORDER BY rowid DESC LIMIT 100") }) { list ->
+                if(list.isEmpty()) note("尚未手动调整")
+                for((word,code,scheme,level) in list) item(word+"   ·   "+if(level=="100") "置顶" else level,code+"   ·   "+encoderLabel(scheme)) {
+                    confirm("还原「$word」的优先级？") { work("正在还原…") { db.adjust(Segment(word,code,scheme),WordAction.Reset) } }
+                }
+                if(list.isNotEmpty()) button("还原所有优先级",red=true) {
+                    confirm("还原全部候选的手动优先级？个人词频会保留。") { work("正在还原…") { db.resetPriorities() } }
+                }
             }
         }
         card("个人词库") {
@@ -909,6 +945,76 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
+    private fun cloudSettings() {
+        val configured=p.string("cloud_key").isNotEmpty()
+        val enabled=p.flag("cloud_on",false)
+        card("仅在点选后上屏") {
+            note("会将输入停顿 0.6 秒后的 3 至 48 位小写字母编码及方案类型发送给所选服务，可能产生费用。编码也可能含有私人信息。")
+            note("不发送输入框上文、剪贴板、日志、已锁定的词和本地候选。密码、网址、隐私模式、英文直输和手动切分时不请求。服务端可能保存请求。")
+            if(configured) {
+                put(label(p.string("cloud_model"),16,accent,true),12)
+                note(p.string("cloud_url"))
+                button(if(enabled) "关闭云端候选" else "启用云端候选",!enabled) {
+                    if(enabled) { p.set("cloud_on",false); show() }
+                    else confirm("允许向 "+java.net.URI(p.string("cloud_url")).host+" 发送当前编码和方案类型？可随时关闭。") {
+                        p.set("cloud_on",true)
+                        show()
+                    }
+                }
+                if(enabled) button("用 nihao 测试连接") {
+                    lifecycleScope.launch {
+                        try {
+                            val words=CloudService.suggest(p,"nihao",listOf("白霜全拼"))
+                            toast(if(words.isEmpty()) "已连接，模型未返回有效候选" else words.joinToString("  ") { it.text })
+                        } catch(e:CancellationException) { throw e }
+                          catch(_:Exception) { toast("连接失败，请检查网络、模型名和密钥") }
+                    }
+                }
+            } else note("先选择预设并保存自己的密钥，再开启云端候选。离线候选始终可用。")
+        }
+        card("接口预设") {
+            fun field(title:String,value:String,secret:Boolean=false)=EditText(this@ControlCenter).apply {
+                setSingleLine()
+                hint=title
+                textSize=14f
+                isSaveEnabled=false
+                inputType=android.text.InputType.TYPE_CLASS_TEXT or (if(secret) android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    else android.text.InputType.TYPE_TEXT_VARIATION_URI)
+                imeOptions=imeOptions or 0x1000000
+                setText(value)
+            }
+            val url=field("HTTPS 地址",p.string("cloud_url",providers.first().endpoint))
+            val model=field("模型名称",p.string("cloud_model",providers.first().model))
+            val key=field(if(configured) "留空沿用当前地址的密钥" else "API 密钥","",true)
+            providers.chunked(2).forEach { pair ->
+                line { for(provider in pair) button(provider.title) {
+                    url.setText(provider.endpoint)
+                    model.setText(provider.model)
+                    key.text.clear()
+                } }
+            }
+            put(label("Chat Completions 地址",13,muted),12)
+            put(url)
+            put(label("模型名称",13,muted),8)
+            put(model)
+            put(label("API 密钥",13,muted),8)
+            put(key)
+            note("使用 Android Keystore 加密密钥。更换服务地址须重新填写。保存配置后需再次启用。")
+            button("保存配置",true) {
+                val address=url.text.toString().trim()
+                val id=model.text.toString().trim()
+                val token=key.text.toString().trim()
+                work("正在保存…",false) {
+                    try { CloudService.save(p,address,id,token) }
+                    catch(_:Exception) { error("请检查 HTTPS 地址、模型名称和对应密钥") }
+                }
+            }
+            if(configured) button("删除云端配置",red=true) {
+                confirm("关闭云端候选并移除本机保存的密钥和接口地址？") { CloudService.clear(p); show() }
+            }
+        }
+    }
+
     private fun models() {
         card("本地推理") {
             toggle("启用模型排序","model_enabled",true,true)

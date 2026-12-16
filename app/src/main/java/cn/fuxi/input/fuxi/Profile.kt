@@ -16,7 +16,7 @@ internal data class Record(val time: Long, val elapsed: Long, val mode: String, 
     val text get() = parts.joinToString("") { it.text }
 }
 
-internal class Profile private constructor(context: Context) : SQLiteOpenHelper(context,"local.db",null,2) {
+internal class Profile private constructor(context: Context) : SQLiteOpenHelper(context,"local.db",null,3) {
     companion object {
         @Volatile private var instance: Profile? = null
         fun get(context: Context) = instance ?: synchronized(this) {
@@ -25,13 +25,45 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
     }
     val io = Dispatchers.IO.limitedParallelism(1)
     private val writer = CoroutineScope(io+SupervisorJob())
+    private fun createPriorities(db:SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS priorities(scheme TEXT,code TEXT,word TEXT,level INTEGER,PRIMARY KEY(scheme,code,word))")
+    }
+    @Volatile private var cached:Priorities?=null
+    @Synchronized fun priorities():Priorities {
+        cached?.let { return it }
+        return Priorities(rows("SELECT word,code,scheme,level FROM priorities").associate {
+            Segment(it[0],it[1],it[2]) to it[3].toInt()
+        }).also { cached=it }
+    }
+    @Synchronized fun resetPriorities() {
+        writableDatabase.delete("priorities",null,null)
+        cached=null
+    }
+    @Synchronized fun adjust(word:Segment,action:WordAction) {
+        val args=arrayOf(word.scheme,word.code,word.text)
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            val where="scheme=? AND code=? AND word=?"
+            val old=rows("SELECT level FROM priorities WHERE $where",*args).firstOrNull()?.first()?.toInt() ?: 0
+            val level=nextPriority(old,action)
+            if(action==WordAction.Forget) db.delete("words",where,args)
+            if(action==WordAction.Pin) db.execSQL("UPDATE priorities SET level=9 WHERE scheme=? AND code=? AND level=100",arrayOf(word.scheme,word.code))
+            if(level==0) db.delete("priorities",where,args)
+            else db.execSQL("INSERT OR REPLACE INTO priorities VALUES(?,?,?,?)",arrayOf<Any>(*args,level))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction(); cached=null }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
+        createPriorities(db)
         db.execSQL("CREATE TABLE words(mode TEXT,code TEXT,word TEXT,scheme TEXT,custom INTEGER,n INTEGER,PRIMARY KEY(mode,code,word))")
         db.execSQL("CREATE TABLE hours(hour TEXT PRIMARY KEY,chars INTEGER,codes INTEGER,commits INTEGER,ms INTEGER,timed INTEGER,edits INTEGER)")
         db.execSQL("CREATE TABLE ranks(day TEXT,kind TEXT,label TEXT,n INTEGER,PRIMARY KEY(day,kind,label))")
         db.execSQL("CREATE TABLE samples(kind TEXT,line TEXT)")
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
+        createPriorities(db)
         if(oldVersion>=2) return
         // v1 stored "phrase" for a whole commit, losing its sources. Only recover
         // a source when it is certain. Unknown rows stay inspectable, never ranked.
@@ -114,7 +146,7 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
                             db.execSQL("UPDATE words SET n=n+1 WHERE mode=? AND code=? AND word=?",
                                 arrayOf(bucket,s.code,s.text))
                         }
-                        r.parts.filter { it.scheme!="raw" && it.scheme!="literal" }.forEach { add(it,0) }
+                        r.parts.filter { it.scheme !in setOf("raw","literal","bundle","path","whole","cloud") }.forEach { add(it,0) }
                         phraseSpans(r.prior+r.parts,r.prior.size).forEach { add(it.segment,1) }
                     }
                     if (text.isNotEmpty() && (trials || sentences) && r.parts.none { it.scheme=="raw" }) {
