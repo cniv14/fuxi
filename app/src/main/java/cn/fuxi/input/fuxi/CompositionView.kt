@@ -9,7 +9,7 @@ import android.view.View
 import android.widget.*
 
 internal class CompositionView(context:Context, private val p:FuxiPrefs,
-    private val interactive:Boolean=false) : LinearLayout(context) {
+    private val interactive:Boolean=false, private val wheelPreview:Boolean=false) : LinearLayout(context) {
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     private fun bg(index:Int)=GradientDrawable().apply {
         setColor(p.color(index))
@@ -205,8 +205,8 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
 
     private fun View.candidate(word:Segment,pick:(Segment)->Unit) {
         tap { pick(word) }
-        if(!interactive) return
-        val glide=p.flag("glide_pick",false)
+        if(!interactive && !wheelPreview) return
+        val glide=interactive && p.flag("glide_pick",false)
         var choosing=false
         var over:View?=null
         fun hover(v:View?) {
@@ -220,7 +220,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         }
         var x=0f
         var y=0f
-        if(p.flag("candidate_wheel")) setOnLongClickListener { v ->
+        if(wheelPreview || p.flag("candidate_wheel")) setOnLongClickListener { v ->
             if(choosing) return@setOnLongClickListener false
             val actions=WordAction.entries
             val menu=Orbit(v,actions.map { it.title },p) { choice -> tune(word,actions[choice]) }

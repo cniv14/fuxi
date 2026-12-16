@@ -52,8 +52,61 @@ internal fun punctuation(value:String,full:Boolean):String {
         '>' -> "》"
         '\\' -> "、"
         '$' -> "￥"
+        '^' -> "……"
         '"' -> "“"
         '\'' -> "‘"
         else -> if(half in '!'..'~' && !half.isLetterOrDigit()) (half+0xfee0).toString() else value
+    }
+}
+
+/** Long-press choices are literal. Their order and output never depend on TypingMode. */
+internal fun longPressValues(group:String,letters:Boolean):List<String> {
+    val values=linkedSetOf<String>()
+    var at=0
+    while(at<group.length) {
+        val end=group.offsetByCodePoints(at,1)
+        val value=group.substring(at,end)
+        at=end
+        val c=value.singleOrNull()
+        val ascii=if(c!=null && c in '！'..'～') c-0xfee0 else c
+        if(!letters && ascii!=null && ascii in '!'..'~' && !ascii.isLetterOrDigit()) {
+            values.add(ascii.toString())
+            values.add((ascii+0xfee0).toString())
+            values.add(punctuation(ascii.toString(),true))
+        } else values.add(value)
+    }
+    return values.toList()
+}
+
+private val symbolNames=mapOf(
+    '!' to "感叹号", '@' to "艾特符", '#' to "井号", '$' to "美元符", '%' to "百分号",
+    '^' to "脱字符", '&' to "与号", '*' to "星号", '(' to "左圆括号", ')' to "右圆括号",
+    '`' to "反引号", '~' to "波浪号", '-' to "连字符", '_' to "下划线", '=' to "等号",
+    '+' to "加号", '\\' to "反斜杠", '|' to "竖线", '/' to "斜杠", ';' to "分号",
+    ':' to "冒号", '\'' to "单引号", '"' to "双引号", '[' to "左方括号", ']' to "右方括号",
+    '{' to "左花括号", '}' to "右花括号", ',' to "逗号", '.' to "点号", '<' to "小于号",
+    '>' to "大于号", '?' to "问号", '。' to "句号", '、' to "顿号", '…' to "单省略号",
+    '⋯' to "居中省略号", '—' to "破折号", '–' to "短破折号", '·' to "间隔号",
+    '‘' to "左单引号", '’' to "右单引号", '“' to "左双引号", '”' to "右双引号",
+    '《' to "左书名号", '》' to "右书名号", '〈' to "左单书名号", '〉' to "右单书名号",
+    '【' to "左方头括号", '】' to "右方头括号", '〔' to "左六角括号", '〕' to "右六角括号",
+    '「' to "左直角引号", '」' to "右直角引号", '『' to "左双直角引号", '』' to "右双直角引号",
+    '￥' to "人民币符", '¥' to "日元符", '€' to "欧元符", '£' to "英镑符", '¢' to "美分符",
+    '×' to "乘号", '÷' to "除号", '±' to "正负号", '−' to "减号", '≈' to "约等号",
+    '≠' to "不等号", '‰' to "千分号", '©' to "版权符", '®' to "注册商标", '™' to "商标符",
+    '℃' to "摄氏度", '°' to "度数符", '✓' to "对勾", '✔' to "粗对勾", '✗' to "叉号",
+    '‼' to "双感叹号", '¡' to "倒感叹号", '¿' to "倒问号", '№' to "编号符", '§' to "章节符",
+    '¦' to "断竖线", '✳' to "八辐星号", '•' to "项目符号"
+)
+
+internal fun symbolHint(value:String):String {
+    if(value=="……") return "省略号"
+    val c=value.singleOrNull()
+    val ascii=if(c!=null && c in '！'..'～') c-0xfee0 else c
+    val name=symbolNames[ascii] ?: return Character.getName(value.codePointAt(0)) ?: value
+    return when {
+        c!=ascii -> "全角\n$name"
+        c!=null && c in '!'..'~' -> "半角\n$name"
+        else -> name
     }
 }

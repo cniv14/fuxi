@@ -69,6 +69,11 @@ fun main(args: Array<String>) = runBlocking {
     check(wheelSector(0f,-75f,100f,4)==0 && wheelSector(75f,0f,100f,4)==1)
     check(wheelSector(-75f,0f,100f,4)==3 && wheelSector(0f,20f,100f,4)==-1)
     check(wheelSector(0f,160f,100f,4)==-1)
+    check(wheelBounds(200f,400f,6,1f,100,0,0,0,24,400,780)==WheelBounds(99,299,202))
+    check(wheelBounds(200f,400f,6,1f,100,-20,60,0,24,400,780)==WheelBounds(79,359,202))
+    check(wheelBounds(5f,775f,9,1f,150,-30,40,10,24,390,780)==WheelBounds(10,441,339))
+    check(wheelBounds(590f,1f,9,2f,150,0,0,0,30,600,430)==WheelBounds(200,30,400))
+    check(wheelBounds(200f,200f,6,2f,70,0,0,0,0,600,600).size==283)
     check(CloudProtocol.eligible("nihao",true,true,false))
     check(!CloudProtocol.eligible("nihao",true,false,false) && !CloudProtocol.eligible("nihao",true,true,true))
     check(!CloudProtocol.eligible("nihao",false,true,false) && !CloudProtocol.eligible("a123b",true,true,false))
@@ -271,6 +276,16 @@ fun main(args: Array<String>) = runBlocking {
     check(revealWord(120,320,200,0,80,true)==0)
     check(revealWord(0,320,640,100,530,true)==210)
     check(revealWord(0,320,640,100,530,false)==100)
+    check(longPressValues("！!",false)==listOf("!","！"))
+    check(longPressValues("^…⋯～~",false)==listOf("^","＾","……","…","⋯","~","～"))
+    check(longPressValues("abc",true)==listOf("a","b","c"))
+    check(longPressValues("😀",false)==listOf("😀"))
+    check(symbolHint(",")=="半角\n逗号" && symbolHint("，")=="全角\n逗号" && symbolHint("……")=="省略号")
+    for(key in (FuxiLayout.rows+FuxiLayout.nine).flatten().filter { it.more.isNotEmpty() && !it.main.startsWith("letters:") }) {
+        val menu=longPressValues(key.more,false)
+        check(menu.size in 2..10) { menu.toString() }
+        check(menu.all { symbolHint(it).any { ch -> ch in '一'..'龥' } }) { menu.toString() }
+    }
     val halfMode=TypingMode()
     val wideMode=halfMode.toggleWidth()
     check(!halfMode.chinese && wideMode.chinese && wideMode.toggleWidth()==halfMode)
@@ -279,6 +294,9 @@ fun main(args: Array<String>) = runBlocking {
     for(wide in listOf(true,false)) {
         val english=TypingMode(wide,false)
         val chinese=english.togglePunctuation()
+        check(chinese.key("^")=="……" && chinese.key("＾")=="……")
+        check(english.key("^")=="^" && english.key("＾")=="^")
+        check(chinese.key(FuxiLayout.rows.first().first { it.main=="y" }.down)=="……")
         for((half,full) in listOf("," to "，","." to "。","?" to "？",";" to "；","'" to "‘","\"" to "“",
             "[" to "【","]" to "】","<" to "《",">" to "》","`" to "｀")) {
             check(chinese.key(half)==full && english.key(full)==half)

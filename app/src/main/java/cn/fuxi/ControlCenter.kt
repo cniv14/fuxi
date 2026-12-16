@@ -395,6 +395,7 @@ class ControlCenter : ComponentActivity() {
         put(showValue,16)
         val field=EditText(this@ControlCenter).apply {
             inputType=android.text.InputType.TYPE_CLASS_NUMBER
+            if(start<0) inputType=inputType or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
             setText(value.toString())
             selectAll()
         }
@@ -431,7 +432,7 @@ class ControlCenter : ComponentActivity() {
             )[demo]
             val word=sample.last()
             val menu=listOf(listOf("苹果","平果","萍果"),listOf("代码","代号","代表"),listOf("你好","你号","拟好"))[demo]
-            put(CompositionView(this@ControlCenter,p).apply {
+            put(CompositionView(this@ControlCenter,p,wheelPreview=page==13).apply {
                 render(sample.dropLast(1),word.code,Choices(listOf(word),menu.map { word.copy(text=it) }))
             },12)
         }
@@ -443,6 +444,16 @@ class ControlCenter : ComponentActivity() {
                 note("开启后，先从候选向下拖一小段，再左右移动。滑回候选栏上方可取消。")
                 toggle("长按候选显示轮盘","candidate_wheel")
                 toggle("长按标点和字母组显示轮盘","symbol_wheel")
+                fun adjust(title:String,key:String,range:IntRange,initial:Int) =
+                    slider(title,key,range.first,range.last,initial)
+                adjust("轮盘大小（%）","wheel_scale",WheelSettings.scale,100)
+                adjust("水平偏移（dp）","wheel_dx",WheelSettings.horizontal,0)
+                adjust("垂直偏移（dp）","wheel_dy",WheelSettings.vertical,0)
+                note("负值向左或向上，正值向右或向下。长按上方预览中的候选可试用轮盘，不改变词频。")
+                button("恢复轮盘大小和位置") {
+                    p.store.edit().remove("wheel_scale").remove("wheel_dx").remove("wheel_dy").apply()
+                    show()
+                }
                 note("沿圆环拖到目标后松开，移回中心取消。忘记会清除本地学习和优先级，内置词仍可出现。")
             }
             card("键盘动效") {

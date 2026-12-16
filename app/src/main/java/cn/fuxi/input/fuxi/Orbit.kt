@@ -1,6 +1,7 @@
 package cn.fuxi.input.fuxi
 
 import android.graphics.*
+import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
@@ -12,11 +13,11 @@ import kotlin.math.*
 
 /** Non-touchable so the key that received DOWN retains the entire gesture. */
 internal class Orbit(private val anchor:View,private val labels:List<String>,private val prefs:FuxiPrefs,
-                     private val choose:(Int)->Unit):View(anchor.context) {
+                     private val hints:List<String> = emptyList(),private val choose:(Int)->Unit):View(anchor.context) {
     private val d=resources.displayMetrics.density
-    private val size=minOf(((if(labels.size>7) 226 else 202)*d).toInt(),anchor.rootView.width)
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign=Paint.Align.CENTER }
-    private val popup=PopupWindow(this,size,size,false).apply {
+    private val popup=PopupWindow(this,0,0,false).apply {
+        if(Build.VERSION.SDK_INT>=29) setIsLaidOutInScreen(true)
         isClippingEnabled=false
         isTouchable=false
         animationStyle=0
@@ -28,14 +29,28 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
     private var dragged=false
     private val animated=prefs.flag("glow",false)
     fun open(x:Float,y:Float):Boolean {
-        if(!anchor.isAttachedToWindow || size<=0 || labels.isEmpty()) return false
+        if(!anchor.isAttachedToWindow || labels.isEmpty()) return false
         anchor.getLocationOnScreen(point)
         touch[0]=point[0]+x
         touch[1]=point[1]+y
-        val left=(touch[0]-size/2).roundToInt().coerceIn(0,(resources.displayMetrics.widthPixels-size).coerceAtLeast(0))
+        val frame=Rect()
+        anchor.getWindowVisibleDisplayFrame(frame)
+        val bounds=wheelBounds(touch[0],touch[1],labels.size,d,prefs.number("wheel_scale",100),
+            prefs.number("wheel_dx",0),prefs.number("wheel_dy",0),frame.left,frame.top,frame.right,frame.bottom)
+        if(bounds.size<=0) return false
+        popup.width=bounds.size
+        popup.height=bounds.size
+        // Drop-down positioning can flip above its anchor near the keyboard's bottom row.
+        var left=bounds.left
+        var top=bounds.top
+        if(Build.VERSION.SDK_INT<29) {
+            val local=IntArray(2)
+            anchor.getLocationInWindow(local)
+            left+=local[0]-point[0]
+            top+=local[1]-point[1]
+        }
         try {
-            val top=(touch[1]-size/2).roundToInt().coerceIn(0,(resources.displayMetrics.heightPixels-size).coerceAtLeast(0))
-            popup.showAsDropDown(anchor,left-point[0],top-point[1]-anchor.height,Gravity.START)
+            popup.showAtLocation(anchor,Gravity.LEFT or Gravity.TOP,left,top)
         } catch(_:WindowManager.BadTokenException) { return false }
         if(prefs.flag("haptics")) anchor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         if(animated) {
@@ -48,9 +63,11 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         if(!popup.isShowing || width==0) return
         if(hypot(event.rawX-touch[0],event.rawY-touch[1])>12*d) dragged=true
         getLocationOnScreen(point)
-        val choice=if(!dragged) -1 else wheelSector(event.rawX-point[0]-width/2,event.rawY-point[1]-height/2,width/2f,labels.size)
+        val radius=width*scaleX/2f
+        val choice=if(!dragged) -1 else wheelSector(event.rawX-point[0]-radius,event.rawY-point[1]-radius,radius,labels.size)
         if(active!=choice) {
             active=choice
+            contentDescription=hints.getOrNull(active) ?: labels.getOrNull(active) ?: "取消"
             if(active>=0 && prefs.flag("haptics")) anchor.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             invalidate()
         }
@@ -88,8 +105,15 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             canvas.drawText(title,x,y-(paint.ascent()+paint.descent())/2,paint)
         }
         paint.color=0xff92eddf.toInt()
-        paint.textSize=.145f*r
-        canvas.drawText(labels.getOrNull(active) ?: "取消",0f,-(paint.ascent()+paint.descent())/2,paint)
+        val hint=hints.getOrNull(active)
+        val lines=hint?.split('\n') ?: listOf(labels.getOrNull(active) ?: "取消")
+        for((index,line) in lines.withIndex()) {
+            paint.textSize=.145f*r
+            val length=paint.measureText(line)
+            if(length>r*.84f) paint.textSize*=r*.84f/length
+            val y=(index-(lines.size-1)*.5f)*r*.20f
+            canvas.drawText(line,0f,y-(paint.ascent()+paint.descent())/2,paint)
+        }
     }
 }
 

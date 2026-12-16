@@ -71,6 +71,25 @@ internal class Priorities(private val scores:Map<Segment,Int>) {
     }
 }
 
+internal object WheelSettings {
+    val scale = 70..150
+    val horizontal = -60..60
+    val vertical = -100..100
+}
+
+internal data class WheelBounds(val left:Int,val top:Int,val size:Int)
+
+internal fun wheelBounds(x:Float,y:Float,count:Int,density:Float,percent:Int,dx:Int,dy:Int,
+                         left:Int,top:Int,right:Int,bottom:Int):WheelBounds {
+    val base=if(count>7) 226 else 202
+    val size=minOf((base*density*percent.coerceIn(WheelSettings.scale)/100).roundToInt(),
+        right-left,bottom-top).coerceAtLeast(0)
+    fun origin(touch:Float,shift:Int,start:Int,end:Int)=
+        (touch+shift*density-size/2f).roundToInt().coerceIn(start,maxOf(start,end-size))
+    return WheelBounds(origin(x,dx.coerceIn(WheelSettings.horizontal),left,right),
+        origin(y,dy.coerceIn(WheelSettings.vertical),top,bottom),size)
+}
+
 internal fun wheelSector(x:Float,y:Float,radius:Float,count:Int):Int {
     val distance=kotlin.math.hypot(x,y)
     if(count<=0 || distance<radius*.39f || distance>radius*1.45f) return -1

@@ -98,17 +98,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     fun symbolWheel(source:View,x:Float,y:Float,symbols:String,letters:Boolean):Orbit? {
         if(!prefs.flag("symbol_wheel")) return null
-        val values=mutableListOf<String>()
-        var start=0
-        while(start<symbols.length) {
-            val end=symbols.offsetByCodePoints(start,1)
-            val v=symbols.substring(start,end)
-            val item=if(letters) v else typing.key(v)
-            if(item !in values) values.add(item)
-            start=end
-        }
+        val values=longPressValues(symbols,letters)
         if(values.size !in 2..10) return null
-        val menu=Orbit(source,if(letters) values.map(::label) else values,prefs) { index ->
+        val hints=if(letters) emptyList() else values.map(::symbolHint)
+        val menu=Orbit(source,if(letters) values.map(::label) else values,prefs,hints) { index ->
             if(letters) action(values[index]) else literal(values[index])
         }
         return menu.takeIf { it.open(x,y) }
@@ -963,18 +956,22 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         strip.visibility=VISIBLE
         highlighted = null
         strip.removeAllViews()
-        val seen=mutableSetOf<String>()
-        var offset=0
-        while(offset<symbols.length) {
-            val end=symbols.offsetByCodePoints(offset,1)
-            val symbol=if(letters) symbols.substring(offset,end) else typing.key(symbols.substring(offset,end))
-            if(seen.add(symbol)) button(textButton(if(letters) label(symbol) else symbol,20f) {
+        for(symbol in longPressValues(symbols,letters)) {
+            button(textButton(if(letters) label(symbol) else symbol,20f) {
                 dismissGroup()
                 if(letters) action(symbol) else literal(symbol)
+            }.apply {
+                if(!letters) contentDescription=symbolHint(symbol)
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                    this,8,20,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                maxLines=1
             })
-            offset=end
         }
-        button(textButton("×", 22f) { dismissGroup() })
+        button(textButton("×",18f) { dismissGroup() }.apply {
+            contentDescription="关闭"
+            if(!letters) androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                this,8,16,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+        },if(letters) 1f else 2.5f)
     }
 
     fun trackGroup(source: View, x: Float, y: Float) {
@@ -991,6 +988,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if (highlighted == next) return
         highlighted?.background = tile(0xad18284c.toInt())
         highlighted = next
+        val hint=strip.getChildAt(strip.childCount-1) as? TextView
+        if(hint!=null) hint.text=if(next===hint) "×" else next?.contentDescription ?: "×"
         next?.background = tile(0xff28776d.toInt())
     }
 
