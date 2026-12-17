@@ -145,7 +145,7 @@ partial class Center : Window {
         content.Children.Clear();scroll.ScrollToHome();
         switch(i){
             case 0:Appearance();break;case 1:LayoutPage();break;case 2:Schemes();break;
-            case 3:Learning();break;case 4:Statistics();break;case 5:SyncPage();break;case 6:Inference();break;case 7:English();break;
+            case 3:Learning();break;case 4:Statistics();break;case 5:SyncPage();break;break;case 7:English();break;
         }
     }
     Center(int initial){
@@ -212,7 +212,7 @@ partial class Center : Window {
             MessageBox.Show(e.Exception.Message,Caption);e.Handled=true;
         };
         try{
-            var w=new Center(args.Contains("--train")?5:args.Contains("--model")?6:args.Contains("--english")?7:0);
+            var w=new Center(args.Contains("--sync")?5:args.Contains("--english")?7:0);
             if(test)w.ContentRendered+=(s,e)=>w.Check();
             return app.Run(w);
         }catch(Exception ex){
