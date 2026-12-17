@@ -1,0 +1,51 @@
+name: Windows x64
+on:
+  push:
+    branches: [fuxi-mobile]
+    paths: ['desktop/**', '.github/workflows/windows-x64.yml', 'app/src/main/res/raw/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: rime/librime
+          ref: 7dc0efbcd7b920affda3f922822dd46cdbdc6b03
+          path: desktop/librime
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+        id: msys
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-leveldb mingw-w64-ucrt-x86_64-marisa
+            mingw-w64-ucrt-x86_64-opencc mingw-w64-ucrt-x86_64-yaml-cpp
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-cmake
+      - name: Build x64 TSF service and librime
+        working-directory: desktop
+        env:
+          TOOLCHAIN: ${{ steps.msys.outputs.msys2-location }}\ucrt64
+        run: |
+          $env:PATH="$env:TOOLCHAIN\bin;$env:PATH"
+          "TOOLCHAIN=$env:TOOLCHAIN" >> $env:GITHUB_ENV
+          python fork/install_overlay.py
+          if ($LASTEXITCODE) { throw "overlay failed" }
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { throw "configure failed" }
+          cmake --build build --target FuxiTextService --parallel 4
+          if ($LASTEXITCODE) { throw "TSF failed" }
+          cmake -S librime -B build/librime -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TEST=OFF -DENABLE_LOGGING=OFF -DBUILD_STATIC=OFF "-DCMAKE_PREFIX_PATH=$env:TOOLCHAIN"
+          if ($LASTEXITCODE) { throw "Rime configure failed" }
+          cmake --build build/librime --target rime --parallel 4
