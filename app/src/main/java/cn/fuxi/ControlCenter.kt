@@ -54,6 +54,7 @@ class ControlCenter : ComponentActivity() {
         when {
             kind=="extra" && uri!=null -> deployImport(uri)
             kind=="extra" -> chooseImport()
+            uri!=null && kind=="sync_in" -> confirm("合并自己的同步文件？文件中的忘记操作也会应用到本机。") { process(kind,uri) }
             uri!=null -> process(kind,uri)
         }
     }
@@ -85,6 +86,7 @@ class ControlCenter : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        ProfileSync.schedule(this)
         if(!busy && page in listOf(8,5)) show()
     }
     override fun onWindowFocusChanged(hasFocus:Boolean) {
@@ -370,9 +372,12 @@ class ControlCenter : ComponentActivity() {
         "import" -> "正在识别 ZIP 中的方案…"
         "model" -> "正在验证模型…"
         "theme_in" -> "正在检查配色…"
+        "sync_in","sync_dir" -> "正在合并个人词库…"
         else -> "正在导出…"
     },kind!="import") {
         when(kind) {
+            "sync_dir" -> ProfileSync.connect(this,uri)
+            "sync_in","sync_out" -> ProfileSync.transfer(this,uri,kind=="sync_out")
             "theme_in" -> {
                 val bytes=ByteArray(65537)
                 var total=0
@@ -1141,7 +1146,7 @@ class ControlCenter : ComponentActivity() {
     }
     private fun learning() {
         card("本机学习") {
-            toggle("隐私模式","private",false)
+            toggle("隐私模式","private",false,true)
             note("开启后暂停词频学习、个人排序、打字统计和样本采集。密码和邮箱输入框直接输入。网址或浏览器搜索框可以用方案输入，不保存记录。")
             toggle("学习词频与自造词","learn")
             note("自动按编码方案切分。五笔、全拼、自然码和各导入方案独立组词，标点与英文会断开。")
@@ -1151,6 +1156,31 @@ class ControlCenter : ComponentActivity() {
                 button("模型推理") { go(6) }
                 button("数据导出") { go(5) }
             }
+        }
+        card("双端同步") {
+            note("与 Windows 共享拼音、五笔 86 和英语的词频、自造词及优先级。忘记操作会同步。打字日志、剪贴板和训练样本留在本机。")
+            note("同步文件包含可读词条和编码。仅选择自己的私有目录，由你的文件同步工具在两端传输。打开键盘或设置时自动合并，每分钟最多一次。")
+            val linked=p.string("sync_tree").isNotEmpty()
+            if(linked) note(p.string("sync_status").ifEmpty { "已选择目录" })
+            if(p.flag("private",false)) note("隐私模式下暂停同步")
+            else {
+                line {
+                    button(if(linked) "更换目录" else "选择同步目录",true) {
+                        confirm("允许在所选文件夹读写伏羲个人词库？请确保该目录未公开共享。") {
+                            action="sync_dir"
+                            picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION))
+                        }
+                    }
+                    if(linked) button("立即同步") { work("正在合并词库…") { ProfileSync.sync(this@ControlCenter) } }
+                }
+                line {
+                    button("导出词库") { pick("sync_out",ProfileSync.ANDROID) }
+                    button("合并词库") { pick("sync_in") }
+                }
+            }
+            if(linked) button("断开目录",red=true) { work("正在断开…") { ProfileSync.connect(this@ControlCenter,null) } }
         }
         card("候选优先级") {
             note("长按候选，拖到提高、降低、置顶、还原、忘记或选中。回到中心松开可取消。")

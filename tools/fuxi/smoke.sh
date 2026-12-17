@@ -7,6 +7,9 @@ cd "$(dirname "$0")/../.."
 : "${JSON_JAR:?Set JSON_JAR to org.json:json:20250517}"
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT
+python3 tools/fuxi/sync_queries.py
+g++ -std=c++17 -O2 tools/fuxi/profile_sync_test.cpp -o "$tmpdir/test-sync"
+"$tmpdir/test-sync"
 src=app/src/main/java/cn/fuxi/input/fuxi
 lib="$GRADLE_HOME/lib"
 classpath="$JSON_JAR:$lib/kotlin-stdlib-2.3.21.jar:$lib/kotlinx-coroutines-core-jvm-1.10.2.jar"
@@ -25,4 +28,4 @@ g++ -std=c++17 "${extra[@]}" -O2 -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_H
     -no-stdlib -no-reflect -classpath "$classpath" "$src"/{FuxiLayout,CandidateViewport,CustomLayout,FreeLayout,Student,FuxiEngine,NativeRime,NativeTables,SchemeFiles,SchemeUpdate,SchemeImport,Checkpoint,Punctuation,Segmentation,CloudProtocol,LocalData,ThemeSpec,PhraseLearning}.kt \
     tools/fuxi/Smoke.kt -d "$tmpdir/smoke.jar"
 "$JAVA_HOME/bin/java" -Djava.library.path="$tmpdir" -cp "$classpath:$tmpdir/smoke.jar" \
-    cn.fuxi.input.fuxi.SmokeKt "$tmpdir"
+    cn.fuxi.input.fuxi.SmokeKt "${FUXI_NATIVE_TEST:-$tmpdir}"

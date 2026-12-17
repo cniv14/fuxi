@@ -54,6 +54,7 @@ class FuxiInputMethodService : LifecycleInputMethodService() {
         super.onStartInputView(info,restarting)
         unload?.cancel()
         board?.start(info)
+        if(FuxiKeyboard.permitsHistory(info)) ProfileSync.schedule(this)
     }
     override fun onFinishInputView(finishingInput:Boolean) {
         board?.finish()

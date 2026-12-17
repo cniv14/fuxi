@@ -73,3 +73,14 @@ NativeTables 首次从现有词表生成标准词典。拼音与自然码采用 
 - 伏羲候选图、译码器设计、图标和模型来自提供的伏羲 Windows 工程及模型归档。应用图标使用原版青蓝后天八卦。
 - librime 的 C++ 接口头文件取自 [1.16.1](https://github.com/rime/librime/tree/1.16.1)，许可见 app/src/main/cpp/include/LICENSE。Android 静态库与 Boost 头文件由 [prebuilt](https://github.com/fcitx5-android/prebuilt/tree/86ce2c95d42f1132746fbf60c278193aa1f4b758) 提供。
 - 五笔来自极点五笔 86 主表 4.3（MIT）。[白霜拼音](https://github.com/gaboolic/rime-frost/tree/fa324e58fc2df99e19c903c33b37c98ab6cc0132) 使用 8105、41448、GB18030-2022、base、ext、others、corrections 七张表和通用配置。另用同一版本的部分细胞词库补充全拼、自然码和五笔。五笔用极点单字全码按词长取码。执行 `python3 tools/fuxi/expand.py /path/to/rime-frost` 可重新生成三份补充表，来源和散列值见 tools/fuxi/extra_manifest.json。英文来自 [Rime Ice](https://github.com/iDvel/rime-ice/blob/main/en_dicts/en.dict.yaml)。白霜、英文与五笔各自许可文本见 app/src/main/res/raw。文件来源及散列值见 tools/fuxi/manifest.json。
+
+## Windows x64 与双端词库
+
+Windows 构建入口为 `.github/workflows/windows-x64.yml`，使用 UCRT64、固定提交的 librime、Windows Python 3.12 和 .NET Framework WPF。构建机先合入 desktop/fork，再编译 TSF、配置中心、同步库及 MSI 安装动作。desktop/windows/package_msi.py 从 Android 源资源还原白霜 FXP1 表，合入补充词库。使用 msiexec 进行管理安装解包时只校验文件，不注册系统输入法。构建流程还在解包目录运行配置中心和输入回归测试。
+
+两个客户端编译同一个 shared/profile_sync.cpp。同步时各自读取本机 SQLite 快照，按设备累计新增词频；同一代计数按设备取最大值，忘记后用新一代替代旧一代。手动优先级另行记录时间，冲突时同码只保留一个置顶。自造词保留方案、编码和词条，缺少内部切分的词在 Windows 作为单个词条使用。同步文件上限 32 MiB、20 万项。仅在本机数据库事务中提交成功合并的变化。使用以下命令验证合并规则。
+
+```sh
+g++ -std=c++17 tools/fuxi/profile_sync_test.cpp -o /tmp/fuxi-sync-test
+/tmp/fuxi-sync-test
+```

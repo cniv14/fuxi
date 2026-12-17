@@ -4,9 +4,24 @@
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/cniv14/fuxi/releases) 下载 ARM64 测试 APK。需要 Android 6.0 或更高版本的 64 位 ARM 系统。首次打开新版会进入五步使用引导。可跳过，以后在首页点「使用引导」重新查看。
+从 [GitHub Releases](https://github.com/cniv14/fuxi/releases) 下载对应平台的安装包。
 
-本分支应用 ID 为 `cn.fuxi`。可从同签名的 0.2.0-alpha.1、alpha.2、alpha.3、alpha.4、alpha.5、alpha.6、alpha.7、alpha.8、alpha.9 或 alpha.10 更新，保留已勾选的输入方案。与早期 `org.fcitx.fcitx5.android.fx.debug` 分开安装，不能覆盖更新，也不会读取旧应用中的数据。当前版本使用调试签名，建议先在普通文本框试用。
+**Windows x64** 选择 `.msi`。建议 Windows 10/11 x64，使用系统自带的 .NET Framework、Windows Installer 和 SQLite。安装后在中文输入法列表中选择伏羲，用开始菜单的「伏羲配置中心」管理方案与个人词库。MSI 是未签名的 Lite 测试版，含原生 TSF 输入服务、librime、五笔 86、白霜全拼和英语词库，不含训练环境、Qwen 或 CUDA 运行库。程序安装到 Program Files，配置和词库保存在当前用户的 `%LOCALAPPDATA%\Fuxi`。原便携开发版的 profile.sqlite3 不会自动迁移。
+
+**Android ARM64** 选择 `.apk`。需要 Android 6.0 或更高版本的 64 位 ARM 系统。首次打开新版会进入五步使用引导。可跳过，以后在首页点「使用引导」重新查看。
+
+本分支应用 ID 为 `cn.fuxi`。可从同签名的 0.2.0-alpha.1、alpha.2、alpha.3、alpha.4、alpha.5、alpha.6、alpha.7、alpha.8、alpha.9、alpha.10、alpha.11 或 alpha.12 更新，保留已勾选的输入方案。与早期 `org.fcitx.fcitx5.android.fx.debug` 分开安装，不能覆盖更新，也不会读取旧应用中的数据。当前版本使用调试签名，建议先在普通文本框试用。
+
+## 双端同步
+
+Windows 从「伏羲配置中心 → 双端同步」进入，Android 从「词频与学习 → 双端同步」进入。同步默认关闭。两种方式任选一种。
+
+- **离线交换**。在一端导出 `.fxs`，传到另一端点「合并词库」。把合并后的文件再传回第一端，双方都能得到最新结果。
+- **共享目录**。在两端各选一个由你自己的文件同步工具保持一致的私有文件夹。Windows 写 `Fuxi-Windows.fxs`，Android 写 `Fuxi-Android.fxs`。配置中心打开时 Windows 每分钟合并一次，Android 打开设置或调出普通输入键盘时合并，每分钟最多一次，也能点「立即同步」。断开后保留本地词库和已有文件。
+
+按方案、编码和词条同步五笔 86、全拼、英语的词频、自造词、提高、降低、置顶、还原和忘记。英语计数按词形合并。重复导入不重复计数。优先级冲突按最近一次同步记录的修改决定，建议开启两端系统自动校时。忘记会覆盖旧计数，之后可以重新学习。Android 纯血 Rime 独立用户库、自然码及导入方案不参加本次同步。
+
+同步文件是明文，包含词条、编码和防止旧数据恢复的忘记记录，校验用于识别文件损坏。只使用自己的文件，勿公开分享。没有内置中转服务器，不传输剪贴板、打字日志、训练样本、云端密钥或原始数据库。
 
 ## 输入
 

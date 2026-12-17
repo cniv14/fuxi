@@ -29,6 +29,7 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE TABLE IF NOT EXISTS priorities(scheme TEXT,code TEXT,word TEXT,level INTEGER,PRIMARY KEY(scheme,code,word))")
     }
     @Volatile private var cached:Priorities?=null
+    internal fun invalidatePriorities() { cached=null }
     @Synchronized fun priorities():Priorities {
         cached?.let { return it }
         return Priorities(rows("SELECT word,code,scheme,level FROM priorities").associate {
