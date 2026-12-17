@@ -122,13 +122,13 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
     private var pure=false
     private var live:RimeSession?=null
-    private val nativeInput get()=pure && !literalInput
+    private val nativeInput get()=pure && !direct
 
     // One command at a time. A cancelled editor's responses can never be
     // committed into another field. Keep deferred keys in arrival order.
-    private fun nativeSend(command:Int,unhandled:()->Unit={}) {
+    private fun nativeSend(command:Int,mask:Int=0,unhandled:()->Unit={}) {
         if(waiting) {
-            deferredInput.add { nativeSend(command,unhandled) }
+            deferredInput.add { nativeSend(command,mask,unhandled) }
             return
         }
         val ticket=++serial
@@ -139,9 +139,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 reloadJob?.join()
                 val mode=selection.single()
                 val previous=live
+                val initial=prefs.string("rime_options/"+mode.key)+(if(latin) " +ascii_mode" else " -ascii_mode")
                 val (session,result)=withContext(Dispatchers.IO) {
-                    val session=previous ?: files.native(mode).let { RimeSession(it.first,it.second) }
-                    session to session.send(command,incognito)
+                    val session=previous ?: files.native(mode).let { RimeSession(it.first,it.second,initial) }
+                    session to session.send(command,incognito,mask)
                 }
                 if(ticket!=serial) return@launch
                 waiting=false
@@ -150,8 +151,20 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 pending=result.input
                 choices=result.preview
                 focus=if(composing) 0 else -1
-                page=result.selected/prefs.number("menu_rows",7)
-                if(!result.handled && result.committed.isEmpty()) unhandled()
+                page=result.page
+                preview.nativeFrame=result.takeIf { composing }
+                preview.canForget=personal
+                if(latin!=result.ascii) {
+                    latin=result.ascii
+                    prefs.set("latin_direct",latin)
+                    typing=typing.forLanguage(latin)
+                    prefs.typingMode=typing
+                    nextDoubleClose=false
+                    nextSingleClose=false
+                    shifted=false
+                    keys.forEach { it.invalidate() }
+                }
+                if(!result.handled) unhandled()
                 if(command==RimeSession.COMMIT && composing) {
                     deferredInput.clear()
                     Toast.makeText(ime,"请先完成选词或取消编码",Toast.LENGTH_SHORT).show()
@@ -162,6 +175,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 if(ticket!=serial) return@launch
                 waiting=false
                 live=null
+                preview.nativeFrame=null
                 pending=""
                 choices=null
                 deferredInput.clear()
@@ -178,37 +192,96 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
     }
 
+    private fun afterNativeCommit(task:()->Unit) {
+        if(!composing) task()
+        else {
+            nativeSend(RimeSession.COMMIT)
+            deferredInput.addFirst(task)
+        }
+    }
+
+    // Android still owns system shortcuts and Back. Only route physical keys
+    // while our input view is visible, and never retain an event across fields.
+    private val pressed=mutableMapOf<Int,Int>()
+    fun hardware(event:KeyEvent):Boolean {
+        if(!nativeInput || event.deviceId<0 || event.isMetaPressed || !prefs.flag("native_hardware",false)) return false
+        val key=event.keyCode
+        val released=event.action==KeyEvent.ACTION_UP
+        val code=if(released) pressed.remove(key) ?: return false else when(key) {
+            KeyEvent.KEYCODE_DEL -> 0xff08
+            KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER -> 0xff0d
+            KeyEvent.KEYCODE_TAB -> 0xff09
+            KeyEvent.KEYCODE_ESCAPE -> 0xff1b
+            KeyEvent.KEYCODE_FORWARD_DEL -> 0xffff
+            KeyEvent.KEYCODE_MOVE_HOME -> 0xff50
+            KeyEvent.KEYCODE_MOVE_END -> 0xff57
+            KeyEvent.KEYCODE_DPAD_LEFT -> 0xff51
+            KeyEvent.KEYCODE_DPAD_UP -> 0xff52
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 0xff53
+            KeyEvent.KEYCODE_DPAD_DOWN -> 0xff54
+            KeyEvent.KEYCODE_PAGE_UP -> 0xff55
+            KeyEvent.KEYCODE_PAGE_DOWN -> 0xff56
+            in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> 0xffbe+key-KeyEvent.KEYCODE_F1
+            else -> event.getUnicodeChar(event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON))
+                .takeIf { it in 32..126 } ?: return false
+        }
+        val mask=(if(event.isShiftPressed) 1 else 0) or (if(event.isCtrlPressed) 4 else 0) or
+            (if(event.isAltPressed) 8 else 0)
+        if(released) nativeSend(code,mask or RimeSession.RELEASE)
+        else {
+            pressed[key]=code
+            val down=KeyEvent(event)
+            nativeSend(code,mask) {
+                ime.currentInputConnection?.let { ic ->
+                    ic.sendKeyEvent(down)
+                    ic.sendKeyEvent(KeyEvent.changeAction(down,KeyEvent.ACTION_UP))
+                }
+            }
+        }
+        return true
+    }
+
     private fun nativeAction(key:String):Boolean {
+        val ch=punctuation(key,false).singleOrNull()
         when {
+            key.startsWith("rime:") -> rimeBinding(key)?.let { (code,mask) ->
+                nativeSend(code,mask)
+                nativeSend(code,mask or RimeSession.RELEASE)
+            }
+            key=="language" -> afterNativeCommit { nativeSend(RimeSession.LANGUAGE) }
+            key=="⇧" -> return false
+            latin && !composing -> return false
             key.length==1 && key[0] in 'a'..'z' -> {
                 val letter=if(shifted) key.uppercase() else key
                 shifted=false
                 keys.forEach { it.invalidate() }
-                nativeSend(letter[0].code) { ime.commitText(letter) }
+                nativeSend(letter[0].code) { afterNativeCommit { ime.commitText(letter) } }
             }
             key.startsWith("letters:") -> showGroup(key.drop(8),true)
-            key.startsWith("code:") -> key.drop(5).forEach { ch ->
-                nativeSend(ch.code) { ime.commitText(ch.toString()) }
+            key.startsWith("code:") -> key.drop(5).forEach { c ->
+                nativeSend(c.code) { afterNativeCommit { ime.commitText(c.toString()) } }
             }
-            key=="⇧" || key.startsWith("pick:") || key=="nextPage" || key=="prevPage" -> return false
-            !composing -> return false
+            key.startsWith("pick:") -> key.drop(5).toIntOrNull()?.let { menuWords().getOrNull(it-1)?.let(::pick) }
+            key=="nextPage" -> nativeSend(RimeSession.NEXT)
+            key=="prevPage" -> nativeSend(RimeSession.PREVIOUS)
             key=="分词" -> nativeSend(39)
-            key=="锁定" || key==" " -> nativeSend(32)
-            key=="⌫" -> nativeSend(0xff08)
-            key=="↵" -> nativeSend(0xff0d)
-            key=="Esc" -> nativeSend(RimeSession.CANCEL)
-            key=="Tab" -> nativeSend(0xff09)
-            else -> {
-                nativeSend(RimeSession.COMMIT)
-                deferredInput.add { action(key) }
+            key=="锁定" -> if(composing) nativeSend(32) else return true
+            ch!=null && ch in ' '..'~' && (ch.isLetterOrDigit() || ch==' ' || prefs.flag("native_punct",false)) ->
+                nativeSend(ch.code) { afterNativeCommit { insertKey(key) } }
+            !composing -> return false
+            key in rimeKeys -> nativeSend(rimeKeys.getValue(key)) {
+                if(key=="Esc") nativeSend(RimeSession.CANCEL)
+                else afterNativeCommit { action(key) }
             }
+            key in listOf("123","ABC","qwerty","t9") -> return false
+            else -> afterNativeCommit { action(key) }
         }
         return true
     }
 
     private var pending=""
     private val fixed=mutableListOf<Segment>()
-    private val composing get() = pending.isNotEmpty() || fixed.isNotEmpty()
+    private val composing get() = pending.isNotEmpty() || fixed.isNotEmpty() || nativeInput && choices!=null
     private var choices:Choices?=null
     private var original=emptyList<Segment>()
     private var lookupJob:Job?=null
@@ -275,6 +348,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             visibility=GONE
             reshape=::reshapeCode
             tune=::tuneWord
+            onNativePage={ next ->
+                if(nativeInput && !waiting) nativeSend(if(next) RimeSession.NEXT else RimeSession.PREVIOUS)
+            }
+            onCaret={ n -> if(nativeInput && !waiting) nativeSend(RimeSession.CARET+n) }
         }
         header.removeAllViews()
         header.layoutParams=LayoutParams(-1,preview.reservedHeight)
@@ -298,6 +375,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         removeBackCallback=null
         live=null
         screen=null
+        pressed.clear()
         effects.clear()
         reloadJob?.cancel()
         reloadJob=null
@@ -502,6 +580,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun refresh() {
         choices=null
+        preview.nativeFrame=null
         focus=-1
         original=emptyList()
         keys.forEach { it.invalidate() }
@@ -660,7 +739,18 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun tuneWord(word:Segment,action:WordAction) {
-        if(waiting || word !in menuWords() || nativeInput) return
+        if(waiting || word !in menuWords()) return
+        if(nativeInput) {
+            val i=menuWords().indexOf(word)
+            when {
+                action==WordAction.Pick -> pick(word)
+                action==WordAction.Pin -> nativeSend(RimeSession.HIGHLIGHT+i)
+                action==WordAction.Forget && personal -> nativeSend(RimeSession.DELETE+i) {
+                    Toast.makeText(ime,"当前方案未删除此候选",Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
         if(action==WordAction.Pick) { pick(word); return }
         if(!personal) {
             Toast.makeText(ime,"隐私输入时不保存候选偏好",Toast.LENGTH_SHORT).show()
@@ -767,6 +857,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun commit(raw:Boolean=false,partial:Boolean=false) {
         if (!composing) return
+        if(nativeInput) { nativeSend(RimeSession.COMMIT); return }
         if (partial && !raw && custom && pending.isNotEmpty()) {
             val first=choices!!.sentence.first()
             if(choices!!.sentence.size==1 && first.code.length<pending.length) { lock(first,false); return }
@@ -839,7 +930,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     fun action(key: String) {
         val groupKey=key.startsWith("letters:")
         val letter=key.length==1 && key[0] in 'a'..'z'
-        if(letter && Bindings.blocked(key[0],wubiOnly,literalInput)) return
+        if(!nativeInput && letter && Bindings.blocked(key[0],wubiOnly,literalInput)) return
         if (deferredInput.isNotEmpty() || waiting && nativeInput || (waiting && !((letter || groupKey) && pending.length<48) &&
                 key !in listOf("⌫","Esc","↵","⇧"))) {
             deferredInput.add { action(key) }
@@ -871,6 +962,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(!composing) render()
         }
         if(nativeInput && nativeAction(key)) return
+        if(key.startsWith("rime:")) {
+            Toast.makeText(ime,"请先启用纯血 Rime 模式",Toast.LENGTH_SHORT).show()
+            return
+        }
         val now=SystemClock.elapsedRealtime()
         if(now-previous>5000 || key=="⌫") prior=emptyList()
         if(now-previous in 1..5000) elapsed+=now-previous

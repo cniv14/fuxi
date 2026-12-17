@@ -1,6 +1,8 @@
 package cn.fuxi.input.fuxi
 
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal data class ImportPlan(val files:Map<String,File>,val schemas:List<String>,val missing:Set<String>)
 
@@ -8,7 +10,7 @@ internal data class ImportPlan(val files:Map<String,File>,val schemas:List<Strin
  * so removing or editing the donor cannot break the selected schemas. */
 internal class SchemeImport(private val sources:List<File>) {
     private val indexes=sources.map { dir ->
-        dir.walkTopDown().filter { it.isFile && it.extension in listOf("yaml","txt","tsv") }
+        dir.walkTopDown().filter { it.isFile && it.extension in schemeExtensions }
             .associateBy { it.relativeTo(dir).invariantSeparatorsPath }
     }
     private fun find(name:String):File? {
@@ -40,6 +42,29 @@ internal class SchemeImport(private val sources:List<File>) {
             size+=source.length()
             require(size<=192L*1024*1024 && files.size<1500) { "方案和依赖合计超过导入限制" }
             files[name]=source
+            if(name.endsWith(".json")) {
+                require(name.startsWith("opencc/") && source.length()<=1_000_000) { "无效的 OpenCC 配置" }
+                // OpenCC resolves dictionary files relative to the JSON directory.
+                fun dictionaries(node:Any?,level:Int) {
+                    require(level<32) { "OpenCC 配置嵌套过深" }
+                    when(node) {
+                        is JSONArray -> for(i in 0 until node.length()) dictionaries(node.get(i),level+1)
+                        is JSONObject -> for(key in node.keys()) {
+                            if(key!="file") dictionaries(node.get(key),level+1)
+                            else {
+                                val path=node.getString(key)
+                                require(path.substringAfterLast('.') in setOf("ocd2","txt") && path.none { it.isISOControl() }) {
+                                    "不支持的 OpenCC 字典 · $path"
+                                }
+                                include(name.substringBeforeLast('/')+"/"+path,false,depth+1)
+                            }
+                        }
+                    }
+                }
+                val config=try { JSONObject(source.readText()) } catch(_:StackOverflowError) { error("OpenCC 配置嵌套过深") }
+                dictionaries(config,0)
+                return
+            }
             if(!name.endsWith(".yaml")) return
             val header=source.bufferedReader().use { reader ->
                 buildString {
@@ -56,6 +81,13 @@ internal class SchemeImport(private val sources:List<File>) {
             for(line in refs.lineSequence().filter { it.isNotEmpty() }) {
                 val key=line.substringBefore('\t')
                 val value=line.substringAfter('\t').trim()
+                if(key=="opencc_config" || key=="grammar/language") {
+                    if(key=="opencc_config") {
+                        require(value.endsWith(".json")) { "请使用 OpenCC JSON 配置" }
+                        include("opencc/$value",false,depth+1)
+                    } else include(value.removeSuffix(".gram")+".gram",false,depth+1)
+                    continue
+                }
                 val base=value.substringBefore(':').removeSuffix("?")
                 if(base.isEmpty() || base.startsWith('/')) continue
                 val target=when(key) {

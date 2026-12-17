@@ -37,6 +37,7 @@ class FuxiInputMethodService : LifecycleInputMethodService() {
             if(event.repeatCount==0) trackedBack=board?.returnToMain()==true
             if(trackedBack) return true
         }
+        if(isInputViewShown && board?.hardware(event)==true) return true
         return super.onKeyDown(keyCode,event)
     }
     override fun onKeyUp(keyCode:Int,event:KeyEvent):Boolean {
@@ -44,6 +45,7 @@ class FuxiInputMethodService : LifecycleInputMethodService() {
             trackedBack=false
             return true
         }
+        if(isInputViewShown && board?.hardware(event)==true) return true
         return super.onKeyUp(keyCode,event)
     }
     override fun onEvaluateFullscreenMode() = false

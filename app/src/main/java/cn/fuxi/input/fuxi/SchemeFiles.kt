@@ -7,6 +7,8 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+internal val schemeExtensions=setOf("yaml","txt","tsv","json","ocd2","gram")
+
 /** One private directory per import. Only source data crosses the document boundary. */
 internal class SchemeFiles(private val dir: File) {
     private val idPattern = Regex("[a-zA-Z0-9_][a-zA-Z0-9_-]{0,79}")
@@ -27,7 +29,7 @@ internal class SchemeFiles(private val dir: File) {
         require(++count <= 1500 && path.length in 1..300 && '\\' !in path &&
             path.trimEnd('/').split('/').none { it in listOf("..",".","") }) { "文件过多或路径不安全" }
         val target = File(dir,path)
-        val allowed = !directory && path.substringAfterLast('.') in listOf("yaml","txt","tsv") &&
+        val allowed = !directory && path.substringAfterLast('.') in schemeExtensions &&
             path.split('/').none { it.startsWith(".") || it in listOf("build","sync","__MACOSX") || it.endsWith(".userdb") } &&
             target.name !in listOf("installation.yaml","user.yaml")
         if (allowed) {
@@ -180,7 +182,7 @@ internal class SchemeFiles(private val dir: File) {
 
     fun export(output: OutputStream) {
         ZipOutputStream(output.buffered()).use { zip ->
-            dir.walkTopDown().filter { it.isFile && it.extension in listOf("yaml","txt","tsv") }.forEach {
+            dir.walkTopDown().filter { it.isFile && it.extension in schemeExtensions }.forEach {
                 zip.putNextEntry(ZipEntry(it.relativeTo(dir).invariantSeparatorsPath))
                 it.inputStream().use { stream -> stream.copyTo(zip) }
                 zip.closeEntry()

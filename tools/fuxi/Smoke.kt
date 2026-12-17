@@ -655,6 +655,24 @@ fun main(args: Array<String>) = runBlocking {
         check(FuxiEngine.lookup("wqvb",Scheme.Wubi,true).text=="你好")
     }
     println("Forced close, redeploy and mixed built-in/imported reactivation OK")
+    val loose=layout.letters.free()
+    val bounds=requireNotNull(loose.boxes)
+    check(bounds.size>14 && loose.grid().rows.size==layout.letters.rows.size)
+    val movedBox=loose.dragBox(0,123,467,false,0,0)
+    check(movedBox.boxes!!.first()==bounds.first().move(123,467))
+    check(movedBox.boxes.drop(1)==bounds.drop(1))
+    val resized=movedBox.dragBox(0,20000,-20000,true,0,0)
+    check(resized.boxes!![0]==KeyBox(123,467,9877,300))
+    check(loose.dragBox(0,3,2,false,10,10)==loose)
+    val stack=resized.layer(0,bounds.lastIndex)
+    check(stack.boxes!!.last()==resized.boxes.first())
+    val manyKeys=(1..120).fold(stack) { page,_ -> page.insertFree(Key("q"),bounds.first()) }
+    val canvas=layout.copy(letters=movedBox,numbers=layout.numbers.free(),screens=mapOf("test" to manyKeys))
+    check(CustomLayout.read(canvas.encode())==canvas)
+    check(manyKeys.slots(500,240).size==bounds.size+120)
+    check(rimeBinding("rime:5:Left")==Pair(0xff51,5) && rimeBinding("rime:4:a")==Pair(97,4))
+    check(rimeBinding("rime:99:a")==null)
+    println("Free keyboard coordinates, layers, resize, snap, large layouts and key bindings OK")
     val expanded=layout.copy(screens=mapOf("常用_1" to CustomLayout.blankScreen()),toolbar=listOf("Clipboard","page:常用_1"),wallpaper="a".repeat(32))
     check(CustomLayout.read(expanded.encode())==expanded && expanded.links("常用_1"))
     check(ToolbarItems.read("unknown,page:gone,Clipboard,Clipboard")==listOf("Clipboard"))
@@ -662,11 +680,74 @@ fun main(args: Array<String>) = runBlocking {
     val many=ClipHistory().add("顶",true).capture(List(10010) { "item-$it" },9999)
     check(many.items.size==9999 && many.items.first().pinned)
     println("Custom page IDs, toolbar, layout migration and clipboard limit OK")
+    val optionData=NativeRime.settings("""
+        switches:
+          - {name: ascii_mode, states: [中, 英]}
+          - {name: simplification, states: [繁體, 简体]}
+          - {options: [first, second, third], states: [甲, 乙, 丙]}
+          - {name: incognito, states: [写, 隐]}
+    """.trimIndent().encodeToByteArray(),null).decodeToString().lines()
+    val parsedSwitches=schemaSwitches(optionData)
+    check(parsedSwitches.size==2)
+    val switchFlags=mutableSetOf<String>()
+    parsedSwitches[0].select(switchFlags,1)
+    parsedSwitches[1].select(switchFlags,2)
+    check(switchFlags==setOf("+simplification","-first","-second","+third"))
+    check(parsedSwitches[1].choice(switchFlags)==2)
+    parsedSwitches[0].select(switchFlags,-1)
+    check(parsedSwitches[0].choice(switchFlags)==-1)
+    val ccRoot=File(args.first(),"cc_test").apply { mkdirs() }
+    val cc=SchemeFiles(ccRoot)
+    cc.add("cc.schema.yaml","schema:\n  schema_id: cc\nsimplifier:\n  opencc_config: fx.json\ngrammar:\n  language: test_model".byteInputStream())
+    cc.add("opencc/fx.json","""{"conversion_chain":[{"dict":{"type":"text","file":"foo.txt"}}]}""".byteInputStream())
+    cc.add("test_model.gram","data".byteInputStream())
+    cc.prepare()
+    check(SchemeImport(listOf(ccRoot)).resolve(listOf("cc")).missing==setOf("opencc/foo.txt"))
+    cc.add("opencc/foo.txt","繁體\t简体".byteInputStream())
+    val ccPlan=SchemeImport(listOf(ccRoot)).resolve(listOf("cc"))
+    check(ccPlan.missing.isEmpty() && "test_model.gram" in ccPlan.files && "opencc/foo.txt" in ccPlan.files)
+    File(ccRoot,"opencc/fx.json").writeText("""{"file":"../secret.txt"}""")
+    check(runCatching { SchemeImport(listOf(ccRoot)).resolve(listOf("cc")) }.isFailure)
+    println("Rime option groups, offline OpenCC and grammar dependency checks OK")
     val changes=intArrayOf(0,0,1,0,5,8)
     SchemeUpdate.change(packDir,"second",null,changes)
     check(rimeValues(packDir,"second").take(6)==listOf("false","false","true","false","5","8"))
     check(NativeRime.lookup(packDir.path,"second","fx").words.any { it.text=="乙方案" })
     println("Visual patch with staged deployment OK")
+    // A real imported schema with custom selection labels, a Ctrl binding,
+    // a two-item page and a dictionary long enough to cross the old cap.
+    val extensionRoot=File(args.first(),"native_pages")
+    val fixture=File(extensionRoot,"source").apply { mkdirs() }
+    File(extensionRoot,"user").mkdirs()
+    File(fixture,"default.yaml").writeText("config_version: '1'\nschema_list: [{schema: pager}]\n")
+    File(fixture,"pager.schema.yaml").writeText("""
+        schema: {schema_id: pager, name: pager, version: "1"}
+        engine:
+          processors: [key_binder, speller, selector, navigator, express_editor]
+          segmentors: [abc_segmentor, fallback_segmentor]
+          translators: [table_translator]
+        menu:
+          page_size: 2
+          alternative_select_labels: [甲, 乙]
+        key_binder:
+          bindings:
+            - {when: has_menu, accept: "Control+j", send: Page_Down}
+        speller: {alphabet: "abcdefghijklmnopqrstuvwxyz"}
+        translator: {dictionary: pager, enable_user_dict: false}
+    """.trimIndent())
+    File(fixture,"pager.dict.yaml").writeText("---\nname: pager\nversion: '1'\nsort: original\ncolumns: [text, code]\n...\n"+
+        (1..105).joinToString("") { "第${it}项\tfx\n" })
+    NativeRime.deploy(extensionRoot,"pager")
+    val pager=RimeSession(extensionRoot,"pager","-ascii_mode")
+    pager.send(102,false)
+    check(pager.send(120,false).labels==listOf("甲","乙"))
+    check(pager.send(106,false,4).page==1)
+    check(pager.send(106,false,4 or RimeSession.RELEASE).page==1)
+    repeat(49) { pager.send(RimeSession.NEXT,false) }
+    val beyond=pager.send(RimeSession.REFRESH,false)
+    check(beyond.page==50 && beyond.preview!!.words.first().text=="第101项") { beyond.toString() }
+    check(pager.send(RimeSession.SELECT+1,false).committed=="第102项")
+    println("Native imported schema, Ctrl binding, key release, labels and selection beyond 100 OK")
     val dataHome=File(System.getenv("FUXI_NATIVE_TEST") ?: args.first(),"rime-stock").apply { mkdirs() }
     for((schema,code,wantedWord) in listOf(Triple(Scheme.English,"hello","hello"),Triple(Scheme.Wubi,"wqvb","你好"),
         Triple(Scheme.Pinyin,"nihao","你好"),Triple(Scheme.Natural,"nihk","你好"))) {
@@ -691,6 +772,20 @@ fun main(args: Array<String>) = runBlocking {
         check(live.send(32,true).committed==wantedWord)
         check(live.send(code[0].code,true).input==code.take(1))
         check(live.send(RimeSession.CANCEL,true).input.isEmpty())
+        if(schema==Scheme.Pinyin) {
+            val firstPage="shi".map { live.send(it.code,false) }.last()
+            check(!firstPage.last && firstPage.page==0 && firstPage.labels.size==7) { firstPage.toString() }
+            val secondPage=live.send(RimeSession.NEXT,false)
+            check(secondPage.page==1 && secondPage.preview!=firstPage.preview)
+            check(live.send(RimeSession.HIGHLIGHT+2,false).selected==2)
+            check(!live.send(RimeSession.DELETE+2,true).handled)
+            check(live.send(RimeSession.PREVIOUS,true).page==0)
+            check(live.send(RimeSession.CARET+1,true).caret==1)
+            check(live.send(RimeSession.CANCEL,true).input.isEmpty())
+            check(live.send(RimeSession.LANGUAGE,true).ascii)
+            check(!live.send(RimeSession.LANGUAGE,true).ascii)
+            println("Rime native pages, highlights, labels, caret, incognito and ascii_mode OK")
+        }
         check(live.send(code[0].code,true).input==code.take(1))
         check(RimeSession(dir,NativeTables.id(schema)).send(code[1].code,true).input==code[1].toString())
     }

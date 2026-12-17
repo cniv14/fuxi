@@ -18,6 +18,12 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     var reshape:(Int,Boolean,Float)->Unit={ _,_,_ -> }
     var tune:(Segment,WordAction)->Unit={ _,_ -> }
     private var wheel:Orbit?=null
+    var nativeFrame:LiveFrame?=null
+    var canForget=false
+    var onNativePage:(Boolean)->Unit={}
+    var onCaret:(Int)->Unit={}
+    private var lastSelected=-1
+    private var lastLabels=emptyList<String>()
     var touching=false
         private set
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
@@ -175,6 +181,10 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
 
     init {
         orientation=VERTICAL
+        lower.flip={ next ->
+            val frame=nativeFrame
+            if(frame!=null && (if(next) !frame.last else frame.page>0)) onNativePage(next)
+        }
         if(!interactive && floating) addView(spellings,LayoutParams(-2,bubbleHeight).apply {
             gravity=Gravity.CENTER_HORIZONTAL
             bottomMargin=dp(5)
@@ -197,6 +207,19 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         }
     }
     private fun View.spelling(index:Int,edit:(Int)->Unit) {
+        if(interactive && nativeFrame!=null) {
+            var x=0f
+            setOnTouchListener { _,event ->
+                if(event.actionMasked==MotionEvent.ACTION_DOWN) x=event.x
+                false
+            }
+            tap {
+                val n=nativeFrame?.input?.length ?: return@tap
+                val fraction=((x-paddingLeft)/(width-paddingLeft-paddingRight).coerceAtLeast(1)).coerceIn(0f,1f)
+                onCaret((fraction*n+.5f).toInt())
+            }
+            return
+        }
         tap { edit(index) }
         if(!interactive || p.pure || !p.flag("code_swipe")) return
         var x=0f
@@ -228,7 +251,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
 
     private fun View.candidate(word:Segment,pick:(Segment)->Unit) {
         tap { pick(word) }
-        if(!interactive && !wheelPreview || interactive && p.pure) return
+        if(!interactive && !wheelPreview) return
         val glide=interactive && p.flag("glide_pick",false)
         var choosing=false
         var over:View?=null
@@ -245,8 +268,10 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         var y=0f
         if(wheelPreview || p.flag("candidate_wheel")) setOnLongClickListener { v ->
             if(choosing) return@setOnLongClickListener false
-            val actions=p.wordWheel
-            val menu=Orbit(v,actions.map { it.title },p) { choice -> tune(word,actions[choice]) }
+            val native=nativeFrame!=null
+            val actions=if(native) listOf(WordAction.Pick,WordAction.Pin)+
+                (if(canForget) listOf(WordAction.Forget) else emptyList()) else p.wordWheel
+            val menu=Orbit(v,actions.map { if(native && it==WordAction.Pin) "高亮" else it.title },p) { choice -> tune(word,actions[choice]) }
             if(!menu.open(x,y)) return@setOnLongClickListener false
             v.parent.requestDisallowInterceptTouchEvent(true)
             wheel=menu
@@ -302,6 +327,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         previousCuts=emptySet()
         previousParts=emptyList()
         previousFocus=-1
+        lastSelected=-1
         previousPage=-1
         previousTail=""
         previousTarget=null
@@ -361,8 +387,12 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             pending.isEmpty() && fixed.isNotEmpty() -> "  空格提交整句"
             else -> ""
         }
+        val frame=nativeFrame
+        val selected=frame?.selected ?: 0
+        val labels=frame?.labels.orEmpty()
         val resetMenu=at!=previousFocus || target!=previousTarget || pending!=previousPending
-        if(resetMenu || visible!=previousWords || tip!=previousTip) {
+        if(resetMenu || visible!=previousWords || tip!=previousTip || selected!=lastSelected ||
+            labels!=lastLabels || page!=previousPage) {
             val cells=lower.line
             wheel?.close()
             wheel=null
@@ -370,9 +400,13 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             visible.forEachIndexed { i,word ->
                 cells.addView(cell().apply {
                     minimumWidth=dp(36)
-                    if(i==0) background=bg(3)
+                    if(i==selected) background=bg(3)
                     val mark=when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
-                    if(hints) addView(label(mark+word.code,10,4,"code_font"))
+                    if(hints) {
+                        val hint=if(frame!=null) listOfNotNull(labels.getOrNull(i),word.code.takeIf { it.isNotBlank() }).joinToString("  ")
+                            else mark+word.code
+                        addView(label(hint,10,4,"code_font"))
+                    }
                     val title=if(word.scheme=="path") {
                         val path=result?.paths?.firstOrNull { it.pathWord()==word }.orEmpty()
                         (if(path.size>3) "…" else "")+path.takeLast(3).joinToString("·") { it.text }
@@ -381,9 +415,19 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                     candidate(word,pick)
                 },LayoutParams(-2,-1))
             }
+            if(frame!=null && (frame.page>0 || !frame.last)) {
+                cells.addView(label("  ${frame.page+1}  "+if(frame.last) "末页  " else "›  ",12,4).apply {
+                    contentDescription="第 ${frame.page+1} 页，左右滑动翻页"
+                    tap { onNativePage(!frame.last) }
+                },LayoutParams(-2,-1))
+            }
             if(tip.isNotEmpty()) cells.addView(label(tip,13,8),LayoutParams(-2,-1))
         }
-        if(resetMenu || page!=previousPage) lower.reveal(page*max,false,true)
+        if(frame!=null && (resetMenu || page!=previousPage || selected!=lastSelected))
+            lower.reveal(selected,false,selected==0)
+        else if(resetMenu || page!=previousPage) lower.reveal(page*max,false,true)
+        lastSelected=selected
+        lastLabels=labels
         previousPending=pending
         previousFixed=fixed.size
         previousCuts=boundaries.toSet()
@@ -405,6 +449,10 @@ private class WordStrip(context:Context):HorizontalScrollView(context) {
     private var alignStart=false
     private var touching=false
     private var allowFling=false
+    var flip:((Boolean)->Unit)?=null
+    private var x0=0f
+    private var y0=0f
+    private var startX=0
     override fun fling(velocityX:Int) {
         allowFling=true
         super.fling(velocityX)
@@ -436,10 +484,22 @@ private class WordStrip(context:Context):HorizontalScrollView(context) {
     }
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
         when(event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { touching=true; anchor=-1 }
+            MotionEvent.ACTION_DOWN -> {
+                touching=true; anchor=-1
+                startX=scrollX
+                x0=event.x; y0=event.y
+            }
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> touching=false
         }
-        return super.dispatchTouchEvent(event)
+        val result=super.dispatchTouchEvent(event)
+        if(event.actionMasked==MotionEvent.ACTION_UP && flip!=null) {
+            val dx=event.x-x0
+            val edge=if(dx<0) startX+width>=line.width-1 else startX<=1
+            if(edge && kotlin.math.abs(dx)>36*resources.displayMetrics.density &&
+                kotlin.math.abs(dx)>kotlin.math.abs(event.y-y0)*1.6f && event.eventTime-event.downTime<400)
+                flip?.invoke(dx<0)
+        }
+        return result
     }
     override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
         super.onLayout(changed,l,t,r,b)

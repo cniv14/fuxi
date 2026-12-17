@@ -189,8 +189,8 @@ class KeyboardEditor : ComponentActivity() {
             if(n==0) {
                 input("页面 ID · 文字、数字、下划线或短横线","",24) { id ->
                     require(CustomLayout.validId(id) && id !in draft.screens) { "ID 无效或已存在" }
-                    choose("新建 · $id",listOf("从快捷面板开始","复制当前页面")) { copy ->
-                        val value=if(copy==0) CustomLayout.blankScreen() else page
+                    choose("新建 · $id",listOf("从快捷面板开始","复制当前页面","自由画布 · 从一个键开始")) { copy ->
+                        val value=when(copy) { 0 -> CustomLayout.blankScreen(); 1 -> page; else -> emptyCanvas() }
                         modify(draft.copy(screens=draft.screens+(id to value)),id)
                         message("在工具栏或按键功能中绑定「$id」")
                     }
@@ -249,10 +249,13 @@ class KeyboardEditor : ComponentActivity() {
         }
     }
 
+    private fun emptyCanvas()=KeyPage(listOf(KeyRow(listOf(Key("a")))),listOf(KeyBox(4250,3900,1500,2200)))
+
     private fun newLayout() {
-        choose("新建布局",listOf("复制当前布局","全键盘","九宫格","精简起步 · 自己加键")) { choice ->
+        choose("新建布局",listOf("复制当前布局","全键盘","九宫格","精简起步 · 自己加键","自由画布 · 从一个键开始")) { choice ->
             creating=true
-            loadPreset(listOf(draft,CustomLayout.default,CustomLayout.nine,CustomLayout.starter())[choice])
+            loadPreset(listOf(draft,CustomLayout.default,CustomLayout.nine,CustomLayout.starter(),
+                CustomLayout.default.copy(letters=emptyCanvas()))[choice])
         }
     }
     override fun onSaveInstanceState(outState:Bundle) {
@@ -290,9 +293,10 @@ class KeyboardEditor : ComponentActivity() {
         val r=pos.row
         val row=page.rows[r]
         if(newRow && page.rows.size==7) return message("最多 7 行")
-        if(!newRow && row.keys.size==14) return message("每行最多 14 个键")
+        if(page.boxes==null && !newRow && row.keys.size==14) return message("每行最多 14 个键")
         fun insert(added:Key) {
-            if(newRow) applyPage(KeyPage(page.rows.toMutableList().apply { add(r+1,KeyRow(listOf(added))) }),Position(r+1,0))
+            if(page.boxes!=null) applyPage(page.insertFree(added),Position(0,row.keys.size))
+            else if(newRow) applyPage(KeyPage(page.rows.toMutableList().apply { add(r+1,KeyRow(listOf(added))) }),Position(r+1,0))
             else applyPage(page.change(r,row.copy(keys=row.keys.toMutableList().apply { add(pos.column+1,added) })),
                 Position(r,pos.column+1))
             scroll.scrollTo(0,0)
@@ -305,6 +309,12 @@ class KeyboardEditor : ComponentActivity() {
         }
     }
     private fun removeKey() {
+        val count=page.boxes?.size
+        if(count!=null) {
+            if(count==1) return message("至少保留一个按键")
+            applyPage(page.layer(pos.column,null),Position(0,minOf(count-2,pos.column)))
+            return
+        }
         val rows=page.rows.toMutableList()
         val row=rows[pos.row]
         if(row.keys.size==1) {
@@ -394,7 +404,24 @@ class KeyboardEditor : ComponentActivity() {
         }
         details.removeAllViews()
         val row=page.rows[pos.row]
+        val boxes=page.boxes
+        val free=boxes!=null
         with(details) {
+            line {
+                button("行列布局",!free) {
+                    if(free) confirm("将按位置重新排列成行，独立键高及层级将重置，可撤销。") {
+                        try { applyPage(page.grid(),Position(0,0)) }
+                        catch(e:IllegalArgumentException) { message(e.message ?: "无法转为行列布局") }
+                    }
+                }
+                button("自由布局",free) {
+                    if(!free) applyPage(page.free(),Position(0,page.rows.take(pos.row).sumOf { it.keys.size }+pos.column))
+                }
+                if(free) button(if(prefs.flag("snap_free")) "吸附 ✓" else "吸附关",prefs.flag("snap_free")) {
+                    prefs.set("snap_free",!prefs.flag("snap_free"))
+                    render()
+                }
+            }
             line {
                 button(screen ?: "＋ 页面",screen!=null) { screenMenu() }
                 button("工具栏") { toolbarMenu() }
@@ -404,6 +431,77 @@ class KeyboardEditor : ComponentActivity() {
                     }
                 }
             }
+            if(boxes!=null) {
+                val box=boxes[pos.column]
+                fun align() {
+                    choose("对齐到画布",listOf("水平居中","垂直居中","正中","靠左","靠右","靠上","靠下")) { n ->
+                        val x=when(n) { 0,2 -> (PLANE-box.w)/2; 3 -> 0; 4 -> PLANE-box.w; else -> box.x }
+                        val y=when(n) { 1,2 -> (PLANE-box.h)/2; 5 -> 0; 6 -> PLANE-box.h; else -> box.y }
+                        applyPage(page.box(pos.column,box.move(x,y)))
+                    }
+                }
+                line {
+                    cell(label(key.caption.ifEmpty { Bindings.name(key.main,titles) }+"   ·   第 ${pos.column+1} 层",14,accent),1.2f)
+                    cell(label("拖动移位，拉右下角缩放",13).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },1.8f)
+                }
+                line {
+                    button("＋ 组件") { add(false,true) }
+                    button("＋ 按键") { add(false) }
+                    button("复制") { applyPage(page.insertFree(key,box),Position(0,boxes.size)) }
+                    button("删除") { removeKey() }
+                }
+                line {
+                    button("图层  ${boxes.size}") {
+                        val keys=page.rows.single().keys
+                        choose("选择图层 · 上层优先",keys.indices.reversed().map { i ->
+                            "${i+1}    "+keys[i].caption.ifEmpty { Bindings.name(keys[i].main,titles) }
+                        }) { index -> applyPage(page,Position(0,keys.lastIndex-index)) }
+                    }
+                    fun layer(n:Int)=applyPage(page.layer(pos.column,n),Position(0,n))
+                    button("对齐") { align() }
+                    button("移到最上") { layer(boxes.lastIndex) }
+                    button("移到最下") { layer(0) }
+                }
+                fun adjust(title:String,value:Int,min:Int,end:Int,make:(Int)->KeyBox) {
+                    val name=label("",13,accent)
+                    fun caption(n:Int) { name.text="$title  "+("%.1f%%".format(n/100f)) }
+                    caption(value)
+                    name.setOnClickListener {
+                        input("$title · 百分比", (value/100.0).toString(),8) { raw ->
+                            val n=raw.trim().removeSuffix("%").replace(',','.').toDoubleOrNull()
+                            require(n!=null && n.isFinite() && n in min/100.0..end/100.0) {
+                                "范围为 ${min/100.0}% 至 ${end/100.0}%"
+                            }
+                            applyPage(page.box(pos.column,make(Math.round(n*100).toInt())))
+                        }
+                    }
+                    line {
+                        cell(name)
+                        cell(SeekBar(this@KeyboardEditor).apply {
+                            max=end-min
+                            progress=value-min
+                            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                                override fun onStartTrackingTouch(bar:SeekBar) {}
+                                override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean) {
+                                    if(!user) return
+                                    caption(n+min)
+                                    preview.sizing=page.box(pos.column,make(n+min))
+                                    preview.invalidate()
+                                }
+                                override fun onStopTrackingTouch(bar:SeekBar) {
+                                    preview.sizing=null
+                                    applyPage(page.box(pos.column,make(bar.progress+min)))
+                                }
+                            })
+                        },2.2f)
+                    }
+                }
+                addView(label("点数值精确输入百分比，或拖动滑杆调整",12,accent))
+                adjust("横坐标",box.x,0,PLANE-box.w) { box.move(it,box.y) }
+                adjust("纵坐标",box.y,0,PLANE-box.h) { box.move(box.x,it) }
+                adjust("键宽",box.w,minOf(220,box.w),PLANE-box.x) { box.resize(it,box.h) }
+                adjust("键高",box.h,minOf(300,box.h),PLANE-box.y) { box.resize(box.w,it) }
+            } else {
             line {
                 cell(label(key.caption.ifEmpty { Bindings.name(key.main,titles) }+"   ·   ${pos.row+1} 行 ${pos.column+1} 列",14,accent).apply { typeface=Typeface.DEFAULT_BOLD },1.4f)
                 cell(label("点选按键，拖动自动对齐",13).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },1.5f)
@@ -459,6 +557,7 @@ class KeyboardEditor : ComponentActivity() {
             }
             sizeSlider("键宽",key.width,.5f,8f) { page.replace(pos,key.copy(width=it)) }
             sizeSlider("行高",row.weight,.5f,3f) { page.change(pos.row,row.copy(weight=it)) }
+            }
             if(key.main !in listOf("Spacer","Stick","Trackpad")) line {
                 button(if(key.image.isEmpty()) "选择图片图标" else "更换图片图标") { chooseImage.launch("image/*") }
                 if(key.image.isNotEmpty()) button("移除图标") { update(key.copy(image="")) }
@@ -548,8 +647,8 @@ class KeyboardEditor : ComponentActivity() {
                     button("＋") { change((current+.25f).coerceAtMost(hi)) }
                 }
             }
-            stepper("键前留白",key.before,0f,4f) { update(key.copy(before=it)) }
-            stepper("整行两侧留白",row.inset,0f,3f) { applyPage(page.change(pos.row,row.copy(inset=it))) }
+            if(!free) stepper("键前留白",key.before,0f,4f) { update(key.copy(before=it)) }
+            if(!free) stepper("整行两侧留白",row.inset,0f,3f) { applyPage(page.change(pos.row,row.copy(inset=it))) }
             line {
                 button("恢复本页默认布局") {
                     confirm("恢复本页默认布局？") {
@@ -665,6 +764,7 @@ class KeyboardEditor : ComponentActivity() {
             add("打开自定义页面")
             add("切换 Rime 方案")
             add("输入 Rime 编码")
+            add("Rime 按键与组合键")
             add("直接输入文字")
             if(index==3) add("长按符号组")
             if(index in 1..2 && key.main==" ") add("四向移动光标")
@@ -685,6 +785,11 @@ class KeyboardEditor : ComponentActivity() {
                     else choose("按页面 ID 打开",ids) { accept("page:"+ids[it]) }
                 }
                 "切换 Rime 方案" -> choose("切换并仅启用所选方案",modes.map { it.label }) { accept("mode:"+modes[it].key) }
+                "Rime 按键与组合键" -> choose("纯血 Rime · 修饰键",modifierNames.values.toList()) { m ->
+                    val mask=modifierNames.keys.toList()[m]
+                    val keys=rimeKeys.keys.toList()+listOf(" ")+('!'..'~').map { it.toString() }
+                    choose("发送给 Rime",keys.map { if(it==" ") "空格" else it }) { n -> accept("rime:$mask:"+keys[n]) }
+                }
                 "输入 Rime 编码" -> input("追加到当前编码",old.substringAfter("code:",""),48) {
                     require(it.isNotEmpty() && it.all { c -> c in '!'..'~' }) { "请输入半角字母、数字或符号" }
                     accept("code:$it")
@@ -722,6 +827,8 @@ class KeyboardEditor : ComponentActivity() {
         var sizing:KeyPage?=null
         private var from:Position?=null
         private var target:Position?=null
+        private var resize=false
+        private var moving:KeyPage?=null
         private var x0=0f
         private var y0=0f
         private val slop=ViewConfiguration.get(context).scaledTouchSlop
@@ -738,11 +845,17 @@ class KeyboardEditor : ComponentActivity() {
         }
         private fun candidate():Pair<KeyPage,Position> {
             val start=from ?: return (sizing ?: page) to pos
+            if(page.boxes!=null) return (moving ?: page) to start
             return page.move(start,target ?: start)
         }
         override fun onDraw(canvas:Canvas) {
             val (shown,selected)=candidate()
-            for(cell in shown.slots(width,height)) {
+            if(shown.boxes!=null) {
+                val grid=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=painter.skin.alpha(painter.skin.ink,78) }
+                for(i in 1..19) for(j in 1..9) canvas.drawCircle(i*width/20f,j*height/10f,dp(1).toFloat(),grid)
+            }
+            val cells=shown.slots(width,height)
+            for(cell in cells) {
                 val k=shown[cell.pos]
                 val w=cell.right-cell.left
                 val h=cell.bottom-cell.top
@@ -750,6 +863,7 @@ class KeyboardEditor : ComponentActivity() {
                 val text=k.caption.ifEmpty { if(k.main==" ") caption else face(k.main) }
                 canvas.save()
                 canvas.translate(cell.left.toFloat(),cell.top.toFloat())
+                canvas.clipRect(0,0,w,h)
                 painter.drawKey(canvas,k,text,face(k.upperAction),face(k.lowerAction),w,h,highlight,digitMenu=tab==KeyboardPage.Numbers && k.main.singleOrNull()?.isDigit()==true)
                 if(highlight) {
                     val pad=dp(2).toFloat()
@@ -757,13 +871,35 @@ class KeyboardEditor : ComponentActivity() {
                 }
                 canvas.restore()
             }
+            if(shown.boxes!=null) {
+                val cell=cells[selected.column]
+                if(moving!=null || sizing!=null) {
+                    val guide=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color=painter.skin.alpha(painter.skin.accent,192)
+                        strokeWidth=dp(1).toFloat()
+                        pathEffect=DashPathEffect(floatArrayOf(dp(5).toFloat(),dp(3).toFloat()),0f)
+                    }
+                    for(x in listOf(cell.left,cell.right)) canvas.drawLine(x.toFloat(),0f,x.toFloat(),height.toFloat(),guide)
+                    for(y in listOf(cell.top,cell.bottom)) canvas.drawLine(0f,y.toFloat(),width.toFloat(),y.toFloat(),guide)
+                }
+                border.color=painter.skin.accent
+                border.style=Paint.Style.STROKE
+                canvas.drawRoundRect(cell.left+1f,cell.top+1f,cell.right-1f,cell.bottom-1f,dp(7).toFloat(),dp(7).toFloat(),border)
+                border.style=Paint.Style.FILL
+                canvas.drawCircle(cell.right-dp(5).toFloat(),cell.bottom-dp(5).toFloat(),dp(6).toFloat(),border)
+                border.style=Paint.Style.STROKE
+            }
         }
         override fun onTouchEvent(event:MotionEvent):Boolean {
             val x=event.x
             val y=event.y
             when(event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    from=page.slots(width,height).firstOrNull { x>=it.left && x<it.right && y>=it.top && y<it.bottom }?.pos
+                    val cells=page.slots(width,height)
+                    resize=page.boxes!=null && cells[pos.column].let {
+                        abs(x-it.right+dp(5))<=dp(9) && abs(y-it.bottom+dp(5))<=dp(9)
+                    }
+                    from=if(resize) pos else cells.lastOrNull { x>=it.left && x<it.right && y>=it.top && y<it.bottom }?.pos
                         ?: return false
                     parent.requestDisallowInterceptTouchEvent(true)
                     x0=x
@@ -772,7 +908,13 @@ class KeyboardEditor : ComponentActivity() {
                 }
                 MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP -> {
                     val start=from ?: return false
-                    if(target!=null || abs(x-x0)>slop || abs(y-y0)>slop) {
+                    if(page.boxes!=null) {
+                        if(moving!=null || abs(x-x0)>slop || abs(y-y0)>slop) {
+                            val tolerance=if(prefs.flag("snap_free")) dp(3) else 0
+                            moving=page.dragBox(start.column,((x-x0)*PLANE/width).toInt(),((y-y0)*PLANE/height).toInt(),
+                                resize,tolerance*PLANE/width,tolerance*PLANE/height)
+                        }
+                    } else if(target!=null || abs(x-x0)>slop || abs(y-y0)>slop) {
                         val next=page.snap(start,x,y,width,height)
                         if(next!=target && prefs.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         target=next
@@ -792,6 +934,7 @@ class KeyboardEditor : ComponentActivity() {
         private fun clearDrag() {
             parent.requestDisallowInterceptTouchEvent(false)
             from=null
+            moving=null
             target=null
         }
     }

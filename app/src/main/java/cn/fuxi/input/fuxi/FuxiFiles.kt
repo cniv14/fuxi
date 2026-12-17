@@ -26,11 +26,24 @@ internal class FuxiFiles(private val context: Context) {
             dest.outputStream().use { stream.copyTo(it) }
         }
     }
-    private fun mapped(id:Int=R.raw.fuxi_pinyin) = resources.openRawResourceFd(id).use { fd ->
-        FileInputStream(fd.fileDescriptor).channel.use {
-            it.map(FileChannel.MapMode.READ_ONLY,fd.startOffset,fd.length)
+    // Compressed indexes cannot be mapped from the APK directly. Decompress
+    // once per installed APK, never expose a partially written mapping.
+    private fun mapped(id:Int=R.raw.fuxi_pinyin):java.nio.ByteBuffer = synchronized(indexLock) {
+        val name=resources.getResourceEntryName(id)
+        val dir=File(context.codeCacheDir,"fuxi-index").apply { mkdirs() }
+        val file=File(dir,"$name-${File(context.applicationInfo.sourceDir).lastModified()}.fxd")
+        if(!file.isFile) {
+            val temp=File.createTempFile(name,".part",dir)
+            try {
+                resources.openRawResource(id).use { input ->
+                    temp.outputStream().use { output -> check(input.copyTo(output,65536)>8) }
+                }
+                check(temp.renameTo(file)) { "无法解压词典，请检查存储空间" }
+            } finally { temp.delete() }
         }
+        file.inputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY,0,it.size()) }
     }
+    private companion object { val indexLock=Any() }
     suspend fun prepare() = FuxiEngine.prepare {
         val root = File(context.filesDir,"builtin_2")
         val source = File(root,"source").apply { mkdirs() }

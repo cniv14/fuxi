@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <rime_api.h>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <stdexcept>
 
@@ -43,8 +44,12 @@ void activate(const std::string &root, const std::string &schema, bool deploy, b
     traits.distribution_name = "Fuxi";
     traits.distribution_code_name = "fuxi";
     traits.distribution_version = "0.2";
-    // Deliberately omit extension modules: imported packages are data, never scripts.
-    static const char* modules[] = {"default", "deployer", nullptr};
+    // Only data-driven components. Do not run scripts from imported ZIPs.
+    static const char* modules[] = {"default", "deployer",
+#ifdef __ANDROID__
+        "grammar",
+#endif
+        nullptr};
     traits.modules = modules;
     api->setup(&traits);
     api->initialize(&traits);
@@ -57,7 +62,7 @@ void activate(const std::string &root, const std::string &schema, bool deploy, b
     session = api->create_session();
     if (!session || !api->select_schema(session, schema.c_str()))
         throw std::runtime_error("Rime could not activate schema");
-    api->set_option(session, "ascii_mode", False);
+    if (!standalone) api->set_option(session, "ascii_mode", False);
     api->set_option(session, "incognito", True);
     current = root + "/" + schema;
 }
@@ -113,7 +118,7 @@ Java_cn_fuxi_input_fuxi_NativeRime_run(JNIEnv* env, jobject, jstring root, jstri
 // keystrokes. The session owner changes on editor switch, reset and redeploy.
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_cn_fuxi_input_fuxi_NativeRime_step(JNIEnv* env,jobject,jstring root,jstring id,
-        jlong owner,jint command,jboolean private_input) {
+        jlong owner,jint command,jboolean private_input,jint mask,jstring initial) {
     using namespace fx;
     std::lock_guard<std::mutex> guard(gate);
     try {
@@ -127,17 +132,36 @@ Java_cn_fuxi_input_fuxi_NativeRime_step(JNIEnv* env,jobject,jstring root,jstring
                 session=api->create_session();
                 if (!session || !api->select_schema(session,schema.c_str()))
                     throw std::runtime_error("Rime could not reset editor session");
-                api->set_option(session,"ascii_mode",False);
+
             }
             api->clear_composition(session);
+            std::istringstream options(utf(env,initial));
+            std::string option;
+            while (options >> option) {
+                if (option.size()<2 || option.size()>90 || option[1]=='_' || option.substr(1)=="incognito") continue;
+                api->set_option(session,option.c_str()+1,option[0]=='+');
+            }
             live_owner=owner;
         }
         if (api->get_option(session,"incognito")!=private_input) api->set_option(session,"incognito",private_input);
         bool handled=false;
-        if (command>=0x10000) handled=api->select_candidate(session,command-0x10000);
+        if (command>=0x40000) {
+            const char* text=api->get_input(session);
+            if (text && size_t(command-0x40000)<=std::string(text).size()) {
+                api->set_caret_pos(session,command-0x40000);
+                handled=true;
+            }
+        } else if (command>=0x30000) handled=api->highlight_candidate_on_current_page(session,command-0x30000);
+        else if (command>=0x20000) handled=!private_input && api->delete_candidate_on_current_page(session,command-0x20000);
+        else if (command>=0x10000) handled=api->select_candidate_on_current_page(session,command-0x10000);
         else if (command==-1) handled=api->commit_composition(session);
         else if (command==-2) { api->clear_composition(session); handled=true; }
-        else handled=api->process_key(session,command,0);
+        else if (command==-3 || command==-4) handled=api->change_page(session,command==-4);
+        else if (command==-5) {
+            api->set_option(session,"ascii_mode",!api->get_option(session,"ascii_mode"));
+            handled=true;
+        } else if (command==-6) handled=true;
+        else handled=api->process_key(session,command,mask);
 
         std::string out;
         auto append=[&](const char* value) {
@@ -155,18 +179,22 @@ Java_cn_fuxi_input_fuxi_NativeRime_step(JNIEnv* env,jobject,jstring root,jstring
         if (!api->get_context(session,&ctx)) throw std::runtime_error("Rime session unavailable");
         append(ctx.composition.preedit);
         append(ctx.commit_text_preview);
-        const auto selected=ctx.menu.page_no*ctx.menu.page_size+ctx.menu.highlighted_candidate_index;
-        append(std::to_string(selected).c_str());
-        bool has_menu=ctx.menu.num_candidates>0;
-        api->free_context(&ctx);
-        RimeCandidateListIterator it{};
-        if (has_menu && api->candidate_list_begin(session,&it)) {
-            for (int n=0;n<100 && api->candidate_list_next(&it);++n) {
-                append(it.candidate.text);
-                append(it.candidate.comment);
-            }
-            api->candidate_list_end(&it);
+        auto number=[&](int value) { append(std::to_string(value).c_str()); };
+        number(ctx.menu.highlighted_candidate_index);
+        number(ctx.menu.page_no);
+        number(ctx.menu.is_last_page || ctx.menu.num_candidates==0);
+        number(ctx.composition.cursor_pos);
+        number(api->get_caret_pos(session));
+        number(api->get_option(session,"ascii_mode"));
+        for (int i=0;i<ctx.menu.num_candidates;++i) {
+            append(ctx.menu.candidates[i].text);
+            append(ctx.menu.candidates[i].comment);
+            if (ctx.select_labels && ctx.select_labels[i]) append(ctx.select_labels[i]);
+            else if (ctx.menu.select_keys && i<int(std::string(ctx.menu.select_keys).size()))
+                append(std::string(1,ctx.menu.select_keys[i]).c_str());
+            else number((i+1)%10);
         }
+        api->free_context(&ctx);
         auto data=env->NewByteArray(out.size());
         if (data) env->SetByteArrayRegion(data,0,out.size(),reinterpret_cast<const jbyte*>(out.data()));
         return data;

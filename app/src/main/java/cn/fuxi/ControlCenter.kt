@@ -286,7 +286,7 @@ class ControlCenter : ComponentActivity() {
             }
         }
         val network=if(p.pure) "纯血 Rime" else if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
-        body.put(label("伏羲输入法   0.2.0-alpha.11   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
+        body.put(label("伏羲输入法   0.2.0-alpha.12   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private var token=""
@@ -644,6 +644,9 @@ class ControlCenter : ComponentActivity() {
         work("正在读取 Rime 方案 · 首次使用需编译词典",false) {
             val (root,id)=files.native(m)
             val values=rimeValues(root,id)
+            val optionsKey="rime_options/"+m.key
+            val switches=schemaSwitches(values)
+            val flags=p.string(optionsKey).split(' ').filter { it.isNotEmpty() }.toMutableSet()
             val table=File(root,"user/build/$id.schema.yaml").useLines { lines ->
                 lines.any { it.contains("table_translator") }
             }
@@ -654,6 +657,23 @@ class ControlCenter : ComponentActivity() {
                     note(if(m.root==null) "修改内置方案的原生 Rime 配置，仅在纯血模式生效。"
                         else "只修改本方案的 Rime 补丁。拼写器选项在纯血模式生效。")
                     note("仅保存改动项。保存时会先验证部署，失败时保留原方案。")
+                    if(switches.isNotEmpty()) {
+                        note("方案开关 · 每次开始输入时生效，选择跟随方案可恢复默认")
+                        for(option in switches) {
+                            val choices=listOf("跟随方案")+option.labels
+                            fun title()=option.labels.joinToString(" / ")+"    ·    "+choices[option.choice(flags)+1]
+                            val control=chip(title()) {}
+                            control.setOnClickListener {
+                                AlertDialog.Builder(this@ControlCenter).setTitle(option.names.joinToString(" / "))
+                                    .setSingleChoiceItems(choices.toTypedArray(),option.choice(flags)+1) { dialog,i ->
+                                        option.select(flags,i-1)
+                                        control.text=title()
+                                        dialog.dismiss()
+                                    }.show()
+                            }
+                            put(control,6)
+                        }
+                    }
                     val titles=listOf("未打完时补全候选","启用 Rime 用户词典","表码自动组句","唯一候选自动上屏")
                     for(i in titles.indices) {
                         if(i==2 && !table) continue
@@ -700,9 +720,11 @@ class ControlCenter : ComponentActivity() {
                     .setView(ScrollView(this@ControlCenter).apply { addView(content) })
                     .setNegativeButton("取消",null)
                     .setPositiveButton("保存并部署") { _,_ ->
+                        val selected=flags.joinToString(" ")
                         if(edits.any { it>=0 }) work("正在验证并部署方案…") {
                             SchemeUpdate.change(root,id,null,edits)
-                        }
+                            p.set(optionsKey,selected)
+                        } else p.set(optionsKey,selected)
                     }.show()
             }
         }
@@ -882,8 +904,12 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             })
-            note("保留伏羲键盘和标点，编码、候选、选词与学习交给单个原生 Rime 方案。暂停混输、本地模型、云端候选和伏羲词频排序。关闭后恢复之前的勾选。")
-            if(p.pure) note("九宫格多字母键需点选具体字母。隐私输入不写入 Rime 用户词典。")
+            note("保留伏羲键盘。编码、分页、选词和学习由单个原生 Rime 方案处理。暂停混输、本地模型、云端候选和伏羲词频排序。关闭后恢复之前的勾选。")
+            if(p.pure) {
+                toggle("普通标点交给 Rime 方案","native_punct",false)
+                toggle("软键盘可见时接管外接键盘输入","native_hardware",false)
+                note("默认用伏羲中英符号设置。启用后先让方案处理，轮盘固定符号仍直接输入。九宫格需点选具体字母。隐私输入不写入 Rime 用户词典。")
+            }
         }
         choose(modes,true)
         card("自定义方案") {
@@ -1398,7 +1424,7 @@ class ControlCenter : ComponentActivity() {
                         }
                     })
                 }
-                addView(grid,LinearLayout.LayoutParams(-1,dp(48*current.rows.size)).apply { topMargin=dp(10) })
+                addView(grid,LinearLayout.LayoutParams(-1,dp(if(current.boxes!=null) 204 else 48*current.rows.size)).apply { topMargin=dp(10) })
                 line(9) {
                     put(label("0 次",12,muted))
                     addView(View(this@ControlCenter).apply {

@@ -55,7 +55,8 @@ internal data class KeyUsage(val kind:String,val slot:String)
 
 internal fun KeyPage.usageKind(page:KeyboardPage):String {
     val fingerprint=rows.joinToString("\n") { row -> row.keys.joinToString("|") { "${it.main.length}:${it.main}" } }
-    val bytes=java.security.MessageDigest.getInstance("SHA-256").digest(fingerprint.toByteArray())
+    val geometry=boxes?.joinToString("|",prefix="\n") { "${it.x},${it.y},${it.w},${it.h}" }.orEmpty()
+    val bytes=java.security.MessageDigest.getInstance("SHA-256").digest((fingerprint+geometry).toByteArray())
     return "key/${page.name}/"+bytes.take(12).joinToString("") { "%02x".format(it) }
 }
 

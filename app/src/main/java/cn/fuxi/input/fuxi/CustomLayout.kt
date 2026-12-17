@@ -10,22 +10,23 @@ internal data class Slot(val pos:Position,val left:Int,val top:Int,val right:Int
     val center get()=(left+right)/2f
 }
 
-/** All positions are logical rows and slots. Never save device-dependent pixel coordinates. */
-internal data class KeyPage(val rows:List<KeyRow>) {
+/** Grid slots or freeform rectangles, always independent of physical screen size. */
+internal data class KeyPage(val rows:List<KeyRow>,val boxes:List<KeyBox>?=null) {
     init {
-        require(rows.size in 1..7)
-        require(rows.all { it.keys.size in 1..14 && it.inset in 0f..3f && it.weight in .5f..3f &&
+        if(boxes!=null) require(rows.size==1 && boxes.isNotEmpty() && boxes.size==rows.single().keys.size)
+        else require(rows.size in 1..7)
+        require(rows.all { (boxes!=null || it.keys.size in 1..14) && it.inset in 0f..3f && it.weight in .5f..3f &&
             it.keys.all { k -> k.width in .5f..8f && k.before in 0f..4f && k.main.isNotEmpty() } })
     }
 
     operator fun get(pos:Position) = rows[pos.row].keys[pos.column]
-    fun change(r:Int,row:KeyRow)=KeyPage(rows.toMutableList().apply { set(r,row) })
+    fun change(r:Int,row:KeyRow)=copy(rows=rows.toMutableList().apply { set(r,row) })
     fun replace(pos:Position,key:Key):KeyPage {
         val row=rows[pos.row]
         return change(pos.row,row.copy(keys=row.keys.toMutableList().apply { set(pos.column,key) }))
     }
 
-    fun slots(width:Int,height:Int):List<Slot> = buildList {
+    fun slots(width:Int,height:Int):List<Slot> = boxes?.mapIndexed { i,b -> b.slot(i,width,height) } ?: buildList {
         val total=rows.sumOf { it.weight.toDouble() }
         var y=0.0
         rows.forEachIndexed { r,row ->
@@ -104,12 +105,18 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                 for(k in row.keys) keys.put(JSONObject().put("tap",k.main).put("width",k.width.toDouble())
                     .put("wheel",JSONArray(k.wheel)).put("image",k.image).put("upperCaption",k.upperCaption).put("lowerCaption",k.lowerCaption)
                     .put("caption",k.caption).put("up",k.up).put("down",k.down).put("hold",k.hold).put("group",k.more).put("before",k.before.toDouble()))
-                put(JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble()))
+                val data=JSONObject().put("inset",row.inset.toDouble()).put("keys",keys).put("weight",row.weight.toDouble())
+                page.boxes?.let { boxes ->
+                    data.put("boxes",JSONArray().apply {
+                        for(b in boxes) put(JSONArray(listOf(b.x,b.y,b.w,b.h)))
+                    })
+                }
+                put(data)
             }
         }
         val extra=JSONObject()
         screens.forEach { (id,page) -> extra.put(id,pack(page)) }
-        return JSONObject().put("version",8).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit))
+        return JSONObject().put("version",9).put("letters",pack(letters)).put("numbers",pack(numbers)).put("edit",pack(edit))
             .put("screens",extra).put("toolbar",toolbar.joinToString(",")).put("wallpaper",wallpaper).toString()
     }
     companion object {
@@ -159,6 +166,9 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                 val root=JSONObject(value)
                 fun page(name:String,source:JSONObject=root):KeyPage {
                     val array=source.getJSONArray(name)
+                    val boxes=array.getJSONObject(0).optJSONArray("boxes")?.let { arr ->
+                        List(arr.length()) { i -> arr.getJSONArray(i).let { KeyBox(it.getInt(0),it.getInt(1),it.getInt(2),it.getInt(3)) } }
+                    }
                     return KeyPage(List(array.length()) { r ->
                         val row=array.getJSONObject(r)
                         val keys=row.getJSONArray("keys")
@@ -173,7 +183,7 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                                     List(list.length()) { list.getString(it) }.takeIf(::validWheel)
                                 }.orEmpty())
                         },row.optDouble("inset",0.0).toFloat(),row.optDouble("weight",1.0).toFloat())
-                    })
+                    },boxes)
                 }
                 val numbers=page("numbers")
                 val prior=root.optInt("version",1)<6
@@ -222,6 +232,9 @@ internal object Bindings {
     val names=components+categories.values.flatMap { it.entries }.associate { it.key to it.value }
     fun name(action:String,titles:Map<String,String>):String=when {
         action.startsWith("letters:") -> action.drop(8).uppercase()
+        action.startsWith("rime:") -> rimeBinding(action)?.let { (_,mask) ->
+            (if(mask==0) "" else modifierNames[mask]+" + ")+action.split(':',limit=3).last().let { if(it==" ") "空格" else it }
+        } ?: "Rime"
         action.startsWith("page:") -> action.drop(5)
         action.startsWith("mode:") -> titles[action.drop(5)] ?: "方案已移除"
         action.startsWith("text:") -> action.drop(5)

@@ -13,13 +13,15 @@ void visit(const YAML::Node& node, const std::string& key, int depth, int& budge
         for (const auto& kv : node) {
             if (!kv.first.IsScalar()) continue;
             const auto& name=kv.first.Scalar();
-            visit(kv.second,name.substr(name.find_last_of('/')+1),depth+1,budget,out);
+            auto child=name.substr(name.find_last_of('/')+1);
+            if ((key=="grammar" && child=="language") || name=="grammar/language") child="grammar/language";
+            visit(kv.second,child,depth+1,budget,out);
         }
     } else if (node.IsSequence()) {
         for (const auto& child : node) visit(child,key,depth+1,budget,out);
     } else if (node.IsScalar()) {
         if (key!="dependencies" && key!="import_tables" && key!="dictionary" &&
-            key!="__include" && key!="__patch" && key!="import_preset") return;
+            key!="opencc_config" && key!="grammar/language" && key!="__include" && key!="__patch" && key!="import_preset") return;
         const auto& value=node.Scalar();
         if (value.empty() || value.size()>512 || value.find_first_of("\r\n\t")!=std::string::npos) return;
         if (out.size()>1024*1024) throw std::runtime_error("Too many YAML references");
@@ -62,11 +64,32 @@ Java_cn_fuxi_input_fuxi_NativeRime_settings(JNIEnv* env,jobject,jbyteArray data,
             for (std::string path:paths) {
                 auto split=path.find('/');
                 const auto section=schema[path.substr(0,split)];
-                if (section.IsMap()) {
+                if (section && section.IsMap()) {
                     auto node=section[path.substr(split+1)];
-                    if (node.IsScalar()) result+=node.Scalar();
+                    if (node && node.IsScalar()) result+=node.Scalar();
                 }
                 result+='\n';
+            }
+            // Preserve the order of both binary and mutually exclusive switches.
+            auto switches=schema["switches"];
+            if (switches && switches.IsSequence()) for (const auto& item:switches) {
+                if (!item.IsMap()) continue;
+                auto states=item["states"];
+                if (!states || !states.IsSequence() || states.size()<2 || states.size()>32) continue;
+                std::string names;
+                if (item["name"] && item["name"].IsScalar()) names=item["name"].Scalar();
+                else if (auto options=item["options"]; options && options.IsSequence()) {
+                    for (const auto& value:options)
+                        if (value.IsScalar()) names+=(names.empty() ? "" : " ")+value.Scalar();
+                }
+                if (names.empty() || names.size()>1024 || names.find_first_of("\r\n\t")!=std::string::npos) continue;
+                for (const auto& state:states) {
+                    if (!state.IsScalar() || state.Scalar().size()>256 ||
+                        state.Scalar().find_first_of("\r\n\t")!=std::string::npos) { names.clear(); break; }
+                    names+="\t"+state.Scalar();
+                }
+                if (!names.empty()) result+=names+"\n";
+                if (result.size()>65536) break;
             }
         } else {
             jint values[6];
