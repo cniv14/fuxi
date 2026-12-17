@@ -10,16 +10,17 @@ partial class Center {
     [DllImport(SQLite)]static extern IntPtr sqlite3_column_text16(IntPtr stmt,int i);
     [DllImport(SQLite)]static extern IntPtr sqlite3_errmsg16(IntPtr db);
     [DllImport(SQLite)]static extern int sqlite3_finalize(IntPtr stmt);
-    List<string[]> Query(string sql,params string[] args){
+    List<string[]> Query(string sql,params string[] args)=>Execute(IntPtr.Zero,sql,args);
+    List<string[]> Execute(IntPtr connection,string sql,params string[] args){
         var result=new List<string[]>();
         if(!File.Exists(DB))return result;
-        IntPtr db=IntPtr.Zero,stmt=IntPtr.Zero;
+        IntPtr db=connection,stmt=IntPtr.Zero;
         try{
-            if(sqlite3_open16(DB,out db)!=0)throw new IOException("无法打开本机学习库");
+            if(db==IntPtr.Zero && sqlite3_open16(DB,out db)!=0)throw new IOException("无法打开本机学习库");
             sqlite3_busy_timeout(db,500);
             if(sqlite3_prepare16_v2(db,sql,-1,out stmt,IntPtr.Zero)!=0){
                 var reason=Marshal.PtrToStringUni(sqlite3_errmsg16(db));
-                if(reason.StartsWith("no such table"))return result;
+                if(connection==IntPtr.Zero && reason.StartsWith("no such table"))return result;
                 throw new IOException(reason);
             }
             for(int i=0;i<args.Length;i++)
@@ -31,11 +32,13 @@ partial class Center {
                 result.Add(r);
             }
             if(rc!=101)throw new IOException(Marshal.PtrToStringUni(sqlite3_errmsg16(db)));
-        }finally{if(stmt!=IntPtr.Zero)sqlite3_finalize(stmt);if(db!=IntPtr.Zero)sqlite3_close(db);}
+        }finally{if(stmt!=IntPtr.Zero)sqlite3_finalize(stmt);if(connection==IntPtr.Zero && db!=IntPtr.Zero)sqlite3_close(db);}
         return result;
     }
     string Count(string table,string value="count(*)")=>Query("select "+value+" from "+table).FirstOrDefault()?[0]??"0";
-    string Dict=>Path.Combine(folder,"dicts");
+    string Dict=>Path.Combine(Build,"dicts");
+    IEnumerable<string> Tables()=>Directory.GetFiles(Dict,"*.tsv").Concat(Directory.GetFiles(Path.Combine(folder,"dicts"),"*.tsv"))
+        .GroupBy(x=>Path.GetFileName(x),StringComparer.OrdinalIgnoreCase).Select(g=>g.First());
     static string Label(string id)=>id=="wubi86"?"五笔 86":id=="pinyin"?"拼音":id=="english"?"英语":id;
     static ListView List(Panel p,string names,double height,params int[] widths){
         var v=new GridView{AllowsColumnReorder=false};
@@ -61,7 +64,7 @@ partial class Center {
         string file=Path.Combine(Dict,"schemes.disabled");
         var off=new HashSet<string>(File.Exists(file)?File.ReadAllLines(file):new string[0]);
         var table=List(p,"输入方案 方案ID 状态 大小",265,145,200,120,140);
-        foreach(var path in Directory.GetFiles(Dict,"*.tsv").OrderBy(x=>x)){
+        foreach(var path in Tables().OrderBy(x=>x)){
             string id=Path.GetFileNameWithoutExtension(path);
             table.Items.Add(new[]{Label(id),id,off.Contains(id)?"已停用":"已启用",(new FileInfo(path).Length/1024.0).ToString("N0")+" KiB"});
         }
@@ -79,7 +82,7 @@ partial class Center {
         Add(actions,Btn("导出词表",()=>{
             string id=Selected();
             var d=new Microsoft.Win32.SaveFileDialog{FileName=id+".tsv",Filter="伏羲词表|*.tsv"};
-            if(d.ShowDialog()==true)File.Copy(Path.Combine(Dict,id+".tsv"),d.FileName,true);
+            if(d.ShowDialog()==true)File.Copy(Tables().First(x=>Path.GetFileNameWithoutExtension(x)==id),d.FileName,true);
         }));
         Add(p,Text("支持伏羲 TSV 和 Rime 词表。更改后重新打开使用伏羲的应用即可生效。",13,Muted),16);
     }
@@ -97,7 +100,7 @@ partial class Center {
         if(id=="")return;
         if(!Regex.IsMatch(id,"^[a-z][a-z0-9_-]{0,31}$")||id=="raw"||id=="literal")throw new Exception("方案 ID 不可用");
         string dest=Path.Combine(Dict,id+".tsv");
-        if(File.Exists(dest))throw new Exception("已有同名词表");
+        if(Tables().Any(x=>Path.GetFileNameWithoutExtension(x).Equals(id,StringComparison.OrdinalIgnoreCase)))throw new Exception("已有同名词表");
         bool rime=d.FileName.EndsWith(".yaml",StringComparison.OrdinalIgnoreCase),header=rime;
         var data=new StringBuilder();int no=0;
         foreach(var line in File.ReadLines(d.FileName)){
@@ -120,27 +123,13 @@ partial class Center {
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool WaitNamedPipe(string name,int ms);
     void Learning(){
         var p=Card(content);var settings=Add(p,Stack(true));
-        Add(settings,Toggle("model_enabled","本地模型排序"),0,32);
-        Add(settings,Toggle("collect_trials","在本机保存训练样本"),0,34);
-        Add(settings,Btn("模型与 GPU 设置",()=>ShowPage(6)),0,12);
-        var state=Add(settings,Text("",14,Jade,true));
-        tick=()=>{
-            bool ok=WaitNamedPipe(@"\\.\pipe\Fuxi.GGUF.v2."+Environment.UserName,1);
-            int code=Marshal.GetLastWin32Error();
-            state.Text=ok||code==121||code==231?"模型已加载":"模型未加载";
-            try{using(var wait=System.Threading.EventWaitHandle.OpenExisting(@"Local\Fuxi.ModelCooling.v60"))
-                if(wait.WaitOne(0))state.Text="等待释放显存";}catch(System.Threading.WaitHandleCannotBeOpenedException){}
-        };tick();
-        var cooling=Add(p,Stack(true),12);
-        Add(cooling,Text("切出伏羲后"),0,9);var sec=Add(cooling,Edit(Get("model_release_seconds","60"),64),0,9);
-        sec.TextChanged+=(s,e)=>Set("model_release_seconds",sec.Text);
-        Add(cooling,Text("秒释放显存    ·    0 秒立即释放，最长 1 小时。切回自动加载。",13,Muted));
-        Add(p,Text("训练样本含上下文、编码、上屏文字和候选。整句收集另设开关。F10 暂停学习和记录。",12,Muted),10);
-        Tiles(content,"选词累计",Count("choices","sum(count)"),"不同选词",Count("choices"),"自造词",Count("phrases"),"训练样本",Count("trials"),"排序特征",Count("ranking"));
+        Add(settings,Btn("双端同步",()=>ShowPage(5),true),0,22);
+        Add(settings,Text("词频、自造词和手动优先级    ·    F10 暂停本机学习",13,Muted));
+        Tiles(content,"选词累计",Count("choices","sum(count)"),"不同选词",Count("choices"),"自造词",Count("phrases"),"优先级",Count("priorities"));
         var query=Card(content);var tools=Add(query,Stack(true));
         var field=Add(tools,Edit("",155),0,8);field.ToolTip="文字或编码";
         var only=new CheckBox{Content="只看自造词",VerticalAlignment=VerticalAlignment.Center};
-        var table=List(query,"词条 编码 方案 选词次数 组合次数 词库分值",230,145,173,120,98,98,100);
+        var table=List(query,"词条 编码 方案 选词 组合 优先级",220,145,164,114,70,70,80);
         int request=0;
         async void Lookup(){
             int rev=++request;
@@ -156,7 +145,7 @@ partial class Center {
                     rows.AddRange(Query("SELECT p.text,p.code,p.scheme,0,p.count FROM phrases p WHERE (p.text=?1 OR p.code=?1) AND NOT EXISTS (SELECT 1 FROM choices c WHERE c.text=p.text AND c.code=p.code AND c.scheme=p.scheme) LIMIT 100",term));
                     var extra=await System.Threading.Tasks.Task.Run(()=>{
                         var matches=new List<string[]>();
-                        foreach(var f in Directory.GetFiles(Dict,"*.tsv"))foreach(var l in File.ReadLines(f)){
+                        foreach(var f in Tables())foreach(var l in File.ReadLines(f)){
                             if(l.IndexOf(term,StringComparison.OrdinalIgnoreCase)<0)continue;
                             var a=l.Split('\t');
                             if(a.Length==4&&(a[0].Equals(term,StringComparison.OrdinalIgnoreCase)||a[1]==term))
@@ -169,18 +158,27 @@ partial class Center {
                     foreach(var e in extra){var found=rows.FindIndex(x=>x.Take(3).SequenceEqual(e.Take(3)));
                         if(found<0)rows.Add(e);else{e[3]=rows[found][3];e[4]=rows[found][4];rows[found]=e;}}
                 }
-                foreach(var a in rows)table.Items.Add(new[]{a[0],a[1],Label(a[2]),a[3],a[4],a.Length>5?a[5]:"—",a[2]});
+                var prefs=Query("SELECT text,code,scheme,level FROM priorities WHERE ?1='' OR instr(text,?1)>0 OR instr(code,?1)>0",term);
+                var levels=prefs.ToDictionary(a=>string.Join("\t",a.Take(3)),a=>a[3]);
+                if(!custom)foreach(var a in prefs.Take(200))
+                    if(!rows.Any(x=>x.Take(3).SequenceEqual(a.Take(3))))rows.Add(new[]{a[0],a[1],a[2],"0","0"});
+                foreach(var a in rows){
+                    levels.TryGetValue(string.Join("\t",a.Take(3)),out var level);
+                    table.Items.Add(new[]{a[0],a[1],Label(a[2]),a[3],a[4],level=="100"?"置顶":level??"—",a[2]});
+                }
             }catch(Exception ex){status.Text=ex.Message;}
         }
         Add(tools,Btn("查询词库",Lookup,true),0,14);Add(tools,only,0,14);
         only.Click+=(s,e)=>Lookup();field.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Lookup();};
-        Add(tools,Btn("忘记自造词",()=>{
-            var row=table.SelectedItem as string[];
-            if(row==null||row[4]=="0"){status.Text="请先选择一条自造词";return;}
-            if(Confirm("忘记「"+row[0]+"」的组合编码？")){
-                Query("DELETE FROM phrases WHERE scheme=?1 AND code=?2 AND text=?3",row[6],row[1],row[0]);Lookup();
-            }
-        }),0,8);
+        var edit=Add(query,Stack(true),8);
+        foreach(var act in new[]{"提高","降低","置顶","还原","忘记"}){
+            Add(edit,Btn(act,()=>{
+                var row=table.SelectedItem as string[];
+                if(row==null){status.Text="请先选择词条";return;}
+                if(act=="忘记"&&!Confirm("忘记「"+row[0]+"」的词频、自造词和优先级？"))return;
+                Adjust(row[6],row[1],row[0],act); Lookup();
+            }),0,8);
+        }
         Add(tools,Btn("刷新",()=>ShowPage(3)));Lookup();
     }
     bool Confirm(string msg)=>MessageBox.Show(this,msg,Caption,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;

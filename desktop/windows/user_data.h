@@ -6,7 +6,7 @@
 // Keep the existing layout for the source checkout and portable packages.
 inline std::filesystem::path fuxi_user_dir(const std::filesystem::path& root) {
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(root/L"FuxiSettings.exe",ec)) return root;
+    if (!std::filesystem::is_regular_file(root/L"FuxiControl.exe",ec)) return root;
     std::wstring path(32768, L'\0');
     DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",path.data(),static_cast<DWORD>(path.size()));
     if (!n || n>=path.size()) return root;

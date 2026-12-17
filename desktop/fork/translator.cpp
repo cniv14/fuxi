@@ -802,6 +802,7 @@ extern "C" RIME_DLL const char* FuxiRimeWindow(RimeSessionId id, size_t start, s
             size_t end;
             bool short_wubi;
             std::string features;
+            int priority=0;
         };
         std::vector<Item> items;
         for (const auto& entry : decoded.get_child("menu")) {
@@ -922,6 +923,8 @@ extern "C" RIME_DLL const char* FuxiRimeWindow(RimeSessionId id, size_t start, s
                     return item.end == input.size() && user_choices->correction(row.scheme, row.code, row.text, false);
                 });
                 if (saved != items.end()) std::rotate(items.begin(), saved, saved + 1);
+                for(auto& i:items) i.priority=user_choices->priority(i.trial.scheme,i.trial.code,i.trial.text);
+                std::stable_sort(items.begin(),items.end(),[](const Item& a,const Item& b){return a.priority>b.priority;});
             }
         }
 #endif

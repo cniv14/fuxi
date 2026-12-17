@@ -20,11 +20,11 @@ using Path=System.IO.Path;
 [assembly: AssemblyTitle("伏羲配置中心")]
 [assembly: AssemblyProduct("伏羲输入法")]
 [assembly: AssemblyCompany("Fuxi")]
-[assembly: AssemblyVersion("0.1.63.0")]
-[assembly: AssemblyFileVersion("0.1.63.0")]
+[assembly: AssemblyVersion("0.2.13.0")]
+[assembly: AssemblyFileVersion("0.2.13.0")]
 
 partial class Center : Window {
-    const string Caption="伏羲  ·  配置中心  v63";
+    const string Caption="伏羲  ·  配置中心  α13";
     const string Ink="#17313D", Jade="#007A68", Soft="#E9F4F1", Muted="#536D77", Paper="#F2F6F7", White="#FFFFFF";
     static string ServiceDirectory(){
         var path=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
@@ -35,11 +35,15 @@ partial class Center : Window {
         return Path.GetDirectoryName(service);
     }
     readonly string folder=ServiceDirectory();
-    string Build => Path.GetDirectoryName(folder);
+#if UI_TEST
+    string Build => Path.Combine(Path.GetTempPath(),"FuxiCheck-"+Process.GetCurrentProcess().Id);
+#else
+    string Build => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Fuxi");
+#endif
     string DB => Path.Combine(Build,"profile.sqlite3");
     string Lab => Path.Combine(Build,"distill");
-    string Ini => Path.Combine(folder,"ui.ini");
-    readonly string[] pages={"主题外观","字体与布局","输入方案","词频与学习","打字统计","小模型训练","模型推理","英文设置"};
+    string Ini => Path.Combine(Build,"ui.ini");
+    readonly string[] pages={"主题外观","字体与布局","输入方案","词频与学习","打字统计","双端同步","模型推理","英文设置"};
     readonly string[] icons={"\uE790","\uE8D2","\uE765","\uE8F1","\uE9D2","\uE9D9","\uE950","\uE774"};
     readonly Button[] nav=new Button[8];
     readonly TextBlock title=Text("",24,Ink,true), status=Text("",12,Muted);
@@ -131,6 +135,7 @@ partial class Center : Window {
     void ShowPage(int i){
         current=i;tick=null;
         for(int j=0;j<nav.Length;j++){
+            if(nav[j]==null)continue;
             nav[j].Background=Paint(i==j?"#21515A":"#142F3B");
             nav[j].Foreground=Paint(i==j?"#94F3DA":"#C8DCE3");
         }
@@ -140,7 +145,7 @@ partial class Center : Window {
         content.Children.Clear();scroll.ScrollToHome();
         switch(i){
             case 0:Appearance();break;case 1:LayoutPage();break;case 2:Schemes();break;
-            case 3:Learning();break;case 4:Statistics();break;case 5:Training();break;case 6:Inference();break;case 7:English();break;
+            case 3:Learning();break;case 4:Statistics();break;case 5:SyncPage();break;case 6:Inference();break;case 7:English();break;
         }
     }
     Center(int initial){
@@ -149,6 +154,9 @@ partial class Center : Window {
         MinWidth=Math.Min(980,Width);MinHeight=Math.Min(655,Height);
         WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=Paint(Paper);
         Icon=BitmapFrame.Create(new Uri(Path.Combine(folder,"houtian.ico")));
+        Directory.CreateDirectory(Build);
+        Directory.CreateDirectory(Dict);
+        if(!File.Exists(Ini))File.Copy(Path.Combine(folder,"ui.ini"),Ini);
         Read();
         var root=new DockPanel();Content=root;
         var sidebar=new DockPanel{Width=191,Background=Paint("#142F3B")};root.Children.Add(sidebar);
@@ -159,11 +167,11 @@ partial class Center : Window {
             Add(r,new Image{Source=new BitmapImage(new Uri(Path.Combine(folder,mode+"-40.png"))),Width=21},0,10);
             Add(r,Text(mode=="xiantian"?"先天    半角符号":"后天    全角符号",13,"#DCF0F1"));
         }
-        Add(foot,Text("FUXI    /    63",11,"#93ABB6",true),22);
+        Add(foot,Text("FUXI    /    α13",11,"#93ABB6",true),22);
         var links=Stack();links.Margin=new Thickness(12,24,12,0);sidebar.Children.Add(links);
         var brand=Add(links,Stack(true),0);brand.Margin=new Thickness(10,0,0,24);
         Add(brand,new Image{Source=Icon,Width=39,Height=39},0,12);Add(brand,Text("伏羲",23,White,true));
-        foreach(int i in new[]{0,1,2,7,3,4,6,5}){
+        foreach(int i in new[]{0,1,2,7,3,4,5}){
             int idx=i;
             var row=Stack(true);
             Add(row,new TextBlock{Text=icons[i],FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=17,VerticalAlignment=VerticalAlignment.Center},0,13);
@@ -185,7 +193,7 @@ partial class Center : Window {
         }};
         var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
         timer.Tick+=(s,e)=>tick?.Invoke();timer.Start();
-        ShowPage(initial);
+        ShowPage(initial);StartSync();
     }
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr FindWindow(string cls,string title);
     [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -214,7 +222,14 @@ partial class Center : Window {
         }
     }
     void Check(){
+        Adjust("pinyin","ni","你","置顶");
+        var exported=Exchange("");
+        if(!exported.Contains("你") || Exchange(exported)!=exported)throw new Exception("Sync replay failed");
+        Adjust("pinyin","ni","你","忘记");
+        Exchange(exported);
+        if(Count("priorities")!="0")throw new Exception("Priority reset failed");
         for(int i=0;i<nav.Length;i++){
+            if(nav[i]==null)continue;
             ShowPage(i);UpdateLayout();
             var bmp=new RenderTargetBitmap((int)ActualWidth,(int)ActualHeight,96,96,PixelFormats.Pbgra32);
             bmp.Render(this);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));

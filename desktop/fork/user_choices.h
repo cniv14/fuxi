@@ -14,6 +14,7 @@ class UserChoices {
     struct Statement;
     HMODULE dll_ = nullptr;
     Database* db_ = nullptr;
+    Statement* priority_=nullptr;
     Statement* read_ = nullptr;
     Statement* write_ = nullptr;
     Statement* remember_ = nullptr;
@@ -47,6 +48,7 @@ class UserChoices {
 
 public:
     ~UserChoices() {
+        if (priority_) finalize_(priority_);
         if (read_) finalize_(read_);
         if (write_) finalize_(write_);
         if (remember_) finalize_(remember_);
@@ -79,6 +81,8 @@ public:
         exec(db_, "PRAGMA busy_timeout=80", nullptr, nullptr, nullptr);
         if (exec(db_, "CREATE TABLE IF NOT EXISTS choices (scheme TEXT, code TEXT, text TEXT, count INTEGER NOT NULL, "
                       "PRIMARY KEY(scheme, code, text));", nullptr, nullptr, nullptr)) return;
+        if (!exec(db_,"CREATE TABLE IF NOT EXISTS priorities(scheme TEXT, code TEXT, text TEXT, level INTEGER, PRIMARY KEY(scheme,code,text))",nullptr,nullptr,nullptr))
+            prepare(db_,"SELECT level FROM priorities WHERE scheme=? AND code=? AND text=?",-1,&priority_,nullptr);
         prepare(db_, "SELECT count FROM choices WHERE scheme=? AND code=? AND text=?", -1, &read_, nullptr);
         prepare(db_, "INSERT INTO choices VALUES(?,?,?,1) ON CONFLICT(scheme,code,text) DO UPDATE SET count=count+1", -1, &write_, nullptr);
         if (exec(db_, "CREATE TABLE IF NOT EXISTS corrections (scheme TEXT NOT NULL, code TEXT PRIMARY KEY,"
@@ -251,7 +255,12 @@ public:
                 const auto* data = text_(list_phrases_,0);
                 if (!data) continue;
                 auto parts = fuxi::pieces(reinterpret_cast<const char*>(data));
+                // An imported Android phrase may not have a recorded internal split.
                 auto phrase = fuxi::combine(parts,0,parts.size());
+                if (parts.size()==1 && !parts[0].scheme.empty()) {
+                    const auto& part=parts[0];
+                    phrase={part.scheme,part.code,part.text,"",parts,0};
+                }
                 if (phrase.code.empty()) continue;
                 phrase.count = count_(list_phrases_,1);
                 next[phrase.code].push_back(std::move(phrase));
@@ -272,6 +281,14 @@ public:
         const bool ok = bind(stmt, scheme, code, text) && step_(stmt) == (save ? 101 : 100);
         reset_(stmt);
         return ok;
+    }
+
+    int priority(const std::string& scheme,const std::string& code,const std::string& text) {
+        std::lock_guard<std::mutex> guard(mutex_);
+        if (!priority_) return 0;
+        auto n=bind(priority_,scheme,code,text) && step_(priority_)==100 ? count_(priority_,0) : 0;
+        reset_(priority_);
+        return n;
     }
 
     double score(const std::string& scheme, const std::string& code, const std::string& text) {
