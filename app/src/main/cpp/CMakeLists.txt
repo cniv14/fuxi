@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(fuxi LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-set(PREBUILT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/fcitx5/src/main/cpp/prebuilt")
+set(PREBUILT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/rime-prebuilt")
 add_library(fuxi SHARED fuxi/android.cpp rime.cpp dependencies.cpp compute.cpp ../../../../shared/profile_sync.cpp)
 target_compile_options(fuxi PRIVATE -O2 -fvisibility=hidden -fvisibility-inlines-hidden)
 # Only JNI entry points are public. Avoid shipping dynamic symbols for static dependencies.

@@ -10,6 +10,20 @@ internal data class Key(
     val upperCaption:String?=null, val lowerCaption:String?=null, val image:String="",
     val wheel:List<String> = emptyList()
 ) {
+    // Cardinal order on the keycap is left, up, right, down.
+    val nineDirections get()=if(main.startsWith("letters:") && more.length in 3..4 &&
+        main.drop(8)==more && up.length==1 && up[0] in '2'..'9' && wheel.isEmpty())
+        if(more.length==3) more+up else more
+        else ""
+    fun directSwipe(direction:Int,shifted:Boolean):String {
+        if(direction !in 0..3) return ""
+        if(nineDirections.isNotEmpty()) {
+            val value=nineDirections[(direction+1)%4].toString()
+            return if(shifted) value.uppercase() else value
+        }
+        if(main.length!=1 || main[0] !in 'a'..'z') return ""
+        return when(direction) { 3 -> main; 1 -> main.uppercase(); else -> "" }
+    }
     val upperAction get()=wheel.getOrNull(0) ?: up
     val lowerAction get()=wheel.getOrNull(2) ?: down
     val hasWheel get()=more.isNotEmpty() || wheel.isNotEmpty()

@@ -7,12 +7,13 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import androidx.lifecycle.lifecycleScope
+import android.inputmethodservice.InputMethodService
 import cn.fuxi.ControlCenter
 import cn.fuxi.input.fuxi.*
 import kotlinx.coroutines.*
 
-class FuxiInputMethodService : LifecycleInputMethodService() {
+class FuxiInputMethodService : InputMethodService() {
+    internal val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var board: FuxiKeyboard? = null
     private var unload: Job? = null
     private val prefs by lazy { FuxiPrefs(this) }
@@ -60,7 +61,7 @@ class FuxiInputMethodService : LifecycleInputMethodService() {
         board?.finish()
         val wait = FuxiPrefs(this).number("release",60)
         unload?.cancel()
-        unload = lifecycleScope.launch {
+        unload = serviceScope.launch {
             delay(wait*1000L)
             withContext(Dispatchers.IO) { FuxiEngine.release() }
         }
@@ -69,6 +70,7 @@ class FuxiInputMethodService : LifecycleInputMethodService() {
     override fun onDestroy() {
         clipboard.removePrimaryClipChangedListener(clipChanged)
         board?.finish()
+        serviceScope.cancel()
         super.onDestroy()
         FuxiEngine.release()
     }

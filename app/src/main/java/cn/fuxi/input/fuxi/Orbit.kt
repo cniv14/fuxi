@@ -11,23 +11,33 @@ import android.widget.PopupWindow
 import android.view.WindowManager
 import kotlin.math.*
 
-/** Non-touchable so the key that received DOWN retains the entire gesture. */
+/** The original press stays with the key. Number menus also accept subsequent taps. */
 internal class Orbit(private val anchor:View,private val labels:List<String>,private val prefs:FuxiPrefs,
                      private val hints:List<String> = emptyList(),private val angles:List<Float>?=null,
                      private val toneIndex:Int = -1,private val tones:String="",
+                     private val numbers:List<List<String>> = emptyList(),private val digit:Int = -1,
                      private val choose:(Int)->Unit):View(anchor.context) {
     private val d=resources.displayMetrics.density
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign=Paint.Align.CENTER }
     private val popup=PopupWindow(this,0,0,false).apply {
         if(Build.VERSION.SDK_INT>=29) setIsLaidOutInScreen(true)
         isClippingEnabled=false
-        isTouchable=false
+        isTouchable=numbers.isNotEmpty()
+        if(isTouchable) {
+            isOutsideTouchable=true
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
         animationStyle=0
         inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
     }
     private val skin=KeyboardSkin(prefs)
     private val travelScale=wheelTravel(prefs.number("wheel_travel",100))
     private lateinit var fan:WheelFan
+    val showing get()=popup.isShowing
+    private var categories=emptyList<WheelSlice>()
+    private var variants=emptyList<WheelSlice>()
+    private var category=-1
+    private var variant=-1
     private var originX=0f
     private var originY=0f
     private var toneOpen=false
@@ -60,7 +70,8 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         if(frame.isEmpty) return false
         val centers=angles ?: List(labels.size) { it*360f/labels.size }
         fan=wheelFan(touch[0],touch[1],d,prefs.number("wheel_scale",100),prefs.number("wheel_dx",0),
-            prefs.number("wheel_dy",0),frame.left,frame.top,frame.right,frame.bottom,centers,toneIndex)
+            prefs.number("wheel_dy",0),frame.left,frame.top,frame.right,frame.bottom,centers,toneIndex,numbers.isNotEmpty())
+        if(numbers.isNotEmpty()) categories=fan.numberRing(labels.size,true)
         val extent=fan.radius*(if(toneIndex>=0) 1.46f else 1f)
         var left=max(frame.left,floor(fan.cx-extent).toInt())
         var top=max(frame.top,floor(fan.cy-extent).toInt())
@@ -91,6 +102,11 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         if(!popup.isShowing) return
         val dx=event.rawX-touch[0]
         val dy=event.rawY-touch[1]
+        if(numbers.isNotEmpty()) {
+            if(hypot(dx,dy)<6*d) { numberMove(0f,0f); return }
+            numberMove(dx/travelScale+touch[0]-fan.cx,dy/travelScale+touch[1]-fan.cy)
+            return
+        }
         val travel=hypot(dx,dy)
         if(travel<max(3*d,6*d*travelScale)) {
             quick=false
@@ -117,7 +133,58 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             select(slot)
         }
     }
+    private fun numberMove(x:Float,y:Float) {
+        val angle=wheelAngle(x,y)
+        val reach=hypot(x,y)/fan.radius
+        val preview=category<0 && reach in .55f..1f
+        val group=categories.numberHit(angle,if(preview) .4f else reach)
+        val previous=category
+        val old=variant
+        if(group>=0 && group!=category) {
+            category=group
+            variants=fan.numberRing(numbers[group].size,false)
+        }
+        variant=if(preview) -1 else variants.numberHit(angle,reach)
+        if(category!=previous || old!=variant) {
+            if(prefs.flag("haptics") && (category!=previous || variant>=0))
+                anchor.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            contentDescription=description()
+            invalidate()
+        }
+    }
+    private var previewTap=false
+    override fun onTouchEvent(event:MotionEvent):Boolean {
+        if(numbers.isEmpty()) return false
+        val x=event.x-originX
+        val y=event.y-originY
+        when(event.actionMasked) {
+            MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_OUTSIDE -> close()
+            MotionEvent.ACTION_DOWN -> {
+                previewTap=category<0 && hypot(x,y)/fan.radius in .55f..1f
+                numberMove(x,y)
+            }
+            MotionEvent.ACTION_MOVE -> if(!previewTap) numberMove(x,y)
+            MotionEvent.ACTION_UP -> {
+                if(previewTap && category>=0) return true
+                numberMove(x,y)
+                if(variant>=0) release()
+                else if(categories.numberHit(wheelAngle(x,y),hypot(x,y)/fan.radius)<0) close()
+            }
+        }
+        return true
+    }
+    fun release() {
+        if(numbers.isEmpty()) { close(true); return }
+        if(variant>=0 && showing) {
+            val index=numbers.take(category).sumOf { it.size }+variant
+            close()
+            choose(index)
+        }
+    }
     private fun description():String=when {
+        variant>=0 -> numbers[category][variant]
+        category>=0 -> labels[category]
+        numbers.isNotEmpty() -> digit.toString()
         tone>=0 && labels[toneIndex]=="更多" -> tones[tone].toString()
         tone>=0 -> tones[tone].toString()+" · "+"一二三四"[tone]+"声"
         else -> hints.getOrNull(active) ?: labels.getOrNull(active) ?: "取消"
@@ -153,7 +220,8 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         val normal=LinearGradient(0f,-r,0f,r,
             skin.mix(face,Color.WHITE,depth*if(skin.dark) .14f else .58f),
             skin.mix(face,skin.accent,.12f*depth),Shader.TileMode.CLAMP)
-        val secondary=LinearGradient(-r,0f,r,0f,face,skin.mix(face,skin.accent,.24f*depth),Shader.TileMode.CLAMP)
+        val accent=if(category>=0) skin.colors[category] else skin.accent
+        val secondary=RadialGradient(0f,0f,r,face,skin.mix(face,accent,.26f*depth),Shader.TileMode.CLAMP)
         fun slice(s:WheelSlice,title:String,selected:Boolean) {
             val offset=s.middle*r
             paint.style=Paint.Style.STROKE
@@ -163,7 +231,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             paint.shader=when {
                 selected -> LinearGradient(0f,-r,0f,r,skin.mix(activeColor,Color.WHITE,.08f*depth),
                     skin.mix(activeColor,Color.BLACK,.12f*depth),Shader.TileMode.CLAMP)
-                s.inner>=1f -> secondary
+                s.inner>=1f || numbers.isNotEmpty() && s.inner>.54f -> secondary
                 else -> normal
             }
             val gap=min(1.2f,s.width*.065f)
@@ -177,21 +245,40 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             paint.typeface=if(selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             paint.color=if(!selected) skin.ink else if(title=="忘记") Color.WHITE else skin.onPrimary
             val a=(s.angle-90f)*PI/180
-            paint.textSize=r*(if(title.length==1) .213f else .15f)
+            paint.textSize=r*when {
+                numbers.isNotEmpty() -> if(s.inner>.54f) .17f else .108f
+                title.length==1 -> .213f
+                else -> .15f
+            }
             val limit=min((s.outer-s.inner)*r*.94f,offset*s.width*.014f)
             val span=paint.measureText(title)
             if(span>limit) paint.textSize*=limit/span
             canvas.drawText(title,cos(a).toFloat()*offset,sin(a).toFloat()*offset-(paint.ascent()+paint.descent())/2,paint)
         }
-        for((i,s) in fan.slices.withIndex()) slice(s,labels[i],active==i)
+        if(numbers.isEmpty()) {
+            for((i,s) in fan.slices.withIndex()) slice(s,labels[i],active==i)
+        } else {
+            for((i,s) in categories.withIndex()) slice(s,labels[i],category==i)
+            for((i,s) in variants.withIndex()) slice(s,numbers[category][i],variant==i)
+            if(category<0) {
+                // Each example opens its matching category on tap.
+                for((i,s) in categories.withIndex()) {
+                    paint.color=skin.colors[i]
+                    paint.textSize=r*.165f
+                    val angle=Math.toRadians((s.angle-90).toDouble())
+                    canvas.drawText(numbers[i].first(),cos(angle).toFloat()*r*.76f,
+                        sin(angle).toFloat()*r*.76f-(paint.ascent()+paint.descent())/2,paint)
+                }
+            }
+        }
         if(toneOpen) for((i,s) in fan.tones.withIndex()) slice(s,tones[i].toString(),tone==i)
         val lines=description().split('\n')
-        val half=minOf(r*.34f,width*.45f)
+        val half=minOf(r*(if(numbers.isEmpty()) .34f else .17f),width*.45f)
         val h=minOf(if(lines.size>1) r*.17f else r*.11f,height*.45f)
         val cx=originX.coerceIn(half,width-half)-originX
         val cy=originY.coerceIn(h,height-h)-originY
         paint.typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-        paint.color=skin.mix(skin.surface,skin.accent,.12f)
+        paint.color=skin.mix(skin.surface,accent,.12f)
         canvas.drawRoundRect(cx-half,cy-h,cx+half,cy+h,h*.6f,h*.6f,paint)
         paint.style=Paint.Style.STROKE
         paint.strokeWidth=d

@@ -1,12 +1,14 @@
 package cn.fuxi.input.fuxi
 
-import android.graphics.Color
+import android.graphics.*
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import androidx.core.graphics.ColorUtils
 
 /** Shared color roles for the editor, toolbar, panels and keyboard. */
 internal class KeyboardSkin(prefs:FuxiPrefs) {
     val depth=prefs.number(prefs.themeKey("gradient"),65).coerceIn(0,100)/100f
+    val opacity=(prefs.number(prefs.themeKey("key_opacity"),89).coerceIn(55,100)*255+50)/100
     val base=prefs.color(0)
     val surface=prefs.color(1)
     val ink=prefs.color(2)
@@ -25,7 +27,35 @@ internal class KeyboardSkin(prefs:FuxiPrefs) {
     fun mix(from:Int,to:Int,ratio:Float)=ColorUtils.blendARGB(from,to,ratio)
     fun alpha(color:Int,value:Int)=ColorUtils.setAlphaComponent(color,value)
     fun backdrop()=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(
-        mix(base,accent,.28f*depth),mix(base,if(dark) Color.BLACK else accent,(if(dark) .46f else .08f)*depth),mix(base,colors[2],.26f*depth)))
+        mix(base,accent,.33f*depth),mix(base,colors[0],.12f*depth),
+        mix(base,if(dark) Color.BLACK else Color.WHITE,.23f*depth),mix(base,colors[2],.32f*depth)))
+
+    fun wallpaper(file:java.io.File):Drawable? {
+        val image=BitmapFactory.decodeFile(file.path) ?: return null
+        return object:Drawable() {
+            private val brush=Paint(Paint.FILTER_BITMAP_FLAG)
+            private val source=Rect()
+            private val shade=Paint()
+            override fun onBoundsChange(bounds:Rect) {
+                if(bounds.isEmpty) return
+                val scale=maxOf(bounds.width().toFloat()/image.width,bounds.height().toFloat()/image.height)
+                val w=(bounds.width()/scale).toInt().coerceIn(1,image.width)
+                val h=(bounds.height()/scale).toInt().coerceIn(1,image.height)
+                val left=(image.width-w)/2
+                val top=(image.height-h)/2
+                source.set(left,top,left+w,top+h)
+                shade.shader=LinearGradient(0f,bounds.top.toFloat(),0f,bounds.bottom.toFloat(),
+                    alpha(base,(depth*28).toInt()),alpha(base,(depth*104).toInt()),Shader.TileMode.CLAMP)
+            }
+            override fun draw(canvas:Canvas) {
+                canvas.drawBitmap(image,source,bounds,brush)
+                canvas.drawRect(bounds,shade)
+            }
+            override fun setAlpha(value:Int) { brush.alpha=value; shade.alpha=value; invalidateSelf() }
+            override fun setColorFilter(value:ColorFilter?) { brush.colorFilter=value; invalidateSelf() }
+            override fun getOpacity()=PixelFormat.TRANSLUCENT
+        }
+    }
     fun toolbar(index:Int,d:Float,active:Boolean):GradientDrawable {
         val tintColor=colors[index.coerceIn(colors.indices)]
         return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(

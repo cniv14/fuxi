@@ -48,6 +48,16 @@ fun main(args: Array<String>) = runBlocking {
         FuxiEngine.Tables(File(raw, "fuxi_wubi86.tsv").readBytes()+File(raw,"extra_wubi.tsv").readBytes(), mapped, natural,
             File(raw, "fuxi_english.tsv").readBytes(), root.absolutePath, File(raw,"extra_pinyin.tsv").readBytes(),File(raw,"extra_natural.tsv").readBytes(),model)
     }
+    val layoutKeys=CustomLayout.default.letters
+    val nearby=layoutKeys.neighbours(layoutKeys.slots(1000,560))
+    val fixes=nearSpellings("nihao".replace("h","j"),nearby)
+    check("nihao" in fixes && fixes.all { it.zip("nijao").count { (a,b) -> a!=b }==1 })
+    check(FuxiEngine.alternatives(fixes,Scheme.Pinyin.bit).any { it.code=="nihao" && it.text=="你好" })
+    check(FuxiEngine.alternatives(fixes,Scheme.Wubi.bit).none { it.scheme=="pinyin" })
+    val trace="helo".mapIndexed { i,c -> TraceKey(c,i*20f,if(i%2==0) 0f else 40f,i*100L) }
+    check("hello" in glideSpellings(trace))
+    check(FuxiEngine.alternatives(glideSpellings(trace),Scheme.English.bit).any { it.text=="hello" })
+    println("Glide and adjacent-key probes OK")
     for (code in listOf("nihao","wqvb","wqvbshurufa","yij","wqvbPythonxiedaima",
         "qjbfkcqriijsjpingguo","zhongguo","Python","wo","a","b","shijieshang","rengrancunzai")) {
         val a = FuxiEngine.lookup(code, Scheme.Mixed, false)
@@ -234,11 +244,19 @@ fun main(args: Array<String>) = runBlocking {
             val menu=keyWheel(k,mode.key(k.up),mode.key(k.down),false)
             check(menu.size in 4..16 && menu.distinctBy { it.label }.size==menu.size) { menu.toString() }
             check(menu[0].action==k.up && menu[2].action==k.down)
-            menu[3].label.singleOrNull()?.takeIf { it in greekLetters }?.let { greek.add(it) }
+            check(menu[3].label==k.main && menu[1].label==k.main.uppercase())
+            check(k.directSwipe(3,true)==k.main && k.directSwipe(1,false)==k.main.uppercase())
+            check(k.directSwipe(0,false)=="" && k.directSwipe(2,false)=="")
+            menu.mapNotNull { it.label.singleOrNull() }.filterTo(greek) { it in greekLetters }
             val tones=menu.singleOrNull { it.tones.isNotEmpty() }
             if(k.main in listOf("a","o","e","i","u")) check(tones?.tones?.length==4) else check(tones==null)
         }
         check(greek==greekLetters.toSet())
+    }
+    for(k in FuxiLayout.nine.flatten().filter { it.main.startsWith("letters:") }) {
+        val values=listOf(3,0,1,2).joinToString("") { k.directSwipe(it,false) }
+        check(values==k.more.padEnd(4,k.up.single()))
+        check(listOf(3,0,1,2).joinToString("") { k.directSwipe(it,true) }==values.uppercase())
     }
     println("Legends, cardinal swipes, Greek letters, wheel positions and tone arcs OK")
     val home=letters.slots(1000,400).filter { it.pos.row==1 }
@@ -415,6 +433,19 @@ fun main(args: Array<String>) = runBlocking {
     check(customItems[1].label=="！" && customItems[4].tones=="甲乙丙丁" && customItems[2].action=="Phrases")
     for(digit in 0..9) {
         val forms=numberForms(digit)
+        for(x in listOf(8f,180f,352f)) for(y in listOf(320f,715f)) for(scale in listOf(70,100,150)) {
+            val fan=wheelFan(x,y,1f,scale,0,0,4,20,356,720,wheelAngles(6),-1,true)
+            for(items in listOf(forms.keys.toList())+forms.values) {
+                val ring=fan.numberRing(items.size,items==forms.keys.toList())
+                check(ring.numberHit(0f,0f)==-1)
+                ring.forEachIndexed { i,slot ->
+                    check(ring.numberHit(slot.angle,slot.middle)==i)
+                    val rad=Math.toRadians(slot.angle.toDouble())
+                    check(fan.cx+Math.sin(rad)*slot.middle*fan.radius in 4.0..356.0)
+                    check(fan.cy-Math.cos(rad)*slot.middle*fan.radius in 20.0..720.0)
+                }
+            }
+        }
         check(forms.size==6 && forms.values.all { it.isNotEmpty() && it.distinct()==it })
         check(forms.getValue("上下标").take(2).joinToString("")=="⁰¹²³⁴⁵⁶⁷⁸⁹"[digit].toString()+"₀₁₂₃₄₅₆₇₈₉"[digit])
         check(forms.getValue("字形").first()==digit.toString())

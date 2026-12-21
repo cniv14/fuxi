@@ -840,7 +840,7 @@ class KeyboardEditor : ComponentActivity() {
         fun refreshBackground() {
             if(lastImage==draft.wallpaper) return
             lastImage=draft.wallpaper
-            background=draft.picture(filesDir)?.let { android.graphics.drawable.BitmapDrawable(resources,it.path) }
+            background=draft.picture(filesDir)?.let(painter.skin::wallpaper)
                 ?: painter.skin.backdrop().apply { cornerRadius=dp(14).toFloat() }
         }
         private fun candidate():Pair<KeyPage,Position> {

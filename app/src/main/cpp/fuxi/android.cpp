@@ -106,3 +106,67 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_decode(
                                        reinterpret_cast<const jbyte *>(json.data()));
     return bytes;
 }
+
+// Bounded exact dictionary probes. Do not change the active Rime session,
+// decoder input, or ranking of the original spelling.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_cn_fuxi_input_fuxi_FuxiEngine_probe(JNIEnv *env,jobject,jstring spellings,jint mask) {
+    std::lock_guard<std::mutex> guard(fx::gate);
+    if(!decoder) return nullptr;
+    try {
+        std::istringstream input(fx::utf(env,spellings));
+        std::vector<Edge> hits;
+        std::string code;
+        for(int rank=0; rank<128 && input>>code; ++rank) {
+            if(code.empty() || code.size()>24) continue;
+            const auto begin=hits.size();
+            auto exact=[&](const Frost& table,const char* scheme) {
+                size_t lo=0,hi=table.count;
+                while(lo<hi) {
+                    size_t mid=lo+(hi-lo)/2;
+                    if(table.at(mid).key<code) lo=mid+1; else hi=mid;
+                }
+                for(size_t i=lo;i<table.count && i<lo+4;++i) {
+                    auto row=table.at(i);
+                    if(row.key!=code) break;
+                    if(!row.correction) hits.push_back({0,code.size(),std::string(row.text),scheme,"full",row.score,code});
+                }
+            };
+            if((mask&2) && decoder->frost) exact(*decoder->frost,"pinyin");
+            if((mask&8) && decoder->natural) exact(*decoder->natural,"natural");
+            for(const auto& dict:decoder->dictionaries) {
+                const int bit=dict.id=="wubi86"?1:dict.id=="pinyin"?2:dict.id=="natural"?8:4;
+                if(!(mask&bit)) continue;
+                uint32_t node=0;
+                for(char c:code) {
+                    const auto& links=dict.trie[node].children;
+                    auto it=std::lower_bound(links.begin(),links.end(),c,[](const auto& v,char k){return v.first<k;});
+                    if(it==links.end() || it->first!=c) { node=0; break; }
+                    node=it->second;
+                }
+                if(!node) continue;
+                const auto& entries=dict.trie[node].entries;
+                for(size_t i=0;i<entries.size() && i<4;++i) {
+                    const auto& e=entries[i];
+                    hits.push_back({0,code.size(),e.text,dict.id,e.type,e.score,code});
+                }
+            }
+            for(size_t i=begin;i<hits.size();++i) hits[i].score-=.32*std::log1p(rank);
+        }
+        std::stable_sort(hits.begin(),hits.end(),[](const Edge& a,const Edge& b){return a.score>b.score;});
+        std::ostringstream out;
+        out<<"[";
+        std::unordered_set<std::string> seen;
+        for(const auto& hit:hits) {
+            if(!seen.insert(hit.text).second) continue;
+            if(seen.size()>1) out<<",";
+            out<<"["<<quote(hit.text)<<","<<quote(hit.hint)<<","<<quote(hit.scheme)<<"]";
+            if(seen.size()==16) break;
+        }
+        out<<"]";
+        const auto data=out.str();
+        auto bytes=env->NewByteArray(data.size());
+        if(bytes) env->SetByteArrayRegion(bytes,0,data.size(),reinterpret_cast<const jbyte*>(data.data()));
+        return bytes;
+    } catch(const std::exception&) { return nullptr; }
+}

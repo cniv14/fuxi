@@ -90,3 +90,7 @@ lint/tmp/
 
 ### Kotlin ###
 .kotlin/
+
+# Local Android Rime toolchain
+/third_party/rime-prebuilt/
+/third_party/.rime-*/

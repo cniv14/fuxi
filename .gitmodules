@@ -1,4 +1,0 @@
-[submodule "lib/fcitx5/src/main/cpp/prebuilt"]
-	path = lib/fcitx5/src/main/cpp/prebuilt
-	url = https://github.com/fcitx5-android/prebuilt.git
-	shallow = true

@@ -12,7 +12,7 @@
 
 编码浮窗独立于输入窗口的布局高度。点编码切换选词位置。双列也可以关闭浮窗，改为在整句各词上方显示编码。单列将整句放在候选首位。分词按键记录原始按键位置，将各段分别送入译码器。锁定当前词及之前的词后，后续查词只处理剩余编码。分隔线和锁定下划线都不会上屏。
 
-字母九宫格与自定义多字母键共用一套逻辑，每按一次确定一个编码位置。内置全拼和自然码按词典前缀缩小检索范围，五笔和英语遍历前缀树，保留候选实际匹配的编码。外部 Rime 方案按当前编码、内置匹配和字母组合顺序尝试，每次最多 64 种拼写，较长的组合可能漏词。可长按选定字母来缩小范围。
+字母九宫格与自定义多字母键共用一套逻辑，每按一次确定一个编码位置。内置全拼和自然码按词典前缀缩小检索范围，五笔和英语遍历前缀树，保留候选实际匹配的编码。外部 Rime 方案按当前编码、内置匹配和字母组合顺序尝试，每次最多 64 种拼写，较长的组合可能漏词。长按轮盘选择英文字母会直接上屏。
 
 上滑、下滑分别设置 1 至 9 档，触发距离为 21 至 5 dp，默认第 5 档为 13 dp。标点键不再触发方案分词或锁定。需要显式给 Rime 发送分隔符时，可在自定义键盘中绑定「输入 Rime 编码」。固定文字按原文上屏。密码、邮箱、系统数字输入框沿用半角直输。浏览器网址栏支持方案查词，关闭学习、统计和原文记录。
 
@@ -69,7 +69,7 @@ NativeTables 首次从现有词表生成标准词典。拼音与自然码采用 
 
 ## 来源与许可
 
-- Android 输入法生命周期和部分工具图标源自 [Fcitx5 Android](https://github.com/fxliang/fcitx5-android/tree/57cb3517dc4da3c03030df84ce19188fc9b356e9)，沿用 LGPL 许可，见 LICENSE。已移除原设置页、插件工程、联网更新和旧候选窗口。
+- Android 前端直接使用系统 InputMethodService，服务销毁时取消自身协程。保留项目历史许可，见 LICENSE。
 - 伏羲候选图、译码器设计、图标和模型来自提供的伏羲 Windows 工程及模型归档。应用图标使用原版青蓝后天八卦。
 - librime 的 C++ 接口头文件取自 [1.16.1](https://github.com/rime/librime/tree/1.16.1)，许可见 app/src/main/cpp/include/LICENSE。Android 静态库与 Boost 头文件由 [prebuilt](https://github.com/fcitx5-android/prebuilt/tree/86ce2c95d42f1132746fbf60c278193aa1f4b758) 提供。
 - 五笔来自极点五笔 86 主表 4.3（MIT）。[白霜拼音](https://github.com/gaboolic/rime-frost/tree/fa324e58fc2df99e19c903c33b37c98ab6cc0132) 使用 8105、41448、GB18030-2022、base、ext、others、corrections 七张表和通用配置。另用同一版本的部分细胞词库补充全拼、自然码和五笔。五笔用极点单字全码按词长取码。执行 `python3 tools/fuxi/expand.py /path/to/rime-frost` 可重新生成三份补充表，来源和散列值见 tools/fuxi/extra_manifest.json。英文来自 [Rime Ice](https://github.com/iDvel/rime-ice/blob/main/en_dicts/en.dict.yaml)。白霜、英文与五笔各自许可文本见 app/src/main/res/raw。文件来源及散列值见 tools/fuxi/manifest.json。

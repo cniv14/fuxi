@@ -17,7 +17,7 @@ internal val defaultMask=Scheme.Pinyin.bit or Scheme.English.bit
 internal data class Segment(val text: String, val code: String, val scheme: String)
 
 internal data class Choices(val sentence:List<Segment>,val words:List<Segment>,
-    val paths:List<List<Segment>> = emptyList()) {
+    val paths:List<List<Segment>> = emptyList(),val alternatives:Set<Segment> = emptySet()) {
     val text = sentence.joinToString("") { it.text }
 }
 
@@ -43,6 +43,24 @@ internal object FuxiEngine {
     private lateinit var natural: ByteBuffer
 
     private external fun initialize(wubi: ByteArray, pinyin: ByteBuffer, natural: ByteBuffer, english: ByteArray, root: String, extraPinyin:ByteArray, extraNatural:ByteArray): Boolean
+    private external fun probe(spellings:String,mask:Int):ByteArray?
+    fun alternatives(spellings:List<String>,mask:Int,englishCase:Int=4):List<Segment> {
+        if(!ready || spellings.isEmpty() || mask==0) return emptyList()
+        val data=probe(spellings.joinToString(" "),mask) ?: return emptyList()
+        val rows=org.json.JSONArray(data.decodeToString())
+        return List(rows.length()) { i ->
+            val row=rows.getJSONArray(i)
+            val word=row.getString(0)
+            val scheme=row.getString(2)
+            val text=if(scheme!="english") word else when(englishCase) {
+                0 -> word
+                1 -> word.uppercase()
+                3 -> word.lowercase().replaceFirstChar { it.uppercase() }
+                else -> word.lowercase()
+            }
+            Segment(text,row.getString(1),scheme)
+        }
+    }
     private external fun decode(input: String, mode: Int, mask: Int, englishCase: Int,alternatives:String?): ByteArray?
 
     data class Tables(val wubi: ByteArray, val pinyin: ByteBuffer, val natural: ByteBuffer, val english: ByteArray, val root: String, val extraPinyin:ByteArray,val extraNatural:ByteArray,val model: ByteArray? = null)

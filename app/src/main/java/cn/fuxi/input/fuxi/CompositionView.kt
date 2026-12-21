@@ -401,7 +401,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                 cells.addView(cell().apply {
                     minimumWidth=dp(36)
                     if(i==selected) background=bg(3)
-                    val mark=when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
+                    val mark=if(result?.alternatives?.contains(word)==true) "≈ " else when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
                     if(hints) {
                         val hint=if(frame!=null) listOfNotNull(labels.getOrNull(i),word.code.takeIf { it.isNotBlank() }).joinToString("  ")
                             else mark+word.code

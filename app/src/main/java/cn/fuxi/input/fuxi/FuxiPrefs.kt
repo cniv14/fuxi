@@ -18,6 +18,10 @@ internal class FuxiPrefs(private val context: Context) {
             "墨绿 1e1e20 262629 f5f5f5 345c56 6ec8aa f0b060 6edcb4 82aaff c6c6c6",
             "白瓷 f8f7f3 ffffff 233038 d9ece6 008064 92500b 00705b 2d53a3 526372",
             "靛蓝 181b2a 22263b f3f5fc 3b4974 91a6ee a0deca a2b9fa d0d8ec c6c6c6",
+            "晴湾 d8ebf6 f7fcff 16314b c4e4fa 006497 865113 007059 6544ac 405575",
+            "暮海 091729 162c45 e3f4ff 204862 5fdbed ffc586 76efd9 d2bdff a3bddb",
+            "杏茶 f3e3d7 fffaf3 412c28 fbdcc6 a83d27 80510f 176a61 764490 715b55",
+            "紫藤 1b152e 2d2545 f6efff 443568 d0b1ff fcc277 8aeadb f8acd8 c4b9db",
         ).map { it.split(" ") }
         val fonts = listOf("系统默认", "中黑", "细体", "衬线", "等宽")
         val colors = listOf("整句背景","候选背景","候选文字","选中底色","强调色","五笔","拼音","英文","原文")

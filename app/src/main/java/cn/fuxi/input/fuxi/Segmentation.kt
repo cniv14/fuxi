@@ -94,13 +94,13 @@ internal fun wheelTravel(percent:Int)=percent.coerceIn(20,100)/100f
 
 /** Find the largest arc that fits the visible window, keeping the pivot at the press. */
 internal fun wheelFan(x:Float,y:Float,density:Float,percent:Int,dx:Int,dy:Int,
-                      left:Int,top:Int,right:Int,bottom:Int,angles:List<Float>,toneIndex:Int):WheelFan {
+                      left:Int,top:Int,right:Int,bottom:Int,angles:List<Float>,toneIndex:Int,numeric:Boolean=false):WheelFan {
     val cx=(x+dx.coerceIn(WheelSettings.horizontal)*density).coerceIn(left.toFloat(),right.toFloat())
     val cy=(y+dy.coerceIn(WheelSettings.vertical)*density).coerceIn(top.toFloat(),bottom.toFloat())
     // Secondary choices need space only along their own arc. Allow a small
     // reduction in scale to keep a whole ring when it almost fits.
     val shortest=minOf(right-left,bottom-top).toFloat()
-    val requested=(if(angles.size>7) 113 else 101)*density*percent.coerceIn(WheelSettings.scale)/100
+    val requested=(if(numeric) 148 else if(angles.size>7) 113 else 101)*density*percent.coerceIn(WheelSettings.scale)/100
     val margin=minOf(cx-left,right-cx,cy-top,bottom-cy)
     val room=minOf(maxOf(cx-left,right-cx),maxOf(cy-top,bottom-cy))
     val limit=minOf(requested,shortest*.5f,if(toneIndex>=0) room/1.24f else room)
@@ -182,4 +182,22 @@ internal fun swipeDirection(dx:Float,dy:Float,density:Float,up:Int,down:Int):Int
     val sensitivity=if(dy<0) up else down
     if(kotlin.math.abs(dy)<(13+2*(5-sensitivity.coerceIn(1,9)))*density) return -1
     return if(dy<0) 0 else 2
+}
+
+/** Concentric number menus use the same arc for painting and hit testing. */
+internal fun WheelFan.numberRing(count:Int,inner:Boolean):List<WheelSlice> {
+    val tracks=if(!inner && count*22f>sweep) 2 else 1
+    val split=if(tracks==2) (count*.44f).roundToInt() else count
+    return List(count) { i ->
+        val first=i<split
+        val step=sweep/(if(first) split else count-split)
+        val from=start+step*(if(first) i else i-split)
+        WheelSlice((from+step/2)%360,from,step,
+            if(inner) .235f else if(first) .56f else .79f,
+            if(inner) .535f else if(first && tracks==2) .77f else .985f)
+    }
+}
+
+internal fun List<WheelSlice>.numberHit(angle:Float,reach:Float)=indexOfFirst {
+    it.contains(angle) && reach>=it.inner-.015f && reach<=it.outer+.015f
 }

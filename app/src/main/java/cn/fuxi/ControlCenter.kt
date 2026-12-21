@@ -531,6 +531,12 @@ class ControlCenter : ComponentActivity() {
             },12)
         }
         if(page==13) {
+            card("滑行与纠错") {
+                toggle("连续滑行输入","glide_input",false)
+                note("在全键盘连划至少三个字母键后松手。短滑左侧输入英文小写，右侧输入大写。长按仍可打开轮盘。")
+                toggle("邻键纠错候选","adjacent_keys",true)
+                note("按当前布局尝试相邻字母，标有 ≈ 的备选需手动点选。纯血 Rime 使用方案自己的候选。")
+            }
             card("分词和轮盘") {
                 toggle("滑动编码拆合","code_swipe")
                 note("点编码可向后找长词。上滑在手指所在位置切开，下滑与下一词合并。最后一词下滑与前一词合并。点 ↶ 预览另一种末尾切法，按空格确认。")
@@ -539,7 +545,7 @@ class ControlCenter : ComponentActivity() {
                 toggle("长按候选显示轮盘","candidate_wheel")
                 item("候选轮盘选项",p.wordWheel.joinToString(" · ") { it.title }) { editCandidateWheel() }
                 toggle("滑动或长按打开按键轮盘","symbol_wheel")
-                note("上下左右快滑松手直选，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
+                note("上下滑选快捷功能，字母左滑小写、右滑大写，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
                 fun adjust(title:String,key:String,range:IntRange,initial:Int) =
                     slider(title,key,range.first,range.last,initial)
                 slider("轮盘动作距离（%）","wheel_travel",20,100,100)
@@ -586,6 +592,7 @@ class ControlCenter : ComponentActivity() {
             card("主题配色") {
                 addView(KeySample(this@ControlCenter),LinearLayout.LayoutParams(-1,dp(64)).apply { topMargin=dp(10) })
                 slider("渐变强度（%）",p.themeKey("gradient"),0,100,65)
+                slider("键帽不透明度（%）",p.themeKey("key_opacity"),55,100,89)
                 line {
                     button("导入配色",true) { pick("theme_in") }
                     button("导出配色") { pick("theme_out","fuxi-theme.json") }
@@ -1151,7 +1158,7 @@ class ControlCenter : ComponentActivity() {
             }
             4 -> {
                 card("数字键盘") {
-                    note("点 123 打开数字页。中间是九宫格，0 在底部，左侧是运算符，右侧有退格、符号、空格和回车。")
+                    note("数字页点 ⋮ 或长按数字打开轮盘。先选内圈类别，再点外圈符号，也可以拖动后松手。")
                     put(EditText(this@ControlCenter).apply {
                         inputType=android.text.InputType.TYPE_CLASS_NUMBER
                         hint="点这里试试数字键盘"
@@ -1159,7 +1166,7 @@ class ControlCenter : ComponentActivity() {
                     },8)
                 }
                 card("制作预设") {
-                    note("长按全键盘的 123 临时切到九宫格。要常用，选「预设 → 九宫格字母」并保存。输入 64426 试打「你好」，长按可以指定单个字母。")
+                    note("长按全键盘的 123 临时切到九宫格。要常用，选「预设 → 九宫格字母」并保存。输入 64426 试打「你好」，按键面标记四向滑动可直输英文。")
                     note("选中按键后可拖动、复制或修改功能。向下滚动可调整键宽、行高和留白。")
                     note("点「＋ 页面」新建页面并分配 ID，再绑定到按键或工具栏。点「预设」保存所有页面和背景图。载入后可继续编辑，点右上角「保存」应用到键盘。")
                     button("打开自定义键盘",true) { openEditor() }

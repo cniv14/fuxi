@@ -151,8 +151,9 @@ internal fun keyWheel(key:Key,up:String,down:String,shifted:Boolean,face:(String
     if(greek!=null) add(WheelItem(greek))
     val top=up.takeIf { it.isNotEmpty() }?.let { WheelItem(it,key.up) }
     val bottom=down.takeIf { it.isNotEmpty() && it!=up }?.let { WheelItem(it,key.down) }
-    val left=greek?.let { choices.remove(it) } ?: choices.values.firstOrNull()?.also { choices.remove(it.label) }
-    val right=choices.values.firstOrNull()?.also { choices.remove(it.label) }
+    val latin=key.main.takeIf { it.length==1 && it[0] in 'a'..'z' && top!=null && bottom!=null }
+    val left=latin?.let { WheelItem(it) } ?: greek?.let { choices.remove(it) } ?: choices.values.firstOrNull()?.also { choices.remove(it.label) }
+    val right=latin?.let { WheelItem(it.uppercase()) } ?: choices.values.firstOrNull()?.also { choices.remove(it.label) }
     val pinned=listOfNotNull(top,right,bottom,left)
     val tones=toneForms[key.main]?.let { if(shifted) it.uppercase() else it }
     return pinned+listOfNotNull(tones?.let { WheelItem("声调",tones=it) })+choices.values
