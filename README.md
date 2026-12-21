@@ -1,4 +1,4 @@
-# 伏羲鹅
+# 伏羲
 
 <img src="app/src/main/res/drawable-nodpi/fuxi_mark.png" width="88" height="88" alt="伏羲后天八卦图标">
 
