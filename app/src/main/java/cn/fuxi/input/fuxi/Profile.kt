@@ -16,7 +16,7 @@ internal data class Record(val time: Long, val elapsed: Long, val mode: String, 
     val text get() = parts.joinToString("") { it.text }
 }
 
-internal class Profile private constructor(context: Context) : SQLiteOpenHelper(context,"local.db",null,3) {
+internal class Profile private constructor(context: Context) : SQLiteOpenHelper(context,"local.db",null,4) {
     companion object {
         @Volatile private var instance: Profile? = null
         fun get(context: Context) = instance ?: synchronized(this) {
@@ -62,9 +62,42 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE TABLE hours(hour TEXT PRIMARY KEY,chars INTEGER,codes INTEGER,commits INTEGER,ms INTEGER,timed INTEGER,edits INTEGER)")
         db.execSQL("CREATE TABLE ranks(day TEXT,kind TEXT,label TEXT,n INTEGER,PRIMARY KEY(day,kind,label))")
         db.execSQL("CREATE TABLE samples(kind TEXT,line TEXT)")
+        createSampleLimits(db)
+    }
+
+    // SQLite indexes equal kinds by rowid. At capacity only the oldest entry
+    // is removed per insert, without scanning the entire log on each keystroke.
+    private fun createSampleLimits(db:SQLiteDatabase) {
+        db.execSQL("CREATE INDEX samples_kind ON samples(kind)")
+        db.execSQL("CREATE TABLE sample_limits(kind TEXT PRIMARY KEY,cap INTEGER NOT NULL,n INTEGER NOT NULL)")
+        db.execSQL("INSERT INTO sample_limits VALUES('typing',50000,0),('trials',0,0),('sentences',0,0)")
+        db.execSQL("UPDATE sample_limits SET n=(SELECT count(*) FROM samples WHERE kind=sample_limits.kind)")
+        db.execSQL("""CREATE TRIGGER samples_deleted AFTER DELETE ON samples BEGIN
+            UPDATE sample_limits SET n=n-1 WHERE kind=OLD.kind;
+        END""")
+        db.execSQL("""CREATE TRIGGER samples_added AFTER INSERT ON samples BEGIN
+            UPDATE sample_limits SET n=n+1 WHERE kind=NEW.kind;
+            DELETE FROM samples WHERE rowid=CASE
+                WHEN (SELECT cap>0 AND n>cap FROM sample_limits WHERE kind=NEW.kind)
+                THEN (SELECT min(rowid) FROM samples WHERE kind=NEW.kind)
+            END;
+        END""")
+    }
+
+    fun setSampleLimit(kind:String,limit:Int) {
+        require(kind in listOf("typing","trials","sentences") && limit in 0..1_000_000)
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE sample_limits SET cap=? WHERE kind=?",arrayOf<Any>(limit,kind))
+            if(limit>0) db.execSQL("DELETE FROM samples WHERE kind=? AND rowid<=(SELECT rowid FROM samples WHERE kind=? ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
+                arrayOf<Any>(kind,kind,limit))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
         createPriorities(db)
+        if(oldVersion<4) createSampleLimits(db)
         if(oldVersion>=2) return
         // v1 stored "phrase" for a whole commit, losing its sources. Only recover
         // a source when it is certain. Unknown rows stay inspectable, never ranked.
@@ -194,8 +227,6 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
                 db.beginTransaction()
                 try {
                     db.execSQL("INSERT INTO samples VALUES('typing',?)",arrayOf(entry.line()))
-                    db.execSQL("DELETE FROM samples WHERE kind='typing' AND rowid<=("+
-                        "SELECT rowid FROM samples WHERE kind='typing' ORDER BY rowid DESC LIMIT 1 OFFSET 5000)")
                     db.setTransactionSuccessful()
                 } finally { db.endTransaction() }
             } catch (_:android.database.SQLException) { /* Continue typing if storage is full. */ }

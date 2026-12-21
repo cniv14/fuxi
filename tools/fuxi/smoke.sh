@@ -8,6 +8,7 @@ cd "$(dirname "$0")/../.."
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT
 python3 tools/fuxi/sync_queries.py
+python3 tools/fuxi/sample_limits.py
 g++ -std=c++17 -O2 tools/fuxi/profile_sync_test.cpp -o "$tmpdir/test-sync"
 "$tmpdir/test-sync"
 src=app/src/main/java/cn/fuxi/input/fuxi
@@ -25,7 +26,7 @@ g++ -std=c++17 "${extra[@]}" -O2 -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_H
     -I"$pre/yaml-cpp/arm64-v8a/include" -I"$pre/boost/include" -I"$pre/librime/arm64-v8a/include" -Iapp/src/main/cpp/include \
     app/src/main/cpp/fuxi/android.cpp app/src/main/cpp/rime.cpp app/src/main/cpp/dependencies.cpp -l:libyaml-cpp.so.0.8 "$RIME_LIB/librime.so.1" -o "$tmpdir/libfuxi.so"
 "$JAVA_HOME/bin/java" -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-    -no-stdlib -no-reflect -classpath "$classpath" "$src"/{FuxiLayout,CandidateViewport,CustomLayout,FreeLayout,Student,FuxiEngine,NativeRime,NativeTables,SchemeFiles,SchemeUpdate,SchemeImport,Checkpoint,Punctuation,Segmentation,CloudProtocol,LocalData,ThemeSpec,PhraseLearning}.kt \
+    -no-stdlib -no-reflect -classpath "$classpath" "$src"/{SettingsHistory,FuxiLayout,CandidateViewport,CustomLayout,FreeLayout,Student,FuxiEngine,NativeRime,NativeTables,SchemeFiles,SchemeUpdate,SchemeImport,Checkpoint,Punctuation,Segmentation,CloudProtocol,LocalData,ThemeSpec,PhraseLearning}.kt \
     tools/fuxi/Smoke.kt -d "$tmpdir/smoke.jar"
 "$JAVA_HOME/bin/java" -Djava.library.path="$tmpdir" -cp "$classpath:$tmpdir/smoke.jar" \
     cn.fuxi.input.fuxi.SmokeKt "${FUXI_NATIVE_TEST:-$tmpdir}"

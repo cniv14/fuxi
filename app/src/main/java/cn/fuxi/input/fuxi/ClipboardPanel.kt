@@ -2,7 +2,7 @@ package cn.fuxi.input.fuxi
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.drawable.GradientDrawable
+import cn.fuxi.R
 import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
@@ -42,28 +42,45 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     private var entries=emptyList<ClipEntry>()
     private var saved=emptyList<String>()
     private fun dp(n:Int)=(resources.displayMetrics.density*n+.5f).toInt()
-    private fun tile(color:Int)=GradientDrawable().apply { setColor(color); cornerRadius=dp(11).toFloat() }
+    private val density=resources.displayMetrics.density
+    private var resetScroll=true
     private fun label(s:String,size:Int=14,color:Int=ink)=TextView(context).apply {
         text=s
         textSize=size.toFloat()
         setTextColor(color)
         gravity=Gravity.CENTER_VERTICAL
-        setPadding(dp(9),0,dp(9),0)
+        setPadding(dp(9),0,dp(6),0)
         maxLines=2
         ellipsize=TextUtils.TruncateAt.END
     }
-    private fun LinearLayout.control(title:String,weight:Float=1f,active:Boolean=false,click:()->Unit) {
-        addView(label(title,13,if(active) accent else ink).apply {
-            background=skin.toolbar(if(active) 1 else 8,resources.displayMetrics.density,active)
-            gravity=Gravity.CENTER
-            setPadding(0,0,0,0)
-            setSingleLine()
+    private fun LinearLayout.icon(res:Int,title:String,active:Boolean=false,tone:Int=8,click:()->Unit) {
+        val rail=this===bar
+        val params=if(rail) LayoutParams(-1,0,1f) else LayoutParams(dp(if(this===tools) 39 else 37),-1)
+        addView(ImageButton(context).apply {
+            contentDescription=title
+            if(Build.VERSION.SDK_INT>=26) tooltipText=title
+            else setOnLongClickListener { Toast.makeText(context,title,Toast.LENGTH_SHORT).show(); true }
+            setImageResource(res)
+            scaleType=ImageView.ScaleType.CENTER_INSIDE
+            val inset=dp(if(rail) 6 else 5)
+            setPadding(inset,inset,inset,inset)
+            isSelected=active
+            setColorFilter(if(active) skin.onPrimary else skin.colors[tone])
+            background=when {
+                active -> android.graphics.drawable.GradientDrawable().apply {
+                    setColor(skin.primary)
+                    cornerRadius=dp(11).toFloat()
+                }
+                rail -> skin.toolbar(tone,density,false)
+                else -> context.getDrawable(android.R.drawable.list_selector_background)
+            }
             setOnClickListener {
                 if(prefs.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 click()
             }
-        },LayoutParams(0,-1,weight).apply { setMargins(dp(2),dp(2),dp(2),dp(2)) })
+        },params.apply { setMargins(dp(1),dp(2),dp(1),dp(2)) })
     }
+
     private val adapter=object:BaseAdapter() {
         override fun getCount()=entries.size
         override fun getItem(position:Int)=entries[position]
@@ -72,29 +89,32 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             val item=getItem(position)
             val value=item.text
             val row=(convertView as? LinearLayout) ?: LinearLayout(context).apply {
-                layoutParams=AbsListView.LayoutParams(-1,dp(if(compact) maxOf(40,font*2) else maxOf(56,font*3)))
-                background=tile(prefs.color(1))
+                layoutParams=AbsListView.LayoutParams(-1,dp(if(compact) maxOf(42,font*2) else maxOf(56,font*3)))
             }
             row.removeAllViews()
-            row.background=skin.toolbar(if(item.pinned) 1 else 8,resources.displayMetrics.density,item.pinned)
+            row.background=skin.toolbar(if(item.pinned) 1 else 8,density,item.pinned)
             row.addView(label(value.take(180),font,if(item.pinned) accent else ink).apply {
                 maxLines=if(compact) 1 else 2
                 setOnClickListener { paste(value) }
-            },LayoutParams(0,-1,4.6f))
+            },LayoutParams(0,-1,1f))
             if(phrases) {
-                if(position>0) row.control("置顶") { prefs.phrases=listOf(value)+saved; render() }
-            } else {
+                if(position>0) row.icon(R.drawable.ic_clip_top,"移到最前") {
+                    prefs.phrases=listOf(value)+saved
+                    resetScroll=true
+                    render()
+                }
+            } else if(value.length<=4096) {
                 val favorite=value in saved
-                if(value.length<=4096) row.control(if(favorite) "★" else "☆",.85f,favorite) {
+                row.icon(R.drawable.ic_clip_star,if(favorite) "移出常用语" else "加入常用语",favorite,3) {
                     prefs.phrases=if(favorite) saved-value else listOf(value)+saved
                     render()
                 }
-                if(value.length<=4096) row.control(if(item.pinned) "取消" else "置顶",1f,item.pinned) {
+                row.icon(R.drawable.ic_clip_pin,if(item.pinned) "取消置顶" else "置顶",item.pinned,1) {
                     prefs.history.put(listOf(value),!item.pinned)
                     render()
                 }
             }
-            row.control("删除") {
+            row.icon(R.drawable.ic_clip_trash,"删除",tone=5) {
                 if(phrases) prefs.phrases=saved-value else {
                     prefs.history.delete(value)
                     if(current==value) current=""
@@ -108,11 +128,21 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         current=texts.firstOrNull().orEmpty()
         if(record && personal && (prefs.flag("auto_clips",false) || prefs.flag("remember_clips",false))) prefs.capture(texts)
         confirming=false
-        if(!phrases) { batch=0; render() }
+        if(!phrases) { batch=0; resetScroll=true; render() }
     }
     override fun onDetachedFromWindow() {
         generation++
         super.onDetachedFromWindow()
+    }
+    private fun switchTab(toPhrases:Boolean=false,pins:Boolean=false) {
+        val leavingPhrases=phrases && !toPhrases
+        phrases=toPhrases
+        pinnedOnly=pins
+        confirming=false
+        enabling=false
+        batch=0
+        resetScroll=true
+        if(leavingPhrases) refresh() else render()
     }
     private fun render() {
         val ticket=++generation
@@ -124,83 +154,120 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             }
         }
     }
+    private fun LinearLayout.heading(title:String,detail:String="",click:(()->Unit)?=null) {
+        addView(label(title,14).apply {
+            if(detail.isNotEmpty()) {
+                text="$title\n$detail"
+                textSize=12f
+            }
+            if(click!=null) setOnClickListener { click() }
+        },LayoutParams(0,-1,1f))
+    }
     private fun drawEntries(count:Int,history:List<ClipEntry>) {
         pager.removeAllViews()
         pager.visibility=GONE
         bar.removeAllViews()
         tools.removeAllViews()
         if(!personal) {
-            bar.control("系统粘贴",2f,true,systemPaste)
-            bar.control("返回",click=exit)
-            tools.addView(label("隐私输入时隐藏剪贴板和常用语。"))
+            bar.icon(R.drawable.ic_clip_back,"返回键盘",click=exit)
+            tools.heading("隐私输入 · 已隐藏历史和常用语")
+            empty.text="点此使用系统粘贴"
+            empty.setOnClickListener { systemPaste() }
             return
         }
         saved=prefs.phrases
-        bar.control("历史",1f,!phrases && !pinnedOnly) { phrases=false; pinnedOnly=false; refresh() }
-        bar.control("置顶",1f,!phrases && pinnedOnly) { phrases=false; pinnedOnly=true; refresh() }
-        bar.control("常用语",1.25f,phrases) { phrases=true; confirming=false; render() }
-        bar.control("编辑",click=edit)
-        bar.control("管理",click=manage)
-        bar.control("返回",click=exit)
-        if(enabling && !phrases) {
-            tools.addView(label("键盘收起时也在本机保存复制文本",12),LayoutParams(0,-1,3f))
-            tools.control("开启",1f,true) {
-                prefs.set("auto_clips",true)
-                enabling=false
-                refresh()
-            }
-            tools.control("取消") { enabling=false; render() }
-            return
-        }
+        bar.icon(R.drawable.ic_clipboard,"剪贴历史",!phrases && !pinnedOnly,0) { switchTab() }
+        bar.icon(R.drawable.ic_clip_pin,"置顶",!phrases && pinnedOnly,1) { switchTab(pins=true) }
+        bar.icon(R.drawable.ic_phrases,"常用语",phrases,2) { switchTab(toPhrases=true) }
+        bar.icon(R.drawable.ic_clip_edit,"文本编辑",tone=3,click=edit)
+        bar.icon(R.drawable.ic_clip_back,"返回键盘",click=exit)
         if(phrases) {
-            enabling=false
             entries=saved.map { ClipEntry(it,false) }
-            tools.control("＋ 新建常用语",1.6f,true,newPhrase)
-            tools.control("从剪贴板添加") {
+            tools.heading("常用语","${saved.size} 条",manage)
+            tools.icon(R.drawable.ic_clip_add,"新建常用语",true,click=newPhrase)
+            tools.icon(R.drawable.ic_clipboard,"从剪贴板添加",tone=0) {
                 val value=manager.safeTextItems().firstOrNull()
                 if(value==null || value.length>4096) Toast.makeText(context,"没有可添加的短文本",Toast.LENGTH_SHORT).show()
-                else { prefs.phrases=listOf(value)+saved; render() }
+                else { prefs.phrases=listOf(value)+saved; resetScroll=true; render() }
             }
+            tools.icon(R.drawable.ic_baseline_settings_24,"管理常用语",click=manage)
         } else {
             val enabled=prefs.flag("auto_clips",false)
-            tools.control(if(enabled) "自动记录 ✓" else "开启自动记录",1.6f,enabled) {
-                if(enabled) prefs.set("auto_clips",false) else enabling=true
-                confirming=false
-                render()
-            }
-            tools.control(if(pinnedOnly) "置顶 $count" else "$count / ${prefs.clipLimit}",1.55f,false,manage)
-            tools.control(if(current.isEmpty()) "粘贴" else "刷新") { if(current.isEmpty()) systemPaste() else refresh() }
-            if(!pinnedOnly) tools.control(if(confirming) "确认清空" else "清空",1.15f,confirming) {
-                if(confirming) { prefs.history.clear(); confirming=false; current="" } else confirming=true
-                render()
+            if(enabling || confirming) {
+                val enableRecording=enabling
+                tools.heading(if(enableRecording) "收起键盘后也自动保存复制文本？" else "清空全部历史和置顶？")
+                tools.icon(R.drawable.ic_clip_check,if(enableRecording) "确认开启" else "确认清空",tone=if(enableRecording) 1 else 5) {
+                    if(enableRecording!=enabling || (!enableRecording && !confirming)) return@icon
+                    if(enableRecording) {
+                        prefs.set("auto_clips",true)
+                        enabling=false
+                        refresh()
+                    } else {
+                        prefs.history.clear()
+                        current=""
+                        confirming=false
+                        render()
+                    }
+                }
+                tools.icon(R.drawable.ic_clip_close,"取消") { enabling=false; confirming=false; render() }
+            } else {
+                tools.heading(if(pinnedOnly) "置顶" else "历史",if(pinnedOnly) "$count 条" else "$count / ${prefs.clipLimit}",manage)
+                tools.icon(R.drawable.ic_clip_record,if(enabled) "关闭自动记录" else "开启自动记录",enabled,1) {
+                    if(enabled) prefs.set("auto_clips",false) else enabling=true
+                    render()
+                }
+                if(current.isEmpty()) tools.icon(R.drawable.ic_clipboard,"系统粘贴",tone=0,click=systemPaste)
+                else tools.icon(R.drawable.ic_refresh,"刷新",tone=0) { refresh() }
+                if(!pinnedOnly) tools.icon(R.drawable.ic_clip_trash,"清空历史",tone=5) { confirming=true; render() }
+                tools.icon(R.drawable.ic_baseline_settings_24,"剪贴板设置",click=manage)
             }
             if(count>ClipboardStore.PAGE) {
                 pager.visibility=VISIBLE
                 val last=(count-1)/ClipboardStore.PAGE
-                pager.control("上一页") { if(batch>0) { batch--; render() } }
-                pager.control("${batch+1} / ${last+1}",1f,true) { batch=0; render() }
-                pager.control("下一页") { if(batch<last) { batch++; render() } }
+                fun turn(page:Int) {
+                    if(page !in 0..last) return
+                    batch=page
+                    resetScroll=true
+                    render()
+                }
+                pager.icon(R.drawable.ic_clip_prev,"上一页") { turn(batch-1) }
+                pager.addView(label("${batch+1} / ${last+1}",13,accent).apply {
+                    gravity=Gravity.CENTER
+                    contentDescription="第 ${batch+1} 页，共 ${last+1} 页，点按回到首页"
+                    setOnClickListener { turn(0) }
+                },LayoutParams(0,-1,1f))
+                pager.icon(R.drawable.ic_clip_next,"下一页") { turn(batch+1) }
             }
-            entries=if(!pinnedOnly && batch==0 && current.isNotEmpty() && history.none { it.text==current }) listOf(ClipEntry(current,false))+history else history
+            entries=if(!pinnedOnly && batch==0 && current.isNotEmpty() && history.none { it.text==current })
+                listOf(ClipEntry(current,false))+history else history
         }
+        val first=list.firstVisiblePosition
+        val top=list.getChildAt(0)?.top ?: 0
         adapter.notifyDataSetChanged()
-        list.setSelection(0)
-        empty.text=if(phrases) "点剪贴板里的 ☆，或新建一句常用语" else if(pinnedOnly) "在历史中点「置顶」即可固定常用内容" else "点此使用系统粘贴"
-        empty.setOnClickListener { if(phrases) newPhrase() else if(!pinnedOnly) systemPaste() }
+        if(resetScroll) list.setSelection(0)
+        else if(entries.isNotEmpty()) list.setSelectionFromTop(first.coerceIn(0,entries.lastIndex),top)
+        resetScroll=false
+        empty.text=if(phrases) "点此新建常用语，或在历史中点星标" else if(pinnedOnly) "点历史中的图钉，将内容置顶" else "点此使用系统粘贴"
+        empty.setOnClickListener { if(phrases) newPhrase() else if(pinnedOnly) switchTab() else systemPaste() }
     }
     private val empty=label("",14,accent).apply { gravity=Gravity.CENTER }
     init {
-        orientation=VERTICAL
+        orientation=HORIZONTAL
         background=skin.backdrop()
-        addView(bar,LayoutParams(-1,dp(42)))
-        addView(tools,LayoutParams(-1,dp(36)))
+        setPadding(dp(3),0,dp(3),dp(2))
+        bar.orientation=VERTICAL
+        addView(bar,LayoutParams(dp(48),-1))
+        val content=LinearLayout(context).apply { orientation=VERTICAL }
+        addView(content,LayoutParams(0,-1,1f).apply { marginStart=dp(5) })
+        tools.background=skin.toolbar(8,density,false)
+        content.addView(tools,LayoutParams(-1,dp(44)).apply { bottomMargin=dp(3) })
         list.adapter=adapter
         list.divider=null
         list.dividerHeight=dp(3)
-        addView(empty,LayoutParams(-1,0,1f))
+        content.addView(empty,LayoutParams(-1,0,1f))
         list.emptyView=empty
-        addView(list,LayoutParams(-1,0,1f))
-        addView(pager,LayoutParams(-1,dp(34)))
+        content.addView(list,LayoutParams(-1,0,1f))
+        content.addView(pager,LayoutParams(-1,dp(36)))
         if(phrases) render() else refresh()
     }
 }

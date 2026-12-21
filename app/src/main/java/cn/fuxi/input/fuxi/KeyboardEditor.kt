@@ -273,7 +273,7 @@ class KeyboardEditor : ComponentActivity() {
     }
     private fun exitEditor() {
         fun home() {
-            startActivity(android.content.Intent(this,cn.fuxi.ControlCenter::class.java)
+            if(isTaskRoot) startActivity(android.content.Intent(this,cn.fuxi.ControlCenter::class.java)
                 .putExtra("page",-1).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
             finish()
         }

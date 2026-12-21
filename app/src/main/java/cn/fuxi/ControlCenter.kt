@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
@@ -36,7 +37,11 @@ class ControlCenter : ComponentActivity() {
     private val accent get()=if(systemNight) 0xff70e1c8.toInt() else Color.rgb(0,112,103)
     private val pale get()=if(systemNight) 0xff25453f.toInt() else Color.rgb(222,242,237)
     private val danger get()=if(systemNight) 0xffffaca6.toInt() else Color.rgb(166,56,43)
-    private var page=-1
+    private lateinit var history:SettingsHistory
+    private val page get()=history.page
+    private var pendingY:Int?=null
+    private var loadingSections=0
+    private val position get()=pendingY ?: scroll.scrollY
     private var demo=0
     private var action=""
     private var generation=0
@@ -61,8 +66,9 @@ class ControlCenter : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)
-        page=state?.getInt("page") ?: if(!intent.hasExtra("page") && !p.flag("guide_v4",false)) 8
+        val start=if(!intent.hasExtra("page") && !p.flag("guide_v4",false)) 8
             else intent.getIntExtra("page",-1).coerceIn(-1,15)
+        history=SettingsHistory(start,state?.getIntArray("navigation"))
         action=state?.getString("action") ?: ""
         token=state?.getString("importId") ?: ""
         if(token.isNotEmpty()) {
@@ -71,7 +77,16 @@ class ControlCenter : ComponentActivity() {
             wanted.addAll(state?.getStringArrayList("wanted").orEmpty())
             if(choices.isNotEmpty() && action!="extra") chooseImport()
         }
-        scroll=ScrollView(this).apply { isFillViewport=true; isVerticalScrollBarEnabled=false }
+        scroll=object:ScrollView(this) {
+            override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
+                if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN) pendingY=null
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
+            isFillViewport=true
+            isVerticalScrollBarEnabled=false
+            isFocusableInTouchMode=true
+        }
         body=column()
         scroll.addView(body,FrameLayout.LayoutParams(-1,-2))
         setContentView(scroll)
@@ -80,8 +95,8 @@ class ControlCenter : ComponentActivity() {
             v.setPadding(edge.left,edge.top,edge.right,edge.bottom)
             ins
         }
-        onBackPressedDispatcher.addCallback(this) { when(page) { -1 -> finish(); in 8..12 -> closeGuide(); else -> go(-1) } }
-        show()
+        onBackPressedDispatcher.addCallback(this) { back() }
+        show(history.offset)
         if(state==null && page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
     override fun onResume() {
@@ -103,7 +118,7 @@ class ControlCenter : ComponentActivity() {
     }
     override fun onSaveInstanceState(outState:Bundle) {
         val state=outState
-        state.putInt("page",page)
+        state.putIntArray("navigation",history.save(position))
         state.putString("action",action)
         state.putString("importId",token)
         state.putStringArrayList("labels",ArrayList(choices.values))
@@ -202,28 +217,51 @@ class ControlCenter : ComponentActivity() {
     }
     private fun query(target:LinearLayout,task:()->List<List<String>>,render:LinearLayout.(List<List<String>>)->Unit) {
         val token=generation
+        loadingSections++
         lifecycleScope.launch {
             val result=withContext(db.io) { task() }
-            if(generation==token) target.render(result)
+            if(generation==token) {
+                target.render(result)
+                loadingSections--
+                restorePosition()
+            }
         }
     }
     private fun go(next:Int) {
+        history.open(next,position)
+        navigate()
+    }
+    private fun back() {
+        if(page in 8..12) p.set("guide_v4",true)
+        if(history.back()) navigate() else finish()
+    }
+    private fun navigate() {
         currentFocus?.let {
             getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)
             it.clearFocus()
         }
-        page=next
-        show(true)
+        scroll.requestFocus()
+        show(history.offset)
     }
-    private fun show(top:Boolean=false) {
-        generation++
+    // A short first layout can clamp scrollY before the database sections arrive.
+    private fun restorePosition() {
         val frame=generation
-        val y=if(top) 0 else scroll.scrollY
+        scroll.doOnPreDraw {
+            if(frame==generation) pendingY?.let { y ->
+                scroll.scrollTo(0,y)
+                if(loadingSections==0) pendingY=null
+            }
+        }
+    }
+    private fun show(y:Int=position) {
+        generation++
+        loadingSections=0
+        pendingY=y
         body.removeAllViews()
         val margin=maxOf(dp(16),(resources.displayMetrics.widthPixels-dp(680))/2)
         body.setPadding(margin,dp(14),margin,dp(32))
         if(page in titles.indices) body.line(0) {
-            put(chip(" ‹ 返回 ") { go(-1) })
+            put(chip(" ‹ 返回 ") { back() })
             put(label(titles[page],22,ink,true),14,1f)
             put(label("自动保存",12,muted))
         }
@@ -232,7 +270,7 @@ class ControlCenter : ComponentActivity() {
             15 -> clipboardSettings()
             14 -> {
                 body.line(0) {
-                    put(chip(" ‹ 返回 ") { go(-1) })
+                    put(chip(" ‹ 返回 ") { back() })
                     put(label("云端候选",22,ink,true),14,1f)
                     put(label(if(p.flag("cloud_on",false)) "已启用" else "已关闭",13,accent,true))
                 }
@@ -240,7 +278,7 @@ class ControlCenter : ComponentActivity() {
             }
             13 -> {
                 body.line(0) {
-                    put(chip(" ‹ 返回 ") { go(-1) })
+                    put(chip(" ‹ 返回 ") { back() })
                     put(label("候选设置",22,ink,true),14,1f)
                     put(label("自动保存",12,muted))
                 }
@@ -255,7 +293,7 @@ class ControlCenter : ComponentActivity() {
             in 8..12 -> guide(page-8)
             else -> home()
         }
-        scroll.post { if(frame==generation) scroll.scrollTo(0,y) }
+        restorePosition()
     }
     private fun home() {
         card(color=hero) {
@@ -288,7 +326,7 @@ class ControlCenter : ComponentActivity() {
             }
         }
         val network=if(p.pure) "纯血 Rime" else if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
-        body.put(label("伏羲输入法   0.2.0-alpha.12   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
+        body.put(label("伏羲输入法   ${packageManager.getPackageInfo(packageName,0).versionName}   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
     }
 
     private var token=""
@@ -935,7 +973,7 @@ class ControlCenter : ComponentActivity() {
 
     private fun clipboardSettings() {
         body.line(0) {
-            put(chip(" ‹ 返回 ") { go(-1) })
+            put(chip(" ‹ 返回 ") { back() })
             put(label("剪贴板与常用语",21,ink,true),12,1f)
         }
         card("剪贴板历史") {
@@ -1009,10 +1047,7 @@ class ControlCenter : ComponentActivity() {
 
     private fun openEditor() = startActivity(Intent(this,KeyboardEditor::class.java))
 
-    private fun closeGuide() {
-        p.set("guide_v4",true)
-        go(-1)
-    }
+    private fun closeGuide() = back()
     private fun guide(step:Int) {
         val headings=listOf("启用伏羲输入法","挑选输入方案","试试分词选字","熟悉键盘手势","定制你的键盘")
         body.line(2) {
@@ -1227,39 +1262,52 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
-    private fun samples() {
-        card("打字日志") {
-            note("仅在开启后记录，最近 5000 次上屏保存在本机。包括时间、方案、编码、候选、实际输出、耗时、退格和全半角状态。")
-            toggle("记录打字日志","typing_log",false,true)
-            note("不记录密码、隐私模式、禁止学习的输入框、剪贴板和自定义固定文字。日志含输入原文，分享前请检查。")
-            query(this,{ db.rows("SELECT count(*) FROM samples WHERE kind='typing'") }) { list ->
-                val count=list.first().first()
-                line {
-                    put(label(if(p.flag("typing_log",false)) "记录中   ·   $count 条" else "已暂停   ·   $count 条",14,accent,true),0,1f)
-                    put(chip(" 刷新 ") { show() })
-                }
-                if(count!="0") line {
-                    button("导出打字日志",true) { pick("typing","fuxi-typing-${System.currentTimeMillis()}.jsonl") }
-                    button("清空日志",red=true) {
-                        confirm("删除本机所有打字日志？已导出的文件会保留。") {
-                            work("正在清空…") { db.writableDatabase.delete("samples","kind='typing'",null) }
-                        }
-                    }
-                }
+    private fun changeSampleLimit(kind:String,title:String,limit:Int) {
+        val field=EditText(this).apply {
+            inputType=android.text.InputType.TYPE_CLASS_NUMBER
+            setText(limit.toString())
+            selectAll()
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("$title · 收集上限")
+            .setMessage("可填 1 至 100 万条，填 0 不限量。达到上限后，最早的记录会被替换。")
+            .setView(field).setNegativeButton("取消",null).setPositiveButton("保存",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val n=field.text.toString().toIntOrNull()
+            if(n==null || n !in 0..1_000_000) {
+                field.error="请输入 0 至 1000000 的整数"
+                return@setOnClickListener
             }
+            dialog.dismiss()
+            fun applyLimit() = work("正在调整收集上限…") { db.setSampleLimit(kind,n) }
+            if(n>0 && (limit==0 || n<limit))
+                confirm("$title 只保留最近 $n 条，超出的旧记录会被删除。需要留存请先导出。") { applyLimit() }
+            else if(n!=limit) applyLimit()
         }
-        card("选择样本与上屏整句") {
-            note("默认关闭。启用后会在本机保存输入内容。导出的 JSONL 可能含敏感文字，请妥善保管。")
-            toggle("保存编码、候选和选择","collect_trials",false)
-            toggle("保存上屏整句","collect_sentences",false)
+    }
+
+    private fun samples() {
+        card("本机收集") {
+            note("三类记录默认关闭，分别设置上限。文件含输入原文，请在分享前检查。不限量会持续占用存储空间。")
+            button("刷新条数") { show() }
         }
-        for((kind,title) in listOf("trials" to "选择样本","sentences" to "上屏整句")) {
+        for((kind,title,key) in listOf(Triple("typing","打字日志","typing_log"),
+            Triple("trials","选择样本","collect_trials"),Triple("sentences","上屏整句","collect_sentences"))) {
             card(title) {
-                query(this,{ db.rows("SELECT count(*) FROM samples WHERE kind=?",kind) }) { list ->
-                    val count=list.first().first()
-                    note("本机共 $count 条")
+                toggle(when(kind) {
+                    "typing" -> "记录打字日志"
+                    "trials" -> "保存编码、候选和选择"
+                    else -> "保存上屏整句"
+                },key,false)
+                if(kind=="typing") note("包括时间、方案、编码、候选、输出、耗时、退格与全半角状态。不记录密码、隐私输入、禁止学习的输入框、剪贴板和自定义固定文字。")
+                query(this,{ db.rows("SELECT n,cap FROM sample_limits WHERE kind=?",kind) }) { list ->
+                    val (count,cap)=list.single()
+                    val limit=cap.toInt()
+                    val caption=if(limit==0) "不限量" else "$limit 条"
+                    item("收集上限 · $caption","已保存 $count 条 · 点此调整") { changeSampleLimit(kind,title,limit) }
                     if(count!="0") line {
-                        button("导出 JSONL",true) { pick(kind,"fuxi-$kind.jsonl") }
+                        button(if(kind=="typing") "导出打字日志" else "导出 JSONL",true) {
+                            pick(kind,if(kind=="typing") "fuxi-typing-${System.currentTimeMillis()}.jsonl" else "fuxi-$kind.jsonl")
+                        }
                         button("清空",red=true) {
                             confirm("删除全部$title？已导出的文件会保留。") {
                                 work("正在清空…") { db.writableDatabase.delete("samples","kind=?",arrayOf(kind)) }
