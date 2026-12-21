@@ -57,6 +57,24 @@ fun main(args: Array<String>) = runBlocking {
     val trace="helo".mapIndexed { i,c -> TraceKey(c,i*20f,if(i%2==0) 0f else 40f,i*100L) }
     check("hello" in glideSpellings(trace))
     check(FuxiEngine.alternatives(glideSpellings(trace),Scheme.English.bit).any { it.text=="hello" })
+    val track=GlideTrack()
+    val testCell=Slot(Position(0,0),0,0,40,60)
+    fun point(c:Char,x:Int) = track.record(c,testCell,x.toFloat(),20f,x.toLong())
+    point('a',20); point('s',41); point('a',39); point('s',60)
+    check(!track.ready(80))
+    point('d',81)
+    check(track.ready(135) && !track.ready(210))
+    val samples=track.finish()
+    check(track.empty && samples.size==5)
+    point('a',20); point('s',60); point('d',100)
+    check(glideSpellings(track.finish()).first()=="ad")
+    val regular=(0..8).map { Segment("exact$it","ni","pinyin") }
+    val alternative=Segment("你","ni","pinyin")
+    val original=Choices(regular.take(1),regular)
+    val amended=original.withSuggestions(regular,listOf(regular.last(),alternative,alternative))
+    check(amended.words.take(5)==regular.take(5) && amended.alternatives==setOf(alternative))
+    check(amended.words.filterNot { it in amended.alternatives }==regular && amended.sentence==original.sentence)
+    check(amended.withSuggestions(regular,emptyList())==original)
     println("Glide and adjacent-key probes OK")
     for (code in listOf("nihao","wqvb","wqvbshurufa","yij","wqvbPythonxiedaima",
         "qjbfkcqriijsjpingguo","zhongguo","Python","wo","a","b","shijieshang","rengrancunzai")) {

@@ -136,6 +136,8 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
     private fun numberMove(x:Float,y:Float) {
         val angle=wheelAngle(x,y)
         val reach=hypot(x,y)/fan.radius
+        val wasCancel=cancelNumber
+        cancelNumber=category>=0 && reach<.22f || reach>1.12f
         val preview=category<0 && reach in .55f..1f
         val group=categories.numberHit(angle,if(preview) .4f else reach)
         val previous=category
@@ -145,7 +147,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             variants=fan.numberRing(numbers[group].size,false)
         }
         variant=if(preview) -1 else variants.numberHit(angle,reach)
-        if(category!=previous || old!=variant) {
+        if(category!=previous || old!=variant || wasCancel!=cancelNumber) {
             if(prefs.flag("haptics") && (category!=previous || variant>=0))
                 anchor.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             contentDescription=description()
@@ -153,6 +155,10 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         }
     }
     private var previewTap=false
+    private var downX=0f
+    private var downY=0f
+    private val tapSlop=android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private var cancelNumber=false
     override fun onTouchEvent(event:MotionEvent):Boolean {
         if(numbers.isEmpty()) return false
         val x=event.x-originX
@@ -160,12 +166,17 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         when(event.actionMasked) {
             MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_OUTSIDE -> close()
             MotionEvent.ACTION_DOWN -> {
+                downX=x
+                downY=y
                 previewTap=category<0 && hypot(x,y)/fan.radius in .55f..1f
                 numberMove(x,y)
             }
-            MotionEvent.ACTION_MOVE -> if(!previewTap) numberMove(x,y)
+            MotionEvent.ACTION_MOVE -> {
+                if(previewTap && hypot(x-downX,y-downY)>tapSlop) previewTap=false
+                if(!previewTap) numberMove(x,y)
+            }
             MotionEvent.ACTION_UP -> {
-                if(previewTap && category>=0) return true
+                if(previewTap && category>=0 && hypot(x-downX,y-downY)<=tapSlop) return true
                 numberMove(x,y)
                 if(variant>=0) release()
                 else if(categories.numberHit(wheelAngle(x,y),hypot(x,y)/fan.radius)<0) close()
@@ -175,6 +186,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
     }
     fun release() {
         if(numbers.isEmpty()) { close(true); return }
+        if(cancelNumber) { close(); return }
         if(variant>=0 && showing) {
             val index=numbers.take(category).sumOf { it.size }+variant
             close()
@@ -182,6 +194,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         }
     }
     private fun description():String=when {
+        cancelNumber -> "取消"
         variant>=0 -> numbers[category][variant]
         category>=0 -> labels[category]
         numbers.isNotEmpty() -> digit.toString()

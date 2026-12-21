@@ -13,7 +13,12 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
     private var cells=emptyList<Slot>()
     var glide:((List<TraceKey>)->Unit)?=null
     var onNeighbours:((Map<Char,String>)->Unit)?=null
-    private val trace=mutableListOf<TraceKey>()
+    var startDistance=135
+    private val trace=GlideTrack()
+    private var lastX=0f
+    private var lastY=0f
+    private var lastTime=0L
+    private val step=10*resources.displayMetrics.density
     private var tracing=false
     private var captured=false
     private val trail=Path()
@@ -25,13 +30,27 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
     }
     fun trailColor(color:Int) { ink.color=color; ink.alpha=185 }
 
-    private fun sample(x:Float,y:Float,time:Long) {
-        if(trace.isEmpty()) trail.moveTo(x,y) else trail.lineTo(x,y)
+    private fun hit(x:Float,y:Float,time:Long) {
         val cell=cells.lastOrNull { x>=it.left && x<it.right && y>=it.top && y<it.bottom } ?: return
         val letter=page[cell.pos].main.singleOrNull()?.takeIf { it in 'a'..'z' } ?: return
-        val last=trace.lastOrNull()
-        if(last?.key==letter) last.end=time
-        else if(trace.size<48) trace.add(TraceKey(letter,cell.center,(cell.top+cell.bottom)/2f,time))
+        trace.record(letter,cell,x,y,time)
+    }
+    private fun sample(x:Float,y:Float,time:Long) {
+        if(trace.empty) {
+            trail.moveTo(x,y)
+        } else {
+            // Fill gaps in sparse touch events without inventing extra dwell time.
+            val count=(kotlin.math.hypot(x-lastX,y-lastY)/step).toInt().coerceIn(1,32)
+            for(i in 1 until count) {
+                val t=i.toFloat()/count
+                hit(lastX+(x-lastX)*t,lastY+(y-lastY)*t,lastTime+(time-lastTime)*i/count)
+            }
+            trail.lineTo(x,y)
+        }
+        hit(x,y,time)
+        lastX=x
+        lastY=y
+        lastTime=time
     }
     override fun dispatchTouchEvent(e:MotionEvent):Boolean {
         if(glide==null) return super.dispatchTouchEvent(e)
@@ -41,15 +60,19 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
                 trail.rewind()
                 captured=false
                 sample(e.x,e.y,e.eventTime)
-                tracing=trace.isNotEmpty()
+                tracing=!trace.empty
             }
-            MotionEvent.ACTION_POINTER_DOWN -> if(!captured) tracing=false
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                tracing=false
+                trace.clear()
+                if(captured) invalidate()
+            }
             MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP -> if(tracing) {
                 if(!captured && e.eventTime-e.downTime>=ViewConfiguration.getLongPressTimeout()) tracing=false
                 if(tracing) {
                     for(i in 0 until e.historySize) sample(e.getHistoricalX(i),e.getHistoricalY(i),e.getHistoricalEventTime(i))
                     sample(e.x,e.y,e.eventTime)
-                    if(!captured && trace.size>=3) {
+                    if(!captured && trace.ready(startDistance)) {
                         captured=true
                         val cancel=MotionEvent.obtain(e)
                         cancel.action=MotionEvent.ACTION_CANCEL
@@ -60,11 +83,14 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
                 }
             }
         }
-        if(!captured) return super.dispatchTouchEvent(e)
+        if(!captured) {
+            if(e.actionMasked==MotionEvent.ACTION_UP || e.actionMasked==MotionEvent.ACTION_CANCEL) trace.clear()
+            return super.dispatchTouchEvent(e)
+        }
         if(e.actionMasked==MotionEvent.ACTION_CANCEL || e.actionMasked==MotionEvent.ACTION_UP) {
             captured=false
             tracing=false
-            if(e.actionMasked==MotionEvent.ACTION_UP) glide?.invoke(trace.toList())
+            if(e.actionMasked==MotionEvent.ACTION_UP && !trace.empty) glide?.invoke(trace.finish())
             trace.clear()
             invalidate()
         }
@@ -72,7 +98,15 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
     }
     override fun dispatchDraw(canvas:Canvas) {
         super.dispatchDraw(canvas)
-        if(captured) canvas.drawPath(trail,ink)
+        if(captured && tracing) {
+            ink.alpha=48
+            ink.strokeWidth=step
+            canvas.drawPath(trail,ink)
+            ink.alpha=215
+            ink.strokeWidth=step*.33f
+            canvas.drawPath(trail,ink)
+            canvas.drawCircle(lastX,lastY,step*.35f,ink)
+        }
     }
     init { isMotionEventSplittingEnabled=true }
     override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {

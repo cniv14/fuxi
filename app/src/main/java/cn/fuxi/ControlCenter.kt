@@ -532,9 +532,14 @@ class ControlCenter : ComponentActivity() {
         }
         if(page==13) {
             card("滑行与纠错") {
-                toggle("连续滑行输入","glide_input",false)
+                toggle("连续滑行输入","glide_input",false,true)
+                if(p.flag("glide_input",false)) {
+                    slider("启动距离（按键宽高 %）","glide_distance",80,250,135)
+                    note("默认滑出约 1.35 个键位。容易误触时可调高，想更快启动可调低。")
+                }
                 note("在全键盘连划至少三个字母键后松手。短滑左侧输入英文小写，右侧输入大写。长按仍可打开轮盘。")
-                toggle("邻键纠错候选","adjacent_keys",true)
+                toggle("邻键纠错候选","adjacent_keys",true,true)
+                if(p.flag("adjacent_keys",true)) slider("最多显示几条纠错候选","adjacent_limit",1,8,4)
                 note("按当前布局尝试相邻字母，标有 ≈ 的备选需手动点选。纯血 Rime 使用方案自己的候选。")
             }
             card("分词和轮盘") {

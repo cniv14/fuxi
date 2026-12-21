@@ -25,7 +25,7 @@ internal fun nearSpellings(code:String,neighbours:Map<Char,String>):List<String>
     }
 }
 
-internal data class TraceKey(val key:Char,val x:Float,val y:Float,val time:Long,var end:Long=time)
+internal data class TraceKey(val key:Char,var x:Float,var y:Float,val time:Long,var end:Long=time)
 
 /** Keep endpoints and favour bends/dwell points over keys crossed in transit. */
 internal fun glideSpellings(path:List<TraceKey>):List<String> {
@@ -53,4 +53,59 @@ internal fun glideSpellings(path:List<TraceKey>):List<String> {
     return (codes.take(16)+listOf(path.joinToString("") { it.key.toString() })+
         codes.take(5).flatMap { s -> s.indices.map { i -> s.take(i)+s[i]+s.drop(i) } }+codes.drop(16))
         .distinct().take(128)
+}
+
+/** Keep short case flicks and boundary jitter separate from word gestures. */
+internal class GlideTrack {
+    private val samples=ArrayList<TraceKey>(48)
+    private var originX=0f
+    private var originY=0f
+    private var range=0f
+    private var width=1f
+    private var height=1f
+    private var letters=0
+    private var enterX=0f
+    private var enterY=0f
+    val empty get()=samples.isEmpty()
+
+    fun clear() {
+        samples.clear()
+        range=0f
+        letters=0
+    }
+
+    fun record(key:Char,cell:Slot,x:Float,y:Float,time:Long) {
+        if(empty) {
+            originX=x
+            originY=y
+            width=(cell.right-cell.left).coerceAtLeast(1).toFloat()
+            height=(cell.bottom-cell.top).coerceAtLeast(1).toFloat()
+        }
+        range=max(range,hypot((x-originX)/width,(y-originY)/height))
+        val last=samples.lastOrNull()
+        if(last?.key==key) {
+            last.end=time
+            // Use the real path through the key. Staggered rows otherwise create
+            // artificial corners even on a perfectly straight stroke.
+            last.x=(enterX+x)*.5f
+            last.y=(enterY+y)*.5f
+        } else if(samples.size<48) {
+            letters=letters or (1 shl (key-'a'))
+            enterX=x
+            enterY=y
+            samples.add(TraceKey(key,x,y,time))
+        }
+    }
+
+    fun ready(percent:Int)=letters.countOneBits()>=3 && range*100>=percent.coerceIn(80,250)
+    fun finish()=samples.toList().also { clear() }
+}
+
+/** Keep the first screen of exact results stable, including after cloud refresh. */
+internal fun Choices.withSuggestions(exact:List<Segment>,suggestions:List<Segment>):Choices {
+    if(suggestions.isEmpty()) return copy(words=exact,alternatives=emptySet())
+    val known=exact.mapTo(mutableSetOf(text)) { it.text }
+    val extra=suggestions.filter { known.add(it.text) }
+    val ordered=exact.take(5)+extra.take(2)+exact.drop(5)+extra.drop(2)
+    return copy(words=ordered,alternatives=extra.toSet())
 }

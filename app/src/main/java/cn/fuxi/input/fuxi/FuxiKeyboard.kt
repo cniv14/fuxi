@@ -446,15 +446,20 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun glide(trace:List<TraceKey>) {
         if(waiting || deferredInput.isNotEmpty()) { deferredInput.add { glide(trace) }; return }
-        val codes=glideSpellings(trace)
-        if(codes.isEmpty()) return
-        if(nativeInput) { action("code:"+codes.first()); return }
-        if(composing) commit()
-        val mask=if(latin || shifted) Scheme.English.bit else selection.sumOf { it.scheme?.bit ?: 0 }
+        if(trace.size !in 2..48) return
+        val upper=shifted
+        val english=latin || upper
+        if(!nativeInput && composing) commit()
+        val mask=when {
+            nativeInput -> 0
+            english -> Scheme.English.bit
+            else -> selection.sumOf { it.scheme?.bit ?: 0 }
+        }
         val ticket=++serial
         waiting=true
         resolvingGlide=true
         lookupJob=ime.serviceScope.launch {
+            val codes=withContext(Dispatchers.Default) { glideSpellings(trace) }
             val matches=try {
                 if(mask==0) emptyList() else {
                     files.prepare()
@@ -466,9 +471,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             waiting=false
             val queued=deferredInput.toList()
             deferredInput.clear()
-            if(latin || shifted) {
+            if(nativeInput) action("code:"+codes.first())
+            else if(english) {
                 val text=matches.firstOrNull()?.text ?: codes.first()
-                directEnglish(if(shifted) text.replaceFirstChar { it.uppercase() } else text)
+                directEnglish(if(upper) text.replaceFirstChar { it.uppercase() } else text)
             } else {
                 glideMatches=matches
                 action("code:"+(matches.firstOrNull()?.code ?: codes.first()))
@@ -505,6 +511,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val letters=tab==KeyboardPage.Letters && screen==null && !privateField && !direct
         glideEnabled=letters && prefs.flag("glide_input",false)
         if(glideEnabled) {
+            grid.startDistance=prefs.number("glide_distance",135)
             grid.glide=::glide
             grid.trailColor(painter.skin.accent)
         }
@@ -634,6 +641,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun lookup(index:Int?) {
         serial++
+        resolvingGlide=false
         lookupJob?.cancel()
         cloudJob?.cancel()
         page=0
@@ -718,12 +726,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     } else if(at==parts.lastIndex && base.sentence.isNotEmpty()) base.menuWithPaths(local) else local
                     val exact=priorities.order(expanded)
                     val mask=selected.sumOf { it.scheme?.bit ?: 0 }
-                    val alternatives=if(nearby.isEmpty() || mask==0) glided else glided+
+                    val fixes=if(nearby.isEmpty() || mask==0) emptyList() else
                         FuxiEngine.alternatives(nearSpellings(code,nearby),mask,prefs.number("english_case",4))
-                    val extra=priorities.order(alternatives).distinctBy { it.text }.filter { item ->
-                        item.text!=base.text && exact.none { it.text==item.text }
-                    }.take(6)
-                    base.copy(words=exact.take(5)+extra.take(2)+exact.drop(5)+extra.drop(2),alternatives=extra.toSet())
+                    val candidates=priorities.order(fixes).distinctBy { it.text }.filter { word ->
+                        word.text!=base.text && exact.none { it.text==word.text } && glided.none { it.text==word.text }
+                    }.take(prefs.number("adjacent_limit",4).coerceIn(1,8))
+                    base.withSuggestions(exact,priorities.order(glided).take(6)+candidates)
                 }
             } catch(e:CancellationException) { throw e }
               catch(e:Exception) {
@@ -764,12 +772,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             while(preview.touching && ticket==serial) kotlinx.coroutines.delay(60)
             if(ticket!=serial || !personal || pending!=code || !prefs.flag("cloud_on",false) || page!=0) return@launch
             val base=choices ?: return@launch
-            val local=base.words
-            val unique=extra.filter { item -> item.text!=base.text && local.none { it.text==item.text && it.code==code } }
+            val local=base.words.filterNot { it in base.alternatives }
+            val unique=extra.filter { item -> item.text!=base.text && base.words.none { it.text==item.text } }
             if(unique.isEmpty()) return@launch
             val order=withContext(profile.io) { profile.priorities() }
             if(ticket!=serial || preview.touching || preview.browsing || page!=0 || !personal || !prefs.flag("cloud_on",false)) return@launch
-            choices=base.copy(words=order.order(local.take(2)+unique.take(1)+local.drop(2)+unique.drop(1)))
+            choices=base.withSuggestions(order.order(local.take(2)+unique.take(1)+local.drop(2)+unique.drop(1)),base.alternatives.toList())
             render()
         }
     }
