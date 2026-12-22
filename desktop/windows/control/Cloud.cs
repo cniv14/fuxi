@@ -86,6 +86,9 @@ partial class Center {
         var k=RandomBytes(32);
         var c=ClipCrypt(true,k,Strict.GetBytes("伏羲"));
         if(Strict.GetString(ClipCrypt(false,k,c))!="伏羲")throw new Exception("GCM");
+        var origin=MakeStamp(k,c);
+        if(!ReadStamp(k,c,origin).StartsWith(Environment.MachineName+"  ") ||
+           !ReadStamp(k,k,origin).StartsWith("其他设备"))throw new Exception("Clip origin");
         c[14]^=1;
         try { ClipCrypt(false,k,c); throw new Exception("GCM authentication"); }
         catch(InvalidDataException){}
@@ -126,10 +129,11 @@ partial class Center {
         if(!probe)req.Headers["Authorization"]="Basic "+Convert.ToBase64String(Strict.GetBytes(a[1]+":"+a[2]));
         return req;
     }
-    static byte[] Request(string[] a,string slot,out string revision,byte[] body=null,string expected=null,bool probe=false){
+    static byte[] Request(string[] a,string slot,out string revision,byte[] body=null,string expected=null,bool probe=false,string stamp=null,Action<string> metadata=null){
         revision="";
         var req=CreateRequest(a,slot,probe);
         var u=req.RequestUri;
+        if(stamp!=null)req.Headers["X-Fuxi-Clip"]=stamp;
         if(expected!=null)req.Headers["X-Revision"]=expected;
         try {
             if(body!=null){
@@ -140,6 +144,7 @@ partial class Center {
             using(var r=(System.Net.HttpWebResponse)req.GetResponse()){
                 if((int)r.StatusCode!=200)throw new IOException("HTTP "+(int)r.StatusCode+"，请填写最终 HTTPS 地址，不支持跳转");
                 if(probe)throw new IOException("未登录却返回成功，请检查 /v1/account 是否指向伏羲服务");
+                metadata?.Invoke(r.Headers["X-Fuxi-Clip"]);
                 revision=r.Headers["X-Revision"];
                 if(slot=="account" && (revision!="0" || r.ContentLength>0))
                     throw new IOException("该地址未返回伏羲登录响应，请检查 /v1/account 反向代理");
@@ -246,27 +251,49 @@ partial class Center {
         autoWords=a.Length>4 && a[4]=="1";
         autoClip=a.Length>5 && a[5]=="1" && a[3]!="";
         seenClip=GetClipboardSequenceNumber();
-        pendingClip=null;clipRev="0";lastText="";
+        pendingClip=null;clipRev="0";lastText="";lastOrigin="";
         nextSync=DateTime.MinValue;nextPoll=DateTime.MinValue;
     }
+    static string PacketId(byte[] packet){
+        using(var sha=System.Security.Cryptography.SHA256.Create())return Convert.ToBase64String(sha.ComputeHash(packet));
+    }
+    static string MakeStamp(byte[] key,byte[] packet){
+        string value="FX1\n"+PacketId(packet)+"\n"+DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+"\n"+Environment.MachineName;
+        return Convert.ToBase64String(ClipCrypt(true,key,Strict.GetBytes(value)));
+    }
+    static string ReadStamp(byte[] key,byte[] packet,string stamp){
+        if(!string.IsNullOrEmpty(stamp)&&stamp.Length<=1024)try{
+            var f=Strict.GetString(ClipCrypt(false,key,Convert.FromBase64String(stamp))).Split('\n');
+            if(f.Length==4&&f[0]=="FX1"&&f[1]==PacketId(packet)&&long.TryParse(f[2],out var ms)
+                && f[3].Length<=100&&!f[3].Any(char.IsControl))
+                return f[3]+"  "+DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("MM-dd HH:mm");
+        }catch(Exception){ /* Metadata from an incompatible client is optional. */ }
+        return "其他设备  "+DateTime.Now.ToString("MM-dd HH:mm")+" 收到";
+    }
+    string lastOrigin="";
     string TransferClip(string[] a,string text,bool force=false){
         var key=Convert.FromBase64String(a[3]);
-        var data=Request(a,"clip",out var rev,null,force?"0":clipRev);
+        string stamp=null;
+        var data=Request(a,"clip",out var rev,null,force?"0":clipRev,metadata:x=>stamp=x);
         string remote="";
         try{if(data.Length!=0)remote=Strict.GetString(ClipCrypt(false,key,data));}
         catch(InvalidDataException)when(force && text!=null){ /* confirmed manual replacement after key rotation */ }
         if(text!=null){
             if(text.Contains(a[3]) || text==a[2])throw new IOException("不能发送剪贴板密钥或登录密码");
             if((data.Length!=0?remote:lastText)!=text)
-                Request(a,"clip",out rev,ClipCrypt(true,key,Strict.GetBytes(text)),rev);
-            lastText=text;
-        }else if(data.Length>0)lastText=remote;
+            {
+                var packet=ClipCrypt(true,key,Strict.GetBytes(text));
+                Request(a,"clip",out rev,packet,rev,stamp:MakeStamp(key,packet));
+            }
+            lastText=text;lastOrigin=Environment.MachineName+"  "+DateTime.Now.ToString("MM-dd HH:mm");
+        }else if(data.Length>0){lastText=remote;lastOrigin=ReadStamp(key,data,stamp);}
         clipRev=rev;
         return text==null?remote:"";
     }
     void ReceiveClip(string text){
         if(string.IsNullOrEmpty(text))return;
         Clipboard.SetText(text);
+        ReportSync("已接收 · "+lastOrigin);
         seenClip=GetClipboardSequenceNumber();
     }
     bool signingIn;
@@ -305,7 +332,7 @@ partial class Center {
                 if(seq==GetClipboardSequenceNumber()){
                     pendingClip=null;
                     if(text==null)ReceiveClip(received);
-                    summary=text!=null?"剪贴板已同步":received.Length>0?"已接收剪贴板":"剪贴板已是最新";
+                    summary=text!=null?"剪贴板已同步":received.Length>0?"来自 "+lastOrigin:lastOrigin!=""?"剪贴板 · "+lastOrigin:"剪贴板已是最新";
                 }
             }catch(LoginRejected){throw;}
             catch(Exception failure){clipError=failure;}
