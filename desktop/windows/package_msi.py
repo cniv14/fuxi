@@ -86,10 +86,10 @@ def base_files():
 
 
 def build_msi(edition,cabs):
-    version="0.2.17"
+    version="0.2.19"
     product=guid(version+"/"+edition)
     title="Fuxi "+edition+" (x64)"
-    output=DIST/"Fuxi-0.2.0-alpha.17-windows-x64.msi"
+    output=DIST/"Fuxi-0.2.0-alpha.19-windows-x64.msi"
     db=msi.init_database(str(output),schema,title,product,version,"Fuxi")
     (WORK/"code.idt").write_bytes(b"\r\n\r\n936\t_ForceCodepage\r\n")
     del db

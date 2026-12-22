@@ -17,7 +17,30 @@ partial class Center {
             throw new InvalidDataException("密钥不匹配或密文损坏，未修改剪贴板");
         return seal?nonce.Concat(output).Concat(tag).ToArray():output;
     }
+    static string SyncRoot(string input){
+        var clean=new string(input.Where(c=>"\u200b\u200c\u200d\u2060\ufeff".IndexOf(c)<0)
+            .Select(c=>c=='。'?'.':c>='\uff01'&&c<='\uff5e'?(char)(c-0xfee0):c).ToArray()).Trim();
+        if(clean.Contains("*"))throw new InvalidDataException("请输入完整 IP 地址或域名，不能含星号");
+        if(!Regex.IsMatch(clean,@"\A(?i:https)://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?/?\z") ||
+            !Uri.TryCreate(clean,UriKind.Absolute,out var u) || u.Port<1 || u.Port>65535)
+            throw new InvalidDataException("请填写 HTTPS 根地址，端口范围 1–65535");
+        var authority=clean.Substring(8).TrimEnd('/');
+        var raw=authority.Split(':')[0];
+        if(Regex.IsMatch(raw,@"^[0-9.]+$") && (u.HostNameType!=UriHostNameType.IPv4 || raw!=u.Host))
+            throw new InvalidDataException("请填写完整的四段 IPv4 地址");
+        return u.GetLeftPart(UriPartial.Authority);
+    }
+    static void CheckSyncRoot(){
+        const string root="https://192.0.2.41:8788";
+        if(SyncRoot(root+"\u200b")!=root || SyncRoot(" ＨＴＴＰＳ：／／１９２。０。２。４１：８７８８／\ufeff")!=root)
+            throw new Exception("IP and port normalization failed");
+        foreach(var bad in new[]{"http://example.com","https://192.0.＊＊.41:8788",root+"/path",root+"0","https://host:0","https://user@host"}){
+            try{SyncRoot(bad);throw new Exception("Invalid sync URL accepted");}
+            catch(InvalidDataException){}
+        }
+    }
     static void CheckCloudCrypto(){
+        CheckSyncRoot();
         var k=RandomBytes(32);
         var c=ClipCrypt(true,k,Strict.GetBytes("伏羲"));
         if(Strict.GetString(ClipCrypt(false,k,c))!="伏羲")throw new Exception("GCM");
@@ -43,20 +66,20 @@ partial class Center {
     }
     static byte[] Request(string[] a,string slot,out string revision,byte[] body=null,string expected=null){
         revision="";
-        if(!Uri.TryCreate(a[0],UriKind.Absolute,out var u)||u.Scheme!="https"||u.UserInfo!=""||u.AbsolutePath!="/"||u.Query!=""||u.Fragment!=""||
-            !Regex.IsMatch(a[1],@"^[a-zA-Z0-9_.-]{1,64}$")||string.IsNullOrEmpty(a[2])||a[2].Contains("\n"))
-            throw new InvalidDataException("请填写 HTTPS 站点根地址、用户名和密码");
+        var u=new Uri(SyncRoot(a[0]));
+        if(!Regex.IsMatch(a[1],@"^[a-zA-Z0-9_.-]{1,64}$")||string.IsNullOrWhiteSpace(a[2])||a[2].Contains("\n"))
+            throw new InvalidDataException("请检查用户名和密码");
         var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(new Uri(u,"/v1/"+slot));
         req.AllowAutoRedirect=false;
         req.Timeout=45000; req.ReadWriteTimeout=45000;
         req.Headers["Authorization"]="Basic "+Convert.ToBase64String(Strict.GetBytes(a[1]+":"+a[2]));
-        if(body!=null){
-            req.Method="PUT";
-            req.ContentLength=body.Length;
-            if(expected!=null)req.Headers["X-Revision"]=expected;
-            using(var w=req.GetRequestStream())w.Write(body,0,body.Length);
-        }
         try {
+            if(body!=null){
+                req.Method="PUT";
+                req.ContentLength=body.Length;
+                if(expected!=null)req.Headers["X-Revision"]=expected;
+                using(var w=req.GetRequestStream())w.Write(body,0,body.Length);
+            }
             using(var r=(System.Net.HttpWebResponse)req.GetResponse()){
                 if((int)r.StatusCode!=200)throw new IOException("请检查站点地址");
                 revision=r.Headers["X-Revision"];
@@ -72,6 +95,18 @@ partial class Center {
             }
         }catch(System.Net.WebException ex){
             using(var res=ex.Response as System.Net.HttpWebResponse){
+                switch(ex.Status){
+                    case System.Net.WebExceptionStatus.TrustFailure:
+                    case System.Net.WebExceptionStatus.SecureChannelFailure:
+                        throw new IOException("HTTPS 验证失败，请检查证书信任及 IP 或域名是否匹配");
+                    case System.Net.WebExceptionStatus.NameResolutionFailure:
+                        throw new IOException("域名解析失败，请检查服务器地址");
+                    case System.Net.WebExceptionStatus.ConnectFailure:
+                    case System.Net.WebExceptionStatus.Timeout:
+                        throw new IOException("连接失败，请检查端口 "+u.Port+" 的 HTTPS 监听及防火墙");
+                }
+                if(res!=null&&(int)res.StatusCode==401)throw new IOException("账号或密码错误");
+                if(res!=null&&(int)res.StatusCode==404)throw new IOException("未找到同步接口，请检查 /v1/ 反向代理");
                 if(res!=null&&(int)res.StatusCode==409)throw new IOException("词库已更新，请重新合并");
                 throw;
             }
@@ -92,7 +127,7 @@ partial class Center {
         var box=Card(content,"私有云    ·    HTTPS");
         string[] account;
         try{account=LoadAccount();}catch{account=new[]{"","","",""};}
-        Add(box,Text("服务器地址、用户名和密码。凭据与独立密钥由 Windows 当前用户保护。",13,Muted),8);
+        Add(box,Text("支持 HTTPS 域名或 IP 加端口，例如 https://192.0.2.41:8788。证书须匹配。",13,Muted),8);
         var host=Add(box,new TextBox{Text=account[0],Padding=new Thickness(6)},8);
         var user=Add(box,new TextBox{Text=account[1],Padding=new Thickness(6)},6);
         var pass=Add(box,new PasswordBox{Padding=new Thickness(6)},6);
@@ -100,7 +135,11 @@ partial class Center {
         Add(row,Btn("登录",()=>{
             var a=new[]{host.Text.Trim(),user.Text.Trim(),pass.Password,""};
             if(account[3]!="" && a[2]==account[3]){status.Text="登录密码不能使用剪贴板密钥";return;}
-            if(a[0]==account[0]&&a[1]==account[1])a[3]=account[3];
+            try{
+                a[0]=SyncRoot(a[0]);
+                host.Text=a[0];
+                if(account[0]!=""&&a[0]==SyncRoot(account[0])&&a[1]==account[1])a[3]=account[3];
+            }catch(InvalidDataException e){status.Text=e.Message;return;}
             CloudRun(()=>{Request(a,"account",out _);SaveAccount(a);return "";},x=>ShowPage(5));
         },true),0,8);
         if(account[0]=="")return;
