@@ -17,6 +17,23 @@ internal object SchemeUpdate {
         return home.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith('.') }.sortedBy { it.name }
     }
 
+    /** Validate and deploy only inside the staging directory before any live files are replaced. */
+    @Synchronized fun prepareRestore(root:File) {
+        val manifest=File(root,"ready.json")
+        require(manifest.length() in 1..1048576) { "方案清单不完整" }
+        val ids=JSONObject(manifest.readText()).keys().asSequence().toList()
+        val source=File(root,"source")
+        val known=SchemeFiles(source).prepare()
+        require(ids.isNotEmpty() && ids.all { it in known && it.matches(Regex("[a-zA-Z0-9_][a-zA-Z0-9_-]{0,79}")) })
+        val plan=SchemeImport(listOf(source)).resolve(ids)
+        require(plan.missing.isEmpty()) { "配置缺少方案依赖 · "+plan.missing.joinToString() }
+        val user=File(root,"user")
+        if(!user.isDirectory) check(user.mkdirs())
+        File(user,"build").deleteRecursively()
+        try { for(id in plan.schemas) NativeRime.deploy(root,id) }
+        finally { NativeRime.run("","","",false) }
+    }
+
     @Synchronized private fun replace(root:File,stage:File) {
         val old=backup(root)
         if(old.exists()) check(old.deleteRecursively())

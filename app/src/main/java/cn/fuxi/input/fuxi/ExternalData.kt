@@ -72,6 +72,40 @@ internal class ExternalData(context:Context) {
         check(dir.mkdir())
         try { block(dir) } finally { dir.deleteRecursively() }
     }
+    fun config(uri:Uri?,upload:Boolean,password:String="")=synchronized(lock) {
+        stage { dir ->
+            val zip=File(dir,"archive.zip")
+            if(upload) {
+                BackupData(app).snapshot(dir,true)
+                if(uri!=null) resolver.openOutputStream(uri,"wt")!!.use { out ->
+                    zip.inputStream().use { it.copyTo(out,65536) }
+                } else {
+                    val salt=BackupArchive.salt()
+                    val encrypted=File(dir,"portable.fxb")
+                    encrypted.outputStream().use { BackupArchive.seal(zip,it,salt,BackupArchive.key(password,salt)) }
+                    require(encrypted.length()<=32L*1024*1024) { "云端限 32 MiB，请改用本地 ZIP" }
+                    PrivateSync(app).config(encrypted.readBytes())
+                }
+            } else {
+                if(uri!=null) resolver.openInputStream(uri)!!.use { input ->
+                    zip.outputStream().use { out ->
+                        val buf=ByteArray(65536)
+                        var count=0L
+                        while(true) {
+                            val n=input.read(buf)
+                            if(n<0) break
+                            count+=n
+                            require(count<=2L*1024*1024*1024)
+                            out.write(buf,0,n)
+                        }
+                    }
+                } else BackupArchive.open(PrivateSync(app).config(null).inputStream(),zip,password)
+                BackupArchive.unpack(zip,dir,true)
+                synchronized(ProfileSync) { BackupData(app).restore(dir,true) }
+            }
+        }
+    }
+
     private fun save(tree:Uri,salt:ByteArray,key:ByteArray,stage:File):String {
         BackupData(app).snapshot(stage)
         val packet=File(stage,"data.fxb")

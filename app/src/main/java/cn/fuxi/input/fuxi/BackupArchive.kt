@@ -73,7 +73,8 @@ internal object BackupArchive {
         return salt to key
     }
 
-    fun pack(files:File,stage:File,zip:File) {
+    private fun recordsFor(config:Boolean)=if(config) listOf("settings","presets","profile","config.json") else records
+    fun pack(files:File,stage:File,zip:File,config:Boolean=false) {
         var total=0L
         var count=0
         ZipOutputStream(zip.outputStream().buffered()).use { out ->
@@ -88,26 +89,30 @@ internal object BackupArchive {
                 out.closeEntry()
                 check(size==copied && file.lastModified()==mtime) { "数据正在变化，请稍后重试" }
             }
-            for(name in records) entry(File(stage,name),name)
+            for(name in recordsFor(config)) entry(File(stage,name),name)
             for(name in folders) {
                 val folder=File(files,name)
                 if(!folder.exists()) continue
                 for(file in folder.walkTopDown().onEnter { !it.name.startsWith('.') && it.canonicalFile==it.absoluteFile }) {
-                    if(file.isFile && file.name!="LOCK" && file.canonicalFile==file.absoluteFile)
-                        entry(file,file.relativeTo(files).invariantSeparatorsPath)
+                    if(file.isFile && file.name!="LOCK" && file.canonicalFile==file.absoluteFile) {
+                        val relative=file.relativeTo(files).invariantSeparatorsPath
+                        if(config && (relative.startsWith("builtin_2/source/") || relative.contains("/user/build/"))) continue
+                        entry(file,relative)
+                    }
                 }
             }
         }
         require(zip.length()<=LIMIT)
     }
 
-    fun unpack(zip:File,stage:File) {
+    fun unpack(zip:File,stage:File,config:Boolean=false) {
+        val allowed=recordsFor(config)
         var total=0L
         ZipFile(zip).use { input ->
             require(input.size()<=60000)
             for(entry in input.entries()) {
                 val name=entry.name
-                require(name in records || '/' in name && name.substringBefore('/') in folders)
+                require(name in allowed || '/' in name && name.substringBefore('/') in folders)
                 require(name.split('/').none { it.isEmpty() || it=="." || it==".." } && '\\' !in name)
                 val file=File(stage,name)
                 require(file.canonicalPath.startsWith(stage.canonicalPath+"/") && !file.exists())
@@ -126,6 +131,6 @@ internal object BackupArchive {
                 }
             }
         }
-        require(records.all { File(stage,it).isFile })
+        require(allowed.all { File(stage,it).isFile })
     }
 }

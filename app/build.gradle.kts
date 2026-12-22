@@ -12,8 +12,8 @@ android {
         applicationId = "cn.fuxi"
         minSdk = 23
         targetSdk = 36
-        versionCode = 133
-        versionName = "0.2.0-alpha.22"
+        versionCode = 134
+        versionName = "0.2.0-alpha.23"
         ndk { abiFilters += providers.gradleProperty("buildABI").orElse("arm64-v8a").get().split(",") }
         externalNativeBuild.cmake { arguments += "-DANDROID_STL=c++_shared" }
     }

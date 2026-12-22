@@ -39,7 +39,25 @@ internal fun clipUpdate(top:String?,ours:Boolean,current:String?,stale:Boolean):
     else -> ClipUpdate.Publish
 }
 
-internal data class ClipEntry(val text:String,val pinned:Boolean)
+internal data class ClipEntry(val text:String,val pinned:Boolean,val device:String="",val at:Long=0)
+internal data class ClipOrigin(val device:String,val at:Long)
+internal object ClipKinds {
+    val names=listOf("全部","验证码","链接","邮箱","号码","其他")
+    private val otp=Regex("""(?i)(?:验证码|校验码|动态码|动态口令|认证码|安全码|verification code|passcode|\botp\b|\bcode\b)[^\d\n]{0,18}(\d{4,8})(?!\d)""")
+    private val reverse=Regex("""(?i)(?<!\d)(\d{4,8})[^\d\n]{0,20}(?:验证码|校验码|verification code|passcode|\botp\b|\bcode\b)""")
+    fun code(value:String):String? {
+        val s=value.take(512).trim()
+        return s.takeIf { it.matches(Regex("[0-9]{4,8}")) }
+            ?: (otp.find(s) ?: reverse.find(s))?.groupValues?.get(1)
+    }
+    fun kind(text:String)=when {
+        code(text)!=null -> 1
+        text.contains("https://",true)||text.contains("http://",true)||text.startsWith("www.",true) -> 2
+        '@' in text && '.' in text -> 3
+        text.length<=32 && text.trim().matches(Regex("""\+?[\d ()-]{5,30}""")) -> 4
+        else -> 5
+    }
+}
 
 internal data class ClipHistory(val items:List<ClipEntry> = emptyList()) {
     fun add(text:String,pin:Boolean=items.any { it.text==text && it.pinned },limit:Int=30):ClipHistory {

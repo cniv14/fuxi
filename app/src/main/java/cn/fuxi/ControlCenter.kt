@@ -60,6 +60,7 @@ class ControlCenter : ComponentActivity() {
             kind=="backup_dir" && uri!=null -> chooseDirectory(uri)
             kind=="extra" && uri!=null -> deployImport(uri)
             kind=="extra" -> chooseImport()
+            uri!=null && kind=="config_in" -> confirm("用此 ZIP 替换当前设置、方案、词库、模型和常用语？仅导入你信任的伏羲配置包。建议先导出当前配置。") { process(kind,uri) }
             uri!=null && kind=="sync_in" -> confirm("合并自己的同步文件？文件中的忘记操作也会应用到本机。") { process(kind,uri) }
             uri!=null -> process(kind,uri)
         }
@@ -68,7 +69,7 @@ class ControlCenter : ComponentActivity() {
         val state=savedInstanceState
         super.onCreate(state)
         val start=if(!intent.hasExtra("page") && !p.flag("guide_v4",false)) 8
-            else intent.getIntExtra("page",-1).coerceIn(-1,17)
+            else intent.getIntExtra("page",-1).coerceIn(-1,18)
         history=SettingsHistory(start,state?.getIntArray("navigation"))
         action=state?.getString("action") ?: ""
         token=state?.getString("importId") ?: ""
@@ -118,7 +119,7 @@ class ControlCenter : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if(!intent.hasExtra("page") && page in 8..12) return
-        go(intent.getIntExtra("page",-1).coerceIn(-1,17))
+        go(intent.getIntExtra("page",-1).coerceIn(-1,18))
         if(page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
     override fun onSaveInstanceState(outState:Bundle) {
@@ -272,16 +273,13 @@ class ControlCenter : ComponentActivity() {
         }
         when(page) {
             0,1 -> appearance()
+            18 -> writingSettings()
             17 -> externalSettings()
             16 -> syncSettings()
             15 -> clipboardSettings()
             14 -> {
-                body.line(0) {
-                    put(chip(" ‹ 返回 ") { back() })
-                    put(label("云端候选",22,ink,true),14,1f)
-                    put(label(if(p.flag("cloud_on",false)) "已启用" else "已关闭",13,accent,true))
-                }
-                cloudSettings()
+                body.line(0) { put(chip(" ‹ 返回 ") { back() });put(label("模型推理",22,ink,true),14,1f) }
+                models()
             }
             13 -> {
                 body.line(0) {
@@ -308,10 +306,11 @@ class ControlCenter : ComponentActivity() {
             Triple("字体与布局","滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",1),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP",2),
             Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",-2),
+            Triple("语音与 AI 润色","听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
             Triple("剪贴板与常用语","剪切板 复制 粘贴 置顶 历史",15),
             Triple("私有云同步","服务器 登录 密钥 连接检测 账号 密码 同步词库",16),
-            Triple("外部数据目录","备份 迁移 恢复",17),
-            Triple("云端候选","API 大模型 千问 DeepSeek",14),
+            Triple("外部数据目录","配置 ZIP 导入 导出 备份 迁移 恢复",17),
+            Triple("模型推理","云端候选 API 大模型 千问 DeepSeek",6),
             Triple("词频与学习","个人词库 隐私 自造词",3),
             Triple("打字统计","按键 热力图 频率",4),
             Triple("数据导出","清理 清空 日志 上限",5),
@@ -369,9 +368,9 @@ class ControlCenter : ComponentActivity() {
         }
         card {
             item("候选设置","分词手势 · 候选轮盘 · 飞字与光波 · 单双列") { go(13) }
-            item("外部数据目录",ExternalData(this@ControlCenter).status.ifEmpty { "选择目录 · 自动备份 · 重装恢复" }) { go(17) }
+            item("语音与 AI 润色","下滑 Shift 说话 · 下滑退格润色 · 风格学习") { go(18) }
+            item("配置导入导出 · 外部数据目录",ExternalData(this@ControlCenter).status.ifEmpty { "选择目录 · 自动备份 · 重装恢复" }) { go(17) }
             item("私有云同步",if(PrivateSync(this@ControlCenter).account.isEmpty()) "登录服务器 · 词库、方案和加密剪贴板" else "已登录 · 合并词库、传输方案和剪贴板") { go(16) }
-            item("云端候选",if(p.pure) "纯血 Rime 模式已暂停" else if(p.flag("cloud_on",false)) "已启用 · "+p.string("cloud_model") else "默认关闭 · 千问、DeepSeek、OpenAI 及自定义接口") { go(14) }
             item("剪贴板与常用语","自动记录 · 当前上限 ${p.clipLimit} 条 · 编辑常用语") { go(15) }
             item("自定义键盘","自定义页面 · 工具栏 · 背景图 · 布局预设") { openEditor() }
             item("使用引导","启用、选方案、试打、手势和键盘预设") { go(8) }
@@ -466,6 +465,7 @@ class ControlCenter : ComponentActivity() {
         })
     }
     private fun process(kind:String,uri:Uri)=work(when(kind) {
+        "config_in" -> "正在校验并恢复配置…"
         "import" -> "正在识别 ZIP 中的方案…"
         "model" -> "正在验证模型…"
         "theme_in" -> "正在检查配色…"
@@ -473,6 +473,7 @@ class ControlCenter : ComponentActivity() {
         else -> "正在导出…"
     },kind!="import") {
         when(kind) {
+            "config_in","config_out" -> ExternalData(this).config(uri,kind=="config_out")
             "scheme_send","scheme_get" -> PrivateSync(this).scheme(uri,kind=="scheme_send")
             "sync_dir" -> ProfileSync.connect(this,uri)
             "sync_in","sync_out" -> ProfileSync.transfer(this,uri,kind=="sync_out")
@@ -1049,6 +1050,10 @@ class ControlCenter : ComponentActivity() {
             put(label("剪贴板与常用语",21,ink,true),12,1f)
         }
         card("剪贴板历史") {
+            toggle("工具栏提示新复制内容与验证码","clip_suggest")
+            note("普通输入框和数字框显示两分钟，点验证码只粘贴数字，点正文粘贴全文。密码框和隐私模式隐藏。")
+            toggle("剪贴板向上展开","clip_up",false)
+            note("左栏可滚动。检索时临时展开到键盘上方，可查文本和设备名。点收回恢复原高度。")
             toggle("自动记录复制的文本","auto_clips",false,true)
             note("开启后，伏羲作为默认输入法运行时会收录系统复制的文本，单条上限 64 KiB。系统标记为敏感的文本不会自动收录。")
             toggle("剪贴板隐私保护","clip_protect",true,true)
@@ -1269,6 +1274,14 @@ class ControlCenter : ComponentActivity() {
             put(chip(" ‹ 返回 ") { back() })
             put(label("外部数据目录",22,ink,true),14,1f)
         }
+        card("整包配置 · ZIP") {
+            note("包含应用设置、布局、常用语、方案、字典、个人词频和输入法模型。不含账号、密钥、剪贴历史、打字日志、离线语音插件。ZIP 未加密，请妥善保存。")
+            line {
+                button("导出 ZIP",true) { pick("config_out","Fuxi-配置-"+System.currentTimeMillis()+".zip") }
+                button("导入 ZIP") { pick("config_in") }
+            }
+            button("私有云同步配置") { go(16) }
+        }
         card("卸载后保留数据") {
             note("选一个独立的本地文件夹，例如 Documents/伏羲。不要选 Android/data 或共享词库目录。重装后重新选择该文件夹，再输入备份密码。")
             note("设置、键盘预设、背景、图标、词库、统计、已采集的日志、剪贴板历史、常用语、方案和模型会加密保存。登录凭据、云端 API 密钥和剪贴板密钥不随备份迁移。")
@@ -1455,6 +1468,25 @@ class ControlCenter : ComponentActivity() {
                         delay(1500)
                     }
                 }
+                note("整包配置手动同步 · 含方案、词频、常用语和模型，上限 32 MiB。配置密码只在本机使用，请单独备份。")
+                fun transferConfig(upload:Boolean) {
+                    val password=EditText(this@ControlCenter).apply {
+                        hint="独立配置密码 · 至少 8 位"
+                        inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        imeOptions=imeOptions or 0x1000000
+                        isSaveEnabled=false
+                    }
+                    AlertDialog.Builder(this@ControlCenter).setTitle(if(upload) "加密替换云端配置" else "覆盖本机配置、方案与词库")
+                        .setView(password).setNegativeButton("取消",null).setPositiveButton("确认") { _,_ ->
+                            val secret=password.text.toString()
+                            if(secret.length<8) toast("密码至少 8 位")
+                            else work("正在同步整包配置…") { ExternalData(this@ControlCenter).config(null,upload,secret) }
+                        }.show()
+                }
+                line {
+                    button("上传整包配置") { transferConfig(true) }
+                    button("下载并恢复") { transferConfig(false) }
+                }
                 button("合并云端词库",true) {
                     work("正在合并…",notify=false) {
                         val result=cloud.words()
@@ -1493,7 +1525,8 @@ class ControlCenter : ComponentActivity() {
                         work("正在接收…") {
                             val text=cloud.clip()
                             withContext(Dispatchers.Main) {
-                                p.history.put(listOf(text))
+                                p.history.put(listOf(text),origin=cloud.receivedOrigin)
+                                RecentClip.offer(text,cloud.receivedOrigin)
                             }
                         }
                     }
@@ -1665,6 +1698,115 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
+    private fun writingSettings() {
+        val ai=WritingTools(this)
+        body.line(0) {
+            put(chip(" ‹ 返回 ") { back() })
+            put(label("语音与 AI 润色",21,ink,true),12,1f)
+        }
+        fun LinearLayout.field(title:String,value:String="",secret:Boolean=false,multi:Boolean=false):EditText {
+            put(label(title,13,muted),8)
+            return EditText(this@ControlCenter).apply {
+                textSize=14f
+                setTextColor(ink)
+                isSaveEnabled=false
+                inputType=android.text.InputType.TYPE_CLASS_TEXT or when {
+                    secret -> android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    multi -> android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    else -> android.text.InputType.TYPE_TEXT_VARIATION_URI
+                }
+                imeOptions=imeOptions or 0x1000000
+                if(!multi) setSingleLine() else { minLines=2;maxLines=6 }
+                if(android.os.Build.VERSION.SDK_INT>=26) importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+                setText(value)
+                put(this)
+            }
+        }
+        card("语音输入 · 下滑 Shift") {
+            toggle("语音波形和 AI 润色动效","ai_motion")
+            note("松开后进入录音页，点停止识别，回到原应用后点文字插入。密码框和隐私模式禁用。自定义键盘里可重新绑定语音和润色。")
+            val choice=Spinner(this@ControlCenter)
+            choice.adapter=ArrayAdapter(this@ControlCenter,android.R.layout.simple_spinner_dropdown_item,SpeechProtocol.names)
+            choice.setSelection(ai.provider)
+            put(choice,10)
+            val installed=packageManager.checkSignatures(packageName,"cn.fuxi.voice")==android.content.pm.PackageManager.SIGNATURE_MATCH
+            val description=label("",13,muted)
+            put(description,6)
+            val key=field("所选服务 API 密钥 · 已保存时留空沿用",secret=true)
+            val model=field("千问识别模型",ai.qwen)
+            choice.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent:AdapterView<*>?) {}
+                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) {
+                    key.text.clear()
+                    key.isEnabled=position!=0
+                    model.isEnabled=position==2
+                    key.hint=if(ai.has(position)) "已保存" else if(position==0) "离线识别无需密钥" else "请填写对应服务密钥"
+                    description.text=when(position) {
+                        0 -> if(installed) "已安装离线中文插件 · 本机识别" else "需从发布页单独安装伏羲离线语音 APK，内含 Vosk 框架和中文模型。"
+                        1 -> "DeepSeek ASR · 上传完整 WAV，最长 120 秒"
+                        2 -> "千问 ASR · 阿里云百炼北京地域密钥"
+                        else -> "豆包录音文件识别极速版 · 新版填 API Key，旧版填 AppID:AccessToken"
+                    }
+                }
+            }
+            note("云端识别会把本次录音发送给所选服务，可能产生费用。应用不保存录音。")
+            line {
+                button("保存语音设置",true) {
+                    val id=choice.selectedItemPosition
+                    val token=key.text.toString().trim()
+                    val name=model.text.toString().trim()
+                    work("正在保存…") { ai.voice(id,token,name) }
+                }
+                button("获取离线插件") {
+                    startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/cniv14/fuxi/releases/tag/v0.2.0-alpha.23")))
+                }
+            }
+        }
+        card("AI 润色 · 下滑退格") {
+            note("先选中文字，未选择时取光标前的当前段落。确认后发送原文、提示词及保存的风格示例，预览后再替换。下滑 Z（Undo）撤销。")
+            val url=field("兼容 Chat Completions 的 HTTPS 地址",ai.endpoint)
+            val model=field("模型或推理接入点 ID",ai.model)
+            val key=field(if(ai.hasPolish) "密钥 · 同地址留空沿用" else "润色 API 密钥",secret=true)
+            line {
+                fun LinearLayout.preset(title:String,address:String,id:String)=button(title) {
+                    url.setText(address);model.setText(id);key.text.clear()
+                }
+                preset("DeepSeek","https://api.deepseek.com/v1/chat/completions","deepseek-flash")
+                preset("千问",providers.first().endpoint,"qwen-plus")
+                preset("豆包","https://ark.cn-beijing.volces.com/api/v3/chat/completions","")
+            }
+            val system=field("系统提示词",ai.prompt,multi=true)
+            val style=field("个人风格提示词",ai.style,multi=true)
+            note("在润色预览中点「记风格」收藏自己写的原文。最多 6 条，每条取前 500 字，加密保存在本机，每次润色会发给你设置的模型。")
+            if(ai.count>0) {
+                line {
+                    button("查看示例 · "+ai.count) {
+                        lifecycleScope.launch {
+                            val samples=withContext(Dispatchers.IO) { ai.examples() }
+                            AlertDialog.Builder(this@ControlCenter).setMessage(samples.joinToString("\n\n")).setPositiveButton("关闭",null).show()
+                        }
+                    }
+                    button("学习风格") {
+                        confirm("将已保存示例发给已保存的润色模型提炼风格？结果会填入个人提示词，点保存后生效。") {
+                            lifecycleScope.launch {
+                                val result=runCatching { withContext(Dispatchers.IO) { ai.polish(ai.examples().joinToString("\n\n"),true) } }
+                                result.onSuccess { style.setText(it);toast("已填入，检查后保存") }.onFailure { toast(it.message ?: "学习失败") }
+                            }
+                        }
+                    }
+                    button("清空示例",red=true) { confirm("清除保存的风格示例？") { ai.forget();show() } }
+                }
+            }
+            button("保存润色设置",true) {
+                val values=listOf(url,model,key,system,style).map { it.text.toString().trim() }
+                work("正在保存…") { ai.save(values[0],values[1],values[2],values[3],values[4]) }
+            }
+            button("清除语音与润色配置",red=true) {
+                confirm("移除本机 API 密钥、提示词和风格示例？") { ai.clear();show() }
+            }
+        }
+    }
+
     private fun cloudSettings() {
         val configured=p.string("cloud_key").isNotEmpty()
         val enabled=p.flag("cloud_on",false)
@@ -1735,7 +1877,15 @@ class ControlCenter : ComponentActivity() {
         }
     }
 
+    private var expandCloud=false
     private fun models() {
+        card {
+            button((if(expandCloud) "收起" else "展开")+"云端候选 · "+if(p.flag("cloud_on",false)) "已开启" else "已关闭") {
+                expandCloud=!expandCloud;show()
+            }
+            put(label("该功能极其难用",14,Color.rgb(230,58,58),true),8)
+        }
+        if(expandCloud) cloudSettings()
         card("本地推理") {
             toggle("启用模型排序","model_enabled",true,true)
             toggle("尝试使用 GPU 加速","gpu",false,true)

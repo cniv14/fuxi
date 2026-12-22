@@ -15,6 +15,7 @@ internal class BackupData(private val app:Context) {
     private val prefs=FuxiPrefs(app).store
     private val presets=app.getSharedPreferences("keyboard_presets",Context.MODE_PRIVATE)
     private val local=setOf("cloud_key","cloud_url","cloud_on","cloud_model","sync_tree","sync_status","guide_v4")
+    private val portable=listOf("words","priorities","fx_snapshot")
     private val tables=listOf("words","hours","ranks","priorities","sample_limits","samples","fx_device","fx_snapshot")
 
     private fun prepare() {
@@ -110,16 +111,36 @@ internal class BackupData(private val app:Context) {
         }
     }
 
-    fun snapshot(stage:File) {
+    fun snapshot(stage:File,config:Boolean=false) {
+        if(config) {
+            NativeRime.run("","","",false)
+            FuxiEngine.release()
+            ProfileSync.exchange(app,null)
+        }
         prepare()
         File(stage,"settings").writeText(settings(prefs).toString())
         File(stage,"presets").writeText(settings(presets).toString())
-        dump(db,tables,File(stage,"profile"))
-        dump(clips,listOf("clips"),File(stage,"clipboard"))
-        BackupArchive.pack(app.filesDir,stage,File(stage,"archive.zip"))
+        dump(db,if(config) portable else tables,File(stage,"profile"))
+        if(config) {
+            val info=JSONObject().put("format","cn.fuxi.settings.1")
+            db.rawQuery("SELECT kind,cap,mib FROM sample_limits JOIN sample_sizes USING(kind)",null).use {
+                while(it.moveToNext()) info.put(it.getString(0),JSONArray(listOf(it.getInt(1),it.getInt(2))))
+            }
+            File(stage,"config.json").writeText(info.toString())
+        } else dump(clips,listOf("clips"),File(stage,"clipboard"))
+        BackupArchive.pack(app.filesDir,stage,File(stage,"archive.zip"),config)
     }
 
-    fun restore(stage:File) {
+    fun restore(stage:File,config:Boolean=false) {
+        val info=if(config) JSONObject(File(stage,"config.json").readText()).also {
+            require(it.getString("format")=="cn.fuxi.settings.1") { "请选择伏羲配置 ZIP" }
+        } else null
+        if(config) {
+            for(name in listOf("settings","presets","config.json")) require(File(stage,name).length() in 2..16777216)
+            for(name in listOf("native_rime","rime")) {
+                for(root in SchemeUpdate.packages(File(stage,name))) SchemeUpdate.prepareRestore(root)
+            }
+        }
         val next=JSONObject(File(stage,"settings").readText())
         val layouts=JSONObject(File(stage,"presets").readText())
         val before=settings(prefs)
@@ -133,8 +154,23 @@ internal class BackupData(private val app:Context) {
         try {
             clips.beginTransaction()
             try {
-                load(db,tables,File(stage,"profile"))
-                load(clips,listOf("clips"),File(stage,"clipboard"))
+                load(db,if(config) portable else tables,File(stage,"profile"))
+                if(!config) {
+                    load(clips,listOf("clips"),File(stage,"clipboard"))
+                    clips.rawQuery("SELECT id,value FROM clips",null).use {
+                        while(it.moveToNext()) clips.execSQL("INSERT OR REPLACE INTO origins VALUES(?, '',0,?)",
+                            arrayOf<Any>(it.getLong(0),ClipKinds.kind(it.getString(1))))
+                    }
+                } else {
+                    for(kind in listOf("typing","trials","sentences")) {
+                        val limits=info!!.getJSONArray(kind)
+                        val cap=limits.getInt(0)
+                        val mib=limits.getInt(1)
+                        require(cap in 0..1000000 && mib in 0..1024)
+                        db.execSQL("UPDATE sample_limits SET cap=? WHERE kind=?",arrayOf<Any>(cap,kind))
+                        db.execSQL("UPDATE sample_sizes SET mib=? WHERE kind=?",arrayOf<Any>(mib,kind))
+                    }
+                }
                 for(name in BackupArchive.folders) {
                     val root=File(app.filesDir,name)
                     if(root.exists()) check(root.renameTo(File(old,name)))
@@ -158,6 +194,6 @@ internal class BackupData(private val app:Context) {
                 throw e
             } finally { clips.endTransaction() }
         } finally { db.endTransaction(); profile.invalidatePriorities() }
-        ClipboardStore.get(app).refreshMirror()
+        if(!config) ClipboardStore.get(app).refreshMirror()
     }
 }

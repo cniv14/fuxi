@@ -12,7 +12,7 @@ import kotlinx.coroutines.*
 
 /** Keep large histories out of preference XML and off the input thread. */
 internal class ClipboardStore private constructor(private val app:Context):
-    SQLiteOpenHelper(app,"clipboard.db",null,1) {
+    SQLiteOpenHelper(app,"clipboard.db",null,2) {
     companion object {
         const val PAGE=50
         @Volatile private var instance:ClipboardStore?=null
@@ -29,8 +29,16 @@ internal class ClipboardStore private constructor(private val app:Context):
         val json=old.getString("items",null) ?: settings.getString("clip_history","[]")!!
         for(item in ClipHistory.read(json).items.asReversed())
             db.execSQL("INSERT OR IGNORE INTO clips(value,pin) VALUES(?,?)",arrayOf<Any>(item.text,if(item.pinned) 1 else 0))
+        onUpgrade(db,1,2)
     }
-    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int)=Unit
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
+        db.execSQL("CREATE TABLE origins(ref INTEGER PRIMARY KEY, device TEXT, stamp INTEGER, kind INTEGER)")
+        db.execSQL("CREATE TRIGGER clean_origin AFTER DELETE ON clips BEGIN DELETE FROM origins WHERE ref=OLD.id; END")
+        db.rawQuery("SELECT id,value FROM clips",null).use { rows ->
+            while(rows.moveToNext()) db.execSQL("INSERT INTO origins VALUES(?, '',0,?)",
+                arrayOf<Any>(rows.getLong(0),ClipKinds.kind(rows.getString(1))))
+        }
+    }
     private fun runDb(task:(SQLiteDatabase)->Unit) {
         scope.launch {
             try {
@@ -79,7 +87,7 @@ internal class ClipboardStore private constructor(private val app:Context):
     fun clearUnpinned()=mutate { it.delete("clips","pin=0",null) }
     fun clear()=mutate { it.delete("clips",null,null) }
     fun delete(text:String)=mutate { it.delete("clips","value=?",arrayOf(text)) }
-    fun put(values:List<String>,pin:Boolean?=null,fromSystem:Boolean=false) {
+    fun put(values:List<String>,pin:Boolean?=null,fromSystem:Boolean=false,origin:ClipOrigin=ClipOrigin(Build.MODEL,System.currentTimeMillis())) {
         if(values.none { it.isNotBlank() && it.fitsClipboard() }) return
         mutate(if(fromSystem) values else null) { db ->
             val max=settings.getInt("clip_limit",30).coerceIn(1,9999)
@@ -90,8 +98,16 @@ internal class ClipboardStore private constructor(private val app:Context):
                     return@mutate
                 }
                 for(text in values.filter { it.isNotBlank() && it.fitsClipboard() }.distinct().take(max).asReversed()) {
-                    if(pin==null) db.execSQL("INSERT OR REPLACE INTO clips(value,pin) SELECT ?,0 WHERE NOT EXISTS (SELECT 1 FROM clips WHERE value=? AND pin=1)",arrayOf(text,text))
-                    else db.execSQL("INSERT OR REPLACE INTO clips(value,pin) VALUES(?,?)",arrayOf<Any>(text,if(pin) 1 else 0))
+                    val old=db.rawQuery("SELECT pin,device,stamp FROM clips LEFT JOIN origins ON ref=id WHERE value=?",arrayOf(text)).use {
+                        if(it.moveToFirst()) ClipEntry(text,it.getInt(0)!=0,it.getString(1).orEmpty(),it.getLong(2)) else null
+                    }
+                    val source=if(pin!=null && old!=null) ClipOrigin(old.device,old.at) else origin
+                    if(pin!=null || old?.pinned!=true) {
+                        db.delete("clips","value=?",arrayOf(text))
+                        db.execSQL("INSERT INTO clips(value,pin) VALUES(?,?)",arrayOf<Any>(text,if(pin==true) 1 else 0))
+                    }
+                    db.execSQL("INSERT OR REPLACE INTO origins SELECT id,?,?,? FROM clips WHERE value=?",
+                        arrayOf<Any>(source.device,source.at,ClipKinds.kind(text),text))
                 }
                 trim(db,max)
                 db.setTransactionSuccessful()
@@ -99,13 +115,20 @@ internal class ClipboardStore private constructor(private val app:Context):
         }
     }
 
-    fun read(requested:Int,pinnedOnly:Boolean,deliver:(Int,Int,List<ClipEntry>)->Unit)=runDb { db ->
-        val filter=if(pinnedOnly) " WHERE pin=1" else ""
-        val count=DatabaseUtils.longForQuery(db,"SELECT count(*) FROM clips$filter",null).toInt()
+    fun read(requested:Int,pinnedOnly:Boolean,query:String="",kind:Int=0,deliver:(Int,Int,List<ClipEntry>)->Unit)=runDb { db ->
+        val args=mutableListOf<String>()
+        var filter=" LEFT JOIN origins ON ref=id WHERE 1"
+        if(pinnedOnly) filter+=" AND pin=1"
+        if(kind!=0) { filter+=" AND kind=?"; args.add(kind.toString()) }
+        if(query.isNotBlank()) {
+            filter+=" AND (instr(lower(value),lower(?))>0 OR instr(lower(device),lower(?))>0)"
+            args.add(query); args.add(query)
+        }
+        val count=DatabaseUtils.longForQuery(db,"SELECT count(*) FROM clips$filter",args.toTypedArray()).toInt()
         val page=requested.coerceIn(0,(count-1).coerceAtLeast(0)/PAGE)
         val items=buildList {
-            db.rawQuery("SELECT value,pin FROM clips$filter ORDER BY pin DESC,id DESC LIMIT $PAGE OFFSET ${page*PAGE}",null).use {
-                while(it.moveToNext()) add(ClipEntry(it.getString(0),it.getInt(1)!=0))
+            db.rawQuery("SELECT value,pin,device,stamp FROM clips$filter ORDER BY pin DESC,id DESC LIMIT $PAGE OFFSET ${page*PAGE}",args.toTypedArray()).use {
+                while(it.moveToNext()) add(ClipEntry(it.getString(0),it.getInt(1)!=0,it.getString(2).orEmpty(),it.getLong(3)))
             }
         }
         scope.launch(Dispatchers.Main) { deliver(page,count,items) }

@@ -52,7 +52,8 @@ internal object LiveSync {
                             !FuxiPrefs(app).flag("private",false)) {
                             pending=null
                             if(value.isNotEmpty()) {
-                                ClipboardStore.get(app).put(listOf(value))
+                                ClipboardStore.get(app).put(listOf(value),origin=sync.receivedOrigin)
+                                RecentClip.offer(value,sync.receivedOrigin)
                                 worker.launch(Dispatchers.Main) { onClip?.invoke() }
                             }
                         }

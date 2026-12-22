@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries><package android:name="cn.fuxi"/></queries>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <application android:label="伏羲离线语音 · 中文" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <activity android:name=".Listen" android:exported="true" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|keyboardHidden"/>
+    </application>
+</manifest>

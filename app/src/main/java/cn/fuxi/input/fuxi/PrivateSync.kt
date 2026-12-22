@@ -99,7 +99,7 @@ internal class PrivateSync(private val context:Context) {
         }
         out.toByteArray()
     }
-    private fun request(a:Account,slot:String,body:ByteArray?=null,revision:String?=null,probe:Boolean=false):Pair<ByteArray,String> {
+    private fun request(a:Account,slot:String,body:ByteArray?=null,revision:String?=null,probe:Boolean=false,stamp:String?=null,metadata:((String?)->Unit)?=null):Pair<ByteArray,String> {
         check(!FuxiPrefs(context).flag("private",false)) { "隐私模式下暂停同步" }
         val conn=URL(a.host+"/v1/"+slot).openConnection() as HttpsURLConnection
         try {
@@ -108,6 +108,7 @@ internal class PrivateSync(private val context:Context) {
             conn.connectTimeout=12000
             conn.readTimeout=if(slot=="account") 12000 else 45000
             if(!probe) conn.setRequestProperty("Authorization","Basic "+encode((a.user+":"+a.password).toByteArray()))
+            if(stamp!=null) conn.setRequestProperty("X-Fuxi-Clip",stamp)
             if(revision!=null) conn.setRequestProperty("X-Revision",revision)
             if(body!=null) {
                 require(body.size in 1..max)
@@ -134,11 +135,12 @@ internal class PrivateSync(private val context:Context) {
                 403 -> error("服务器拒绝访问，请检查代理权限")
                 429 -> error("请求过于频繁，请稍后重试")
                 in 500..599 -> error("HTTP $status，请检查 Ubuntu 同步服务和反向代理")
-                404 -> error(if(slot=="delta") "请先升级 Ubuntu 同步服务 sync.py" else "未找到同步接口，请检查 /v1/ 反向代理")
+                404 -> error(if(slot=="delta" || slot=="config") "请先升级 Ubuntu 同步服务 sync.py" else "未找到同步接口，请检查 /v1/ 反向代理")
                 409 -> throw Conflict()
                 422 -> error("词库校验失败，未覆盖云端数据")
                 else -> error("服务器响应 $status")
             }
+            metadata?.invoke(conn.getHeaderField("X-Fuxi-Clip"))
             return read(conn.inputStream,if(slot=="clip") 65564 else max) to conn.getHeaderField("X-Revision").orEmpty()
         } catch(_:javax.net.ssl.SSLPeerUnverifiedException) {
             error("证书与地址不匹配，请使用证书包含的 IP 或域名")
@@ -176,6 +178,11 @@ internal class PrivateSync(private val context:Context) {
         }
         throw Conflict()
     }
+    fun config(packet:ByteArray?):ByteArray=synchronized(networkLock) {
+        val data=request(load(),"config",packet).first
+        require(packet!=null || data.isNotEmpty()) { "云端暂无配置" }
+        data
+    }
     fun scheme(uri:Uri,upload:Boolean) {
         val a=load()
         val resolver=context.contentResolver
@@ -189,6 +196,8 @@ internal class PrivateSync(private val context:Context) {
             requireNotNull(resolver.openOutputStream(uri,"wt")).use { it.write(data) }
         }
     }
+    var receivedOrigin=ClipOrigin("其他设备",0L)
+        private set
     fun clip(text:String?=null,automatic:Boolean=false):String=synchronized(networkLock) {
         val a=load()
         check(a.key.isNotEmpty()) { "请先设置剪贴板专用密钥" }
@@ -196,7 +205,8 @@ internal class PrivateSync(private val context:Context) {
         val secret=SecretKeySpec(Base64.decode(a.key,Base64.NO_WRAP),"AES")
         fun tag(bytes:ByteArray)=encode(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
         val prior=if(automatic) store.getString("clip_rev","0") else "0"
-        val (packet,rev)=request(a,"clip",revision=prior)
+        var stamp:String?=null
+        val (packet,rev)=request(a,"clip",revision=prior,metadata={ stamp=it })
         require(rev.toLongOrNull()!=null) { "无效的剪贴板版本" }
         val remote=if(packet.isEmpty()) null else try { crypt(secret,packet,false) }
             catch(e:IllegalStateException) { if(automatic || text==null) throw e else null }
@@ -212,8 +222,19 @@ internal class PrivateSync(private val context:Context) {
             require(!text.contains(a.key) && text!=a.password) { "不能发送剪贴板密钥或登录密码" }
             val equal=remote?.contentEquals(bytes) ?: (packet.isEmpty() && rev==prior && rev!="0" &&
                 tag(bytes)==store.getString("clip_tag",null))
-            if(!equal) latest=request(a,"clip",crypt(secret,bytes,true),rev).second
+            if(!equal) {
+                val body=crypt(secret,bytes,true)
+                val info="FX1\n${tag(body)}\n${System.currentTimeMillis()}\n${android.os.Build.MODEL.take(80)}"
+                latest=request(a,"clip",body,rev,stamp=encode(crypt(secret,info.toByteArray(),true))).second
+            }
         }
+        if(text==null) receivedOrigin=runCatching {
+            val raw=stamp.orEmpty()
+            require(raw.length in 1..1024)
+            val f=crypt(secret,Base64.decode(raw,Base64.NO_WRAP),false).decodeToString().split('\n')
+            require(f.size==4 && f[0]=="FX1" && f[1]==tag(packet) && f[3].length in 1..100 && f[3].none { it.isISOControl() })
+            ClipOrigin(f[3],f[2].toLong())
+        }.getOrElse { ClipOrigin("其他设备",System.currentTimeMillis()) }
         val result=if(text==null) bytes.decodeToString(throwOnInvalidSequence=true) else ""
         if(account==a.user+" @ "+a.host) store.edit().putString("clip_rev",latest).putString("clip_tag",tag(bytes)).apply()
         result

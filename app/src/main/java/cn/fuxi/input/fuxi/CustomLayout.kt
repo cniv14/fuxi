@@ -211,7 +211,7 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
 internal object Bindings {
     val categories=linkedMapOf(
         "数字与标点" to "1234567890,.!?;:+-*/=@#%()".associate { it.toString() to it.toString() },
-        "输入与候选" to linkedMapOf("分词" to "分词","锁定" to "锁定"," " to "空格","⌫" to "退格","↵" to "回车","⇧" to "Shift","Tab" to "Tab",
+        "输入与候选" to linkedMapOf("Voice" to "语音","Polish" to "润色","分词" to "分词","锁定" to "锁定"," " to "空格","⌫" to "退格","↵" to "回车","⇧" to "Shift","Tab" to "Tab",
             "Esc" to "取消编码","nextPage" to "下一页","prevPage" to "上一页","，" to "逗号","。" to "句号"),
         "键盘与面板" to linkedMapOf("t9" to "九宫格","qwerty" to "全键盘","123" to "数字键盘","ABC" to "字母键盘","Emoji" to "表情","符号" to "符号",
             "Edit" to "编辑面板","Layouts" to "切换布局","Clipboard" to "剪贴板","Phrases" to "常用语","language" to "切换中英","reload" to "刷新方案","punct" to "中英符号","width" to "全角半角","schemes" to "选择方案",
@@ -253,7 +253,7 @@ internal object Bindings {
 /** Stable actions rather than positions so upgrades keep the user's order. */
 internal object ToolbarItems {
     val defaults=listOf("picker","reload","settings","Clipboard","Layouts","theme","width","punct","hide")
-    val labels=linkedMapOf("picker" to "切换输入法","reload" to "刷新方案","settings" to "设置",
+    val labels=linkedMapOf("Voice" to "语音","Polish" to "润色","picker" to "切换输入法","reload" to "刷新方案","settings" to "设置",
         "Clipboard" to "剪贴板","Layouts" to "布局","theme" to "主题","width" to "全半角","punct" to "中英符",
         "hide" to "收起","Phrases" to "常用语","Edit" to "编辑","language" to "中英",
         "schemes" to "方案","Emoji" to "表情","符号" to "符号","123" to "数字","ABC" to "字母",

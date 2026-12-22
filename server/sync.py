@@ -141,13 +141,13 @@ def delta(db,user,method,base,data,reply):
 
 
 def application(env, start):
-    def reply(status, data=b"", rev=0):
+    def reply(status, data=b"", rev=0, stamp=None):
         start(f"{status} {HTTPStatus(status).phrase}", [
             ("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store"),
-            ("Content-Length", str(len(data))), ("X-Revision", str(rev))])
+            ("Content-Length", str(len(data))), ("X-Revision", str(rev))]+([("X-Fuxi-Clip", stamp)] if stamp else []))
         return [data]
 
-    match = re.fullmatch(r"/v1/(account|words|scheme|clip|delta)", env["PATH_INFO"])
+    match = re.fullmatch(r"/v1/(account|words|scheme|config|clip|delta)", env["PATH_INFO"])
     if not match:
         return reply(404)
     slot = match[1]
@@ -168,6 +168,9 @@ def application(env, start):
                              (user, slot)).fetchone()
             if row and slot=="clip" and version==str(row[1]):
                 return reply(200,rev=row[1])
+            if row and slot=="clip":
+                origin=db.execute("SELECT data FROM objects WHERE owner=? AND slot='clip_info' AND rev=?",(user,row[1])).fetchone()
+                return reply(200,*row,origin[0] if origin else None)
             return reply(200, *row) if row else reply(200)
         if method != "PUT" or slot == "account":
             return reply(405)
@@ -186,6 +189,11 @@ def application(env, start):
             except ValueError:
                 db.rollback()
                 return reply(422)
+        stamp=env.get("HTTP_X_FUXI_CLIP","")
+        if slot=="clip" and stamp and not re.fullmatch(r"[A-Za-z0-9+/]{1,1022}={0,2}",stamp):
+            return reply(400)
+        if slot=="config" and not data.startswith(b"FUXIBK01"):
+            return reply(400)
         # No decryption, archive extraction or interpretation of client files.
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT rev FROM objects WHERE owner=? AND slot=?", (user, slot)).fetchone()
@@ -193,6 +201,10 @@ def application(env, start):
         if (slot=="words" or slot=="clip" and version is not None) and version!=str(rev):
             return reply(409)
         db.execute("INSERT OR REPLACE INTO objects VALUES (?,?,?,?)", (user, slot, rev+1, data))
+        if slot=="clip":
+            db.execute("DELETE FROM objects WHERE owner=? AND slot='clip_info'",(user,))
+            if stamp:
+                db.execute("INSERT INTO objects VALUES(?,'clip_info',?,?)",(user,rev+1,stamp))
         db.commit()
         return reply(200, rev=rev+1)
 

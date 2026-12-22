@@ -6,3 +6,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Fuxi"
 include(":app")
+
+if (providers.gradleProperty("voiceDir").isPresent) include(":voice")

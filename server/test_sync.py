@@ -11,13 +11,14 @@ class SyncTest(unittest.TestCase):
             sync.DB = temp + "/db"
             for name in ("alice","bob"):
                 sync.account(name,b"test-password")
-            def call(slot, status=200, body=None, user="alice", rev=None):
+            def call(slot, status=200, body=None, user="alice", rev=None, stamp=""):
                 env = dict(PATH_INFO="/v1/"+slot, REQUEST_METHOD="GET" if body is None else "PUT",
                            HTTP_AUTHORIZATION="Basic "+base64.b64encode((user+":test-password").encode()).decode(),
-                           CONTENT_LENGTH=str(len(body or b"")), HTTP_X_REVISION=rev)
+                           CONTENT_LENGTH=str(len(body or b"")), HTTP_X_REVISION=rev,HTTP_X_FUXI_CLIP=stamp)
                 env["wsgi.input"] = io.BytesIO(body or b"")
                 def check(code, headers):
                     self.assertEqual(int(code[:3]), status)
+                    self.stamp = dict(headers).get("X-Fuxi-Clip")
                     self.version = dict(headers)["X-Revision"]
                 return b"".join(sync.application(env,check))
             # Both clients probe this route without sending credentials.
@@ -37,11 +38,20 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(call("scheme"),b"PK\x03\x04zip")
             call("clip",413,b"short")
             packet=bytes.fromhex("00"*12+"cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
-            call("clip",body=packet)
+            call("config",400,b"PK plain zip")
+            call("config",body=b"FUXIBK01opaque")
+            self.assertEqual(call("config"),b"FUXIBK01opaque")
+            self.assertFalse(call("config",user="bob"))
+            call("clip",400,packet,stamp="bad metadata")
+            call("clip",body=packet,stamp="YWJj")
             self.assertEqual(call("clip"),packet)
+            self.assertEqual(self.stamp,"YWJj")
             self.assertFalse(call("clip",user="bob"))
             self.assertFalse(call("clip",rev="1"))
             call("clip",409,packet,user="alice",rev="0")
+            call("clip",body=packet)
+            call("clip")
+            self.assertIsNone(self.stamp)
             self.assertEqual(call("delta",user="bob",rev="0"),b"0\n")
             first=b"english\ttest\ttest\t1\t0\t0\t0\t0\t"+b"a"*32+b":1"
             second=b"pinyin\tni\t"+'你'.encode()+b"\t1\t0\t0\t0\t0\t"+b"b"*32+b":1"

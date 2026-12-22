@@ -56,10 +56,10 @@ internal object FuxiLayout {
                 "-_—–−", "=+±≠≈", "\\|｜¦", "/÷／×", ";:；：", "'\"‘’“”", "[{【〔「『", "]}】〕」』"
             )),
         listOf(
-            Key("⇧", "Redo", width = 1.5f), Key("z", "Edit", "Undo", more = "…—～·"),
+            Key("⇧", "Redo","Voice", width = 1.5f), Key("z", "Edit", "Undo", more = "…—～·"),
             Key("x", "Home", "Cut", more = "×÷±≠≈"), Key("c", "End", "Copy", more = "©®™℃°"), Key("v", "Del", "Paste", more = "✓✔✗×"),
             Key("b", ",", "<", more = ",，、<《〈"), Key("n", ".", ">", more = ".。…>》〉"),
-            Key("m", "/", "?", more = "/?？、¿"), Key("⌫", "Esc", width = 1.5f)
+            Key("m", "/", "?", more = "/?？、¿"), Key("⌫", "Esc","Polish", width = 1.5f)
         ),
         listOf(Key("123", "Tab", width = 1.5f, hold="t9"), Key("，", "符号", ",", more = "，,、；：…—"),
             Key(" ", "↑", "↓", 5f), Key("。", "Emoji", ".", more = "。.!！?？…"),
@@ -68,9 +68,9 @@ internal object FuxiLayout {
 
     fun group(letters:String,digit:String="")=Key("letters:"+letters,digit,width=1.5f,more=letters)
     val nine=listOf(
-        listOf(Key("分词"), Key("，","1","。",1.5f,"，,。.!?"),group("abc","2"),group("def","3"),Key("⌫","Esc")),
+        listOf(Key("分词"), Key("，","1","。",1.5f,"，,。.!?"),group("abc","2"),group("def","3"),Key("⌫","Esc","Polish")),
         listOf(Key("锁定"),group("ghi","4"),group("jkl","5"),group("mno","6"),Key("符号")),
-        listOf(Key("⇧"),group("pqrs","7"),group("tuv","8"),group("wxyz","9"),Key("Emoji")),
+        listOf(Key("⇧",down="Voice"),group("pqrs","7"),group("tuv","8"),group("wxyz","9"),Key("Emoji")),
         listOf(Key("123"),Key("qwerty",width=1.5f),Key(" ","↑","↓",1.5f,caption="空格"),Key("。","0","?",1.5f),Key("↵"))
     )
 
