@@ -642,6 +642,18 @@ fun main(args: Array<String>) = runBlocking {
     check(spans.map { it.segment.text }==listOf("世界","你好","中国"))
     check(spans.map { it.segment.scheme }==listOf("wubi86","pinyin","natural"))
     check(phraseSpans(example,4).single().segment.text=="中国")
+    val baseNi=Choices(listOf(example[2]),listOf(example[2]))
+    val otherNi=example[2].copy(text="泥")
+    fun ranked(n:Int,m:Int)=personalize("ni",baseNi,listOf(Learned(otherNi,n,false),
+        Learned(example[2],m,false)),emptyList()).sentence.single()
+    check(ranked(1,0)==example[2] && ranked(2,2)==example[2] && ranked(3,2)==otherNi)
+    val oldSync="h\ns\tc\tw\t1\n"
+    val newSync="out\ns\tc\tw\t2\n"
+    check(SyncDelta.patch(oldSync,"1\n",oldSync)=="")
+    check(SyncDelta.patch(oldSync,"1\n",newSync)==newSync)
+    check(SyncDelta.patch(oldSync,"0\n"+newSync,newSync)=="")
+    check(SyncDelta.patch(oldSync,"1\n"+newSync,oldSync)==oldSync)
+    check(SyncDelta.patch(oldSync,"0\n",oldSync)==oldSync)
     val learned=spans.map { Learned(it.segment,2,true) }+
         Learned(Segment("旧混合词","anlwnihaovsgo","pinyin"),18,true)
     check(personalize("anlwnihaovsgo",Choices(example,emptyList()),learned,spans)

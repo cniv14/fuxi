@@ -18,19 +18,28 @@ class FuxiInputMethodService : InputMethodService() {
     private var unload: Job? = null
     private val prefs by lazy { FuxiPrefs(this) }
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
+    private var syncPoll:Job?=null
     private val clipChanged=ClipboardManager.OnPrimaryClipChangedListener {
-        if(prefs.flag("auto_clips",false)) {
+        if(prefs.flag("auto_clips",false) || PrivateSync(this).enabled) {
             val info=currentInputEditorInfo
-            if(prefs.clipboardAvailable(info==null || FuxiKeyboard.permitsHistory(info))) {
+            val safe=info==null || FuxiKeyboard.permitsHistory(info)
+            if(prefs.clipboardAvailable(safe)) {
                 val texts=clipboard.incomingTexts()
                 if(texts.isEmpty()) return@OnPrimaryClipChangedListener
-                prefs.capture(texts)
-                board?.clipboardChanged()
+                if(prefs.flag("auto_clips",false)) {
+                    prefs.capture(texts)
+                    board?.clipboardChanged()
+                }
+                if(safe && !prefs.flag("private",false)) {
+                    LiveSync.trigger(this,texts.first())
+                    ProfileSync.schedule(this)
+                }
             }
         }
     }
     override fun onCreate() {
         super.onCreate()
+        LiveSync.onClip={ board?.clipboardChanged() }
         clipboard.addPrimaryClipChangedListener(clipChanged)
     }
     private var trackedBack=false
@@ -56,10 +65,27 @@ class FuxiInputMethodService : InputMethodService() {
         super.onStartInputView(info,restarting)
         unload?.cancel()
         board?.start(info)
-        if(FuxiKeyboard.permitsHistory(info)) ProfileSync.schedule(this)
+        syncPoll?.cancel()
+        LiveSync.allowReceive=FuxiKeyboard.permitsHistory(info)
+        if(LiveSync.allowReceive) {
+            ProfileSync.schedule(this)
+            LiveSync.trigger(this)
+            if(PrivateSync(this).enabled) syncPoll=serviceScope.launch {
+                while(isActive) {
+                    delay(10000)
+                    LiveSync.trigger(this@FuxiInputMethodService)
+                }
+            }
+        }
     }
     override fun onFinishInputView(finishingInput:Boolean) {
+        syncPoll?.cancel()
         board?.finish()
+        if(LiveSync.allowReceive) {
+            LiveSync.trigger(this)
+            ProfileSync.schedule(this)
+        }
+        LiveSync.allowReceive=true
         ExternalData.schedule(this)
         val wait = FuxiPrefs(this).number("release",60)
         unload?.cancel()
@@ -70,8 +96,15 @@ class FuxiInputMethodService : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
+        LiveSync.onClip=null
         clipboard.removePrimaryClipChangedListener(clipChanged)
+        syncPoll?.cancel()
         board?.finish()
+        if(LiveSync.allowReceive) {
+            LiveSync.trigger(this)
+            ProfileSync.schedule(this)
+        }
+        LiveSync.allowReceive=true
         serviceScope.cancel()
         super.onDestroy()
         FuxiEngine.release()

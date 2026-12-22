@@ -45,7 +45,10 @@ internal fun personalize(code:String,base:Choices,learned:List<Learned>,spans:Li
     val original=base.sentence
     val mixed=original.map { it.scheme }.distinct().size>1
     val whole=learned.filter { it.part.code==code && (!mixed || !it.custom) }
-    val full=whole.firstOrNull { it.count>=2 }
+    val best=whole.maxByOrNull { it.count }
+    val full=best?.takeIf { leader ->
+        leader.count>=2 && whole.none { it.part.text!=leader.part.text && it.count==leader.count }
+    }
     val sentence=if(full!=null) listOf(full.part) else buildList {
         var i=0
         while(i<original.size) {

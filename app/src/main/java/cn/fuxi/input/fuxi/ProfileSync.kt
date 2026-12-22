@@ -34,6 +34,16 @@ internal object ProfileSync {
         return bytes.toByteArray()
     }
 
+    @Synchronized fun baseline(c:Context):ByteArray {
+        val db=Profile.get(c).writableDatabase
+        db.execSQL("CREATE TABLE IF NOT EXISTS fx_snapshot(seq INTEGER PRIMARY KEY,data BLOB)")
+        val old=ByteArrayOutputStream()
+        db.rawQuery("SELECT data FROM fx_snapshot ORDER BY seq",null).use {
+            while(it.moveToNext()) old.write(it.getBlob(0))
+        }
+        return old.toByteArray()
+    }
+
     @Synchronized fun exchange(c:Context,peer:ByteArray?):ByteArray {
         native
         if(peer!=null) {
@@ -53,11 +63,7 @@ internal object ProfileSync {
                         db.execSQL("INSERT INTO fx_device VALUES(?)",arrayOf(it))
                     }
                 // Chunk the snapshot so no SQLite CursorWindow needs a multi-MiB row.
-                val old=ByteArrayOutputStream()
-                db.rawQuery("SELECT data FROM fx_snapshot ORDER BY seq",null).use {
-                    while(it.moveToNext()) old.write(it.getBlob(0))
-                }
-                val before=old.toByteArray()
+                val before=baseline(c)
                 val current=buildString {
                     db.rawQuery("""SELECT scheme,code,word,sum(n),max(custom),sum(level) FROM (
                         SELECT scheme,code,word,n,custom,0 level FROM words WHERE custom!=2 UNION ALL
@@ -161,7 +167,7 @@ internal object ProfileSync {
         val p=FuxiPrefs(c)
         if(p.string("sync_tree").isEmpty() || p.flag("private",false)) return
         val now=android.os.SystemClock.elapsedRealtime()
-        if(last>0 && now-last<60000) return
+        if(last>0 && now-last<3000) return
         last=now
         worker.launch {
             try { sync(c) }

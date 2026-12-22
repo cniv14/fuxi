@@ -24,7 +24,22 @@ internal class PrivateSync(private val context:Context) {
     fun generate()=encode(ByteArray(32).also { SecureRandom().nextBytes(it) })
     val account get()=store.getString("name","").orEmpty()
     val configured get()=store.getBoolean("key",false)
-    fun clear() { check(store.edit().clear().commit()) }
+    private companion object { val networkLock=Any() }
+    private class Conflict:java.io.IOException("其他设备刚更新，请稍后重试")
+    var autoWords:Boolean
+        get()=store.getBoolean("auto_words",false)
+        set(value) { store.edit().putBoolean("auto_words",value).apply() }
+    var autoClip:Boolean
+        get()=configured && store.getBoolean("auto_clip",false)
+        set(value) {
+            store.edit().putBoolean("auto_clip",value).apply()
+            if(!value) LiveSync.reset()
+        }
+    val enabled get()=account.isNotEmpty() && (autoWords || autoClip)
+    var status:String
+        get()=store.getString("status","").orEmpty()
+        set(value) { store.edit().putString("status",value).apply() }
+    fun clear() { LiveSync.reset(); check(store.edit().clear().commit()) }
 
     internal fun vault(alias:String=this.alias):SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -52,12 +67,16 @@ internal class PrivateSync(private val context:Context) {
         require(password!=old?.key) { "登录密码不能使用剪贴板密钥" }
         val a=Account(host,user,password,old?.takeIf { CloudProtocol.syncRoot(it.host)==host && it.user==user }?.key.orEmpty())
         request(a,"account")
+        if(old!=null && (old.user!=user || CloudProtocol.syncRoot(old.host)!=host)) clear()
         save(a)
     }
     fun key(value:String) {
         val a=load()
         require(value!=a.password && value.length==44 && Base64.decode(value,Base64.NO_WRAP).size==32)
             { "密钥应是独立的 32 字节 Base64 随机值" }
+        LiveSync.reset()
+        autoClip=false
+        store.edit().remove("clip_rev").remove("clip_tag").apply()
         save(a.copy(key=value))
     }
     private fun read(stream:InputStream,limit:Int=max):ByteArray=stream.use {
@@ -80,19 +99,20 @@ internal class PrivateSync(private val context:Context) {
             conn.connectTimeout=12000
             conn.readTimeout=45000
             conn.setRequestProperty("Authorization","Basic "+encode((a.user+":"+a.password).toByteArray()))
+            if(revision!=null) conn.setRequestProperty("X-Revision",revision)
             if(body!=null) {
                 require(body.size in 1..max)
                 conn.requestMethod="PUT"
                 conn.doOutput=true
                 conn.setFixedLengthStreamingMode(body.size)
-                if(revision!=null) conn.setRequestProperty("X-Revision",revision)
                 conn.outputStream.use { it.write(body) }
             }
             when(val status=conn.responseCode) {
                 200 -> Unit
                 401 -> error("账号或密码错误")
-                404 -> error("未找到同步接口，请检查 /v1/ 反向代理")
-                409 -> error("其他设备已更新词库，请重新合并")
+                404 -> error(if(slot=="delta") "请先升级 Ubuntu 同步服务 sync.py" else "未找到同步接口，请检查 /v1/ 反向代理")
+                409 -> throw Conflict()
+                422 -> error("词库校验失败，未覆盖云端数据")
                 else -> error("服务器响应 $status")
             }
             return read(conn.inputStream,if(slot=="clip") 65564 else max) to conn.getHeaderField("X-Revision").orEmpty()
@@ -108,12 +128,27 @@ internal class PrivateSync(private val context:Context) {
             error("连接或响应超时，请检查网络及服务器端口 "+(if(conn.url.port<0) 443 else conn.url.port))
         } finally { conn.disconnect() }
     }
-    fun words() {
+    fun words(automatic:Boolean=false)=synchronized(networkLock) {
         val a=load()
-        val (peer,rev)=request(a,"words")
-        require(rev.toLongOrNull()!=null) { "无效的词库版本" }
-        val merged=ProfileSync.exchange(context,peer.takeIf { it.isNotEmpty() })
-        request(a,"words",merged,rev)
+        repeat(3) { attempt ->
+            if(automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized
+            val before=ProfileSync.baseline(context).decodeToString()
+            val (data,rev)=request(a,"delta",revision=SyncDelta.base(before))
+            require(rev.toLongOrNull()!=null) { "无效的词库版本" }
+            val reply=data.decodeToString(throwOnInvalidSequence=true)
+            val peer=SyncDelta.peer(reply)
+            if(automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized
+            val merged=ProfileSync.exchange(context,peer.takeIf { it.isNotEmpty() }?.toByteArray()).decodeToString()
+            val patch=SyncDelta.patch(before,reply,merged)
+            if(patch.isEmpty() || automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized
+            try {
+                request(a,"delta",patch.toByteArray(),rev)
+                return@synchronized
+            } catch(e:Conflict) {
+                if(attempt==2) throw e
+                Thread.sleep(500L*(attempt+1))
+            }
+        }
     }
     fun scheme(uri:Uri,upload:Boolean) {
         val a=load()
@@ -128,19 +163,33 @@ internal class PrivateSync(private val context:Context) {
             requireNotNull(resolver.openOutputStream(uri,"wt")).use { it.write(data) }
         }
     }
-    fun clip(text:String?=null):String {
+    fun clip(text:String?=null,automatic:Boolean=false):String=synchronized(networkLock) {
         val a=load()
         check(a.key.isNotEmpty()) { "请先设置剪贴板专用密钥" }
+        if(automatic && !autoClip) return@synchronized ""
         val secret=SecretKeySpec(Base64.decode(a.key,Base64.NO_WRAP),"AES")
-        if(text!=null) {
-            require(!text.contains(a.key)) { "不能发送剪贴板密钥" }
-            val bytes=text.toByteArray()
-            require(bytes.size in 1..65536) { "剪贴板限 64 KiB 文本" }
-            request(a,"clip",crypt(secret,bytes,true))
-            return ""
+        fun tag(bytes:ByteArray)=encode(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+        val prior=if(automatic) store.getString("clip_rev","0") else "0"
+        val (packet,rev)=request(a,"clip",revision=prior)
+        require(rev.toLongOrNull()!=null) { "无效的剪贴板版本" }
+        val remote=if(packet.isEmpty()) null else try { crypt(secret,packet,false) }
+            catch(e:IllegalStateException) { if(automatic || text==null) throw e else null }
+        val bytes=text?.toByteArray() ?: remote
+        if(bytes==null) {
+            check(automatic) { "暂无云剪贴板" }
+            return@synchronized ""
         }
-        val packet=request(a,"clip").first
-        require(packet.isNotEmpty()) { "暂无云剪贴板" }
-        return crypt(secret,packet,false).decodeToString(throwOnInvalidSequence=true)
+        require(bytes.size in 1..65536) { "剪贴板限 64 KiB 文本" }
+        if(automatic && (!autoClip || account!=a.user+" @ "+a.host)) return@synchronized ""
+        var latest=rev
+        if(text!=null) {
+            require(!text.contains(a.key) && text!=a.password) { "不能发送剪贴板密钥或登录密码" }
+            val equal=remote?.contentEquals(bytes) ?: (packet.isEmpty() && rev==prior && rev!="0" &&
+                tag(bytes)==store.getString("clip_tag",null))
+            if(!equal) latest=request(a,"clip",crypt(secret,bytes,true),rev).second
+        }
+        val result=if(text==null) bytes.decodeToString(throwOnInvalidSequence=true) else ""
+        if(account==a.user+" @ "+a.host) store.edit().putString("clip_rev",latest).putString("clip_tag",tag(bytes)).apply()
+        result
     }
 }

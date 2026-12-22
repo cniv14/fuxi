@@ -1338,7 +1338,26 @@ class ControlCenter : ComponentActivity() {
                 }
             } else {
                 note(cloud.account)
-                note("手动合并词频、自造词、优先级和忘记操作。方案保留最新一份 ZIP，下载后可在输入方案页选择导入。")
+                note("自动同步默认关闭。键盘开关、上屏和复制时检查变化，使用中每 10 秒检查一次。隐私模式暂停。方案 ZIP 仍需手动传输。")
+                fun auto(title:String,enabled:Boolean,set:(Boolean)->Unit) {
+                    put(Switch(this@ControlCenter).apply {
+                        text=title
+                        setTextColor(ink)
+                        textSize=15f
+                        minHeight=dp(48)
+                        isChecked=enabled
+                        setOnCheckedChangeListener { _,value ->
+                            set(value)
+                            if(value) LiveSync.trigger(this@ControlCenter)
+                        }
+                    },2)
+                }
+                auto("自动同步词频、自造词和优先级",cloud.autoWords) { cloud.autoWords=it }
+                if(cloud.configured) {
+                    note("开启后，复制和剪切会将最新文本加密发送到其他设备。接收会更新本机剪贴板。请留意未标记为敏感的私人内容。")
+                    auto("自动同步加密剪贴板",cloud.autoClip) { cloud.autoClip=it }
+                } else note("保存独立密钥后可开启剪贴板自动同步。")
+                if(cloud.enabled) note(cloud.status.ifEmpty { "等待首次同步" })
                 button("合并云端词库",true) { work("正在合并…") { cloud.words() } }
                 line {
                     button("上传方案") { confirm("用所选 ZIP 替换云端方案？") { pick("scheme_send") } }
@@ -1493,7 +1512,15 @@ class ControlCenter : ComponentActivity() {
     private fun samples() {
         card("本机收集") {
             note("三类记录默认关闭，分别设置上限。文件含输入原文，请在分享前检查。不限量会持续占用存储空间。")
-            button("刷新条数") { show() }
+            note("每类默认按 16 MiB 自动清理，超出后保留最近约 90%。按条数和按大小同时设置时，先达到的上限生效。")
+            line {
+                button("刷新用量") { show() }
+                button("清空所有日志",red=true) {
+                    confirm("清除三类本机记录并回收空间？保留已学词频和导出文件。") {
+                        work("正在清理…") { db.clearLogs() }
+                    }
+                }
+            }
         }
         for((kind,title,key) in listOf(Triple("typing","打字日志","typing_log"),
             Triple("trials","选择样本","collect_trials"),Triple("sentences","上屏整句","collect_sentences"))) {
@@ -1504,8 +1531,21 @@ class ControlCenter : ComponentActivity() {
                     else -> "保存上屏整句"
                 },key,false)
                 if(kind=="typing") note("包括时间、方案、编码、候选、输出、耗时、退格与全半角状态。不记录密码、隐私输入、禁止学习的输入框、剪贴板和自定义固定文字。")
-                query(this,{ db.rows("SELECT n,cap FROM sample_limits WHERE kind=?",kind) }) { list ->
-                    val (count,cap)=list.single()
+                query(this,{ db.rows("SELECT n,cap,bytes,mib FROM sample_limits JOIN sample_sizes USING(kind) WHERE kind=?",kind) }) { list ->
+                    val (count,cap,bytes,mib)=list.single()
+                    val usage="%.2f MiB".format(bytes.toLong()/1048576.0)
+                    val mode=if(mib!="0") "超过 $mib MiB 自动清理" else if(cap=="0") "仅手动清理" else "仅按条数清理"
+                    item(mode,"已用 $usage · 点此更改清理方式") {
+                        val sizes=listOf(0,1,5,16,32,64,128,256)
+                        val labels=sizes.map { if(it==0) "仅手动清理（取消条数上限）" else "自动清理 · $it MiB" }
+                        AlertDialog.Builder(this@ControlCenter).setTitle(title)
+                            .setItems(labels.toTypedArray()) { _,index ->
+                                val size=sizes[index]
+                                confirm(if(size==0) "手动清理会持续占用空间，确定取消自动清理？" else "设置为 $size MiB？超出时会立即删除最旧记录。") {
+                                    work("正在调整清理方式…") { db.retention(kind,size) }
+                                }
+                            }.show()
+                    }
                     val limit=cap.toInt()
                     val caption=if(limit==0) "不限量" else "$limit 条"
                     item("收集上限 · $caption","已保存 $count 条 · 点此调整") { changeSampleLimit(kind,title,limit) }

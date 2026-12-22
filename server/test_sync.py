@@ -35,6 +35,27 @@ class SyncTest(unittest.TestCase):
             call("clip",body=packet)
             self.assertEqual(call("clip"),packet)
             self.assertFalse(call("clip",user="bob"))
+            self.assertFalse(call("clip",rev="1"))
+            call("clip",409,packet,user="alice",rev="0")
+            self.assertEqual(call("delta",user="bob",rev="0"),b"0\n")
+            first=b"english\ttest\ttest\t1\t0\t0\t0\t0\t"+b"a"*32+b":1"
+            second=b"pinyin\tni\t"+'你'.encode()+b"\t1\t0\t0\t0\t0\t"+b"b"*32+b":1"
+            one=sync.snapshot([first])
+            base=one.splitlines()[0].decode()
+            call("words",body=one,user="bob",rev="0")
+            self.assertEqual(call("delta",user="bob",rev=base),b"1\n")
+            two=sync.snapshot([first,second])
+            patch=two.splitlines()[0]+b"\n"+second+b"\n"
+            call("delta",422,one.splitlines()[0]+b"\n"+second+b"\n",user="bob",rev="1")
+            call("delta",422,patch+second+b"\n",user="bob",rev="1")
+            call("delta",body=patch,user="bob",rev="1")
+            call("delta",409,patch,user="bob",rev="1")
+            call("delta",body=patch,user="bob",rev="2")
+            self.assertEqual(self.version,"2")
+            self.assertEqual(call("delta",user="bob",rev=base),b"1\n"+sync.snapshot([second]))
+            self.assertEqual(call("delta",user="bob",rev="0"),b"0\n"+two)
+            self.assertEqual(call("words",user="bob"),two)
+            self.assertEqual(call("words"),b"one")
 
 
 if __name__=="__main__":

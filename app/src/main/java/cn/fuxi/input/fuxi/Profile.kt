@@ -95,6 +95,57 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
+    override fun onOpen(db:SQLiteDatabase) {
+        super.onOpen(db)
+        db.beginTransaction()
+        try {
+            db.execSQL("CREATE TABLE IF NOT EXISTS sample_sizes(kind TEXT PRIMARY KEY,bytes INTEGER NOT NULL,mib INTEGER NOT NULL)")
+            db.execSQL("""INSERT OR IGNORE INTO sample_sizes
+                SELECT kind,coalesce((SELECT sum(length(CAST(line AS BLOB))+1) FROM samples WHERE kind=l.kind),0),16
+                FROM sample_limits l WHERE NOT EXISTS(SELECT 1 FROM sample_sizes WHERE kind=l.kind)""")
+            db.execSQL("""CREATE TRIGGER IF NOT EXISTS size_deleted AFTER DELETE ON samples BEGIN
+                UPDATE sample_sizes SET bytes=bytes-length(CAST(OLD.line AS BLOB))-1 WHERE kind=OLD.kind;
+            END""")
+            db.execSQL("""CREATE TRIGGER IF NOT EXISTS size_added AFTER INSERT ON samples BEGIN
+                UPDATE sample_sizes SET bytes=bytes+length(CAST(NEW.line AS BLOB))+1 WHERE kind=NEW.kind;
+            END""")
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    // Account for UTF-8 plus the JSONL newline. Only scan old rows at the limit.
+    private fun trimLog(db:SQLiteDatabase,kind:String) {
+        val excess=android.database.DatabaseUtils.longForQuery(db,
+            "SELECT CASE WHEN mib>0 AND bytes>mib*1048576 THEN bytes-mib*943718 ELSE 0 END FROM sample_sizes WHERE kind=?",arrayOf(kind))
+        if(excess<=0) return
+        var removed=0L
+        var last=0L
+        db.rawQuery("SELECT rowid,length(CAST(line AS BLOB))+1 FROM samples WHERE kind=? ORDER BY rowid",arrayOf(kind)).use {
+            while(removed<excess && it.moveToNext()) {
+                last=it.getLong(0)
+                removed+=it.getLong(1)
+            }
+        }
+        db.delete("samples","kind=? AND rowid<=?",arrayOf(kind,last.toString()))
+    }
+
+    fun retention(kind:String,mib:Int) {
+        require(mib in 0..1024)
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE sample_sizes SET mib=? WHERE kind=?",arrayOf<Any>(mib,kind))
+            if(mib==0) db.execSQL("UPDATE sample_limits SET cap=0 WHERE kind=?",arrayOf(kind))
+            trimLog(db,kind)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun clearLogs() {
+        writableDatabase.delete("samples",null,null)
+        writableDatabase.execSQL("VACUUM")
+    }
+
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
         createPriorities(db)
         if(oldVersion<4) createSampleLimits(db)
@@ -188,11 +239,13 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
                         val obj = JSONObject().put("created_at",stamp).put("context","").put("input",r.code)
                             .put("scheme",r.mode).put("committed",text)
                         if(sentences) db.execSQL("INSERT INTO samples VALUES('sentences',?)",arrayOf(obj.toString()))
+                        if(sentences) trimLog(db,"sentences")
                         if(trials) {
                             val list = JSONArray()
                             r.candidates.forEach { list.put(JSONObject().put("text",it.text).put("code",it.code).put("scheme",it.scheme)) }
                             obj.put("candidates",list).put("chosen",r.candidates.indexOf(r.parts.last()))
                             db.execSQL("INSERT INTO samples VALUES('trials',?)",arrayOf(obj.toString()))
+                            trimLog(db,"trials")
                         }
                     }
                     db.setTransactionSuccessful()
@@ -227,6 +280,7 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
                 db.beginTransaction()
                 try {
                     db.execSQL("INSERT INTO samples VALUES('typing',?)",arrayOf(entry.line()))
+                    trimLog(db,"typing")
                     db.setTransactionSuccessful()
                 } finally { db.endTransaction() }
             } catch (_:android.database.SQLException) { /* Continue typing if storage is full. */ }

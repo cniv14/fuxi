@@ -842,6 +842,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         ime.serviceScope.launch {
             try {
                 withContext(profile.io) { profile.adjust(target,action) }
+                if(PrivateSync(ime).autoWords) LiveSync.trigger(ime)
                 if(ticket!=serial) return@launch
                 val msg=if(action==WordAction.Forget) "已清除词频和偏好，内置词仍可出现" else "已"+action.title+"候选"
                 Toast.makeText(ime,msg,Toast.LENGTH_SHORT).show()
@@ -938,6 +939,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun record(parts:List<Segment>) {
         if(personal) profile.record(prefs,Record(System.currentTimeMillis(),elapsed,selection.namespace(prefs),
             parts.joinToString("") { it.code },parts,original,edits,prior,prefs.number("english_case",4),englishRun))
+        if(personal && prefs.flag("learn") && PrivateSync(ime).autoWords) LiveSync.trigger(ime)
         prior=if(personal && prefs.flag("learn") && parts.isNotEmpty())
             (prior+parts).takeLastWhile { it.canJoin() }.takeLast(3) else emptyList()
         previous=SystemClock.elapsedRealtime()

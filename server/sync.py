@@ -47,6 +47,99 @@ def authenticate(db, header):
     return name if row and hmac.compare_digest(row[1], digest) else None
 
 
+# The clients already have a validated FXSYNC1 snapshot. Its header identifies
+# the common base, even after restoring a backup or switching sync folders.
+def checksum(body):
+    value = 14695981039346656037
+    for b in body:
+        value = ((value ^ b) * 1099511628211) & 0xffffffffffffffff
+    return b"FXSYNC1 " + str(value).encode()
+
+
+def rows(body):
+    result = {}
+    for line in body.split(b"\n"):
+        if not line:
+            continue
+        fields = line.split(b"\t")
+        key = tuple(fields[:3])
+        if (len(fields) < 8 or len(line) > 4096 or key in result or len(result) >= 200000 or
+                fields[0] not in (b"pinyin", b"english", b"wubi86") or
+                not re.fullmatch(rb"[a-zA-Z0-9`]{1,64}", fields[1]) or
+                not 1 <= len(fields[2]) <= 256 or re.search(rb"[\x00-\x1f\x7f]",fields[2])):
+            raise ValueError
+        fields[2].decode()
+        count, custom, level = map(int, fields[3:6])
+        if not (0 <= count <= 10**9 and custom in (0,1) and (count or not custom)
+                and (-9 <= level <= 9 or level == 100) and (not level or fields[7]!=b"0")):
+            raise ValueError
+        if not all(re.fullmatch(rb"0|[0-9]{13}[a-f0-9]{32}",v) for v in fields[6:8]):
+            raise ValueError
+        counters = fields[8:]
+        if (len(counters)>64 or len({v[:32] for v in counters}) != len(counters)
+                or any(not re.fullmatch(rb"[a-f0-9]{32}:[1-9][0-9]{0,9}",v) for v in counters)
+                or sum(int(v[33:]) for v in counters)!=count):
+            raise ValueError
+        result[key] = line
+    return result
+
+
+def snapshot(lines):
+    body = b"".join(line+b"\n" for line in lines)
+    return checksum(body)+b"\n"+body
+
+
+def delta(db,user,method,base,data,reply):
+    db.execute("CREATE TABLE IF NOT EXISTS versions(owner TEXT, rev INTEGER, header TEXT, PRIMARY KEY(owner,rev))")
+    db.execute("CREATE TABLE IF NOT EXISTS changes(owner TEXT, k BLOB, rev INTEGER, line BLOB, PRIMARY KEY(owner,k))")
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT rev FROM objects WHERE owner=? AND slot='words'",(user,)).fetchone()
+    rev = row[0] if row else 0
+    if row and method=="GET" and db.execute(
+            "SELECT 1 FROM versions WHERE owner=? AND rev=? AND header=?",(user,rev,base)).fetchone():
+        return reply(200,b"1\n",rev)
+    old = db.execute("SELECT data FROM objects WHERE owner=? AND slot='words'",(user,)).fetchone()[0] if row else b""
+    header,_,body = old.partition(b"\n")
+    # An older client may have replaced the full snapshot since the last delta.
+    if row and not db.execute("SELECT 1 FROM versions WHERE owner=? AND rev=?",(user,rev)).fetchone():
+        if header!=checksum(body):
+            return reply(422)
+        parsed=rows(body)
+        db.execute("DELETE FROM versions WHERE owner=?",(user,))
+        db.execute("DELETE FROM changes WHERE owner=?",(user,))
+        db.executemany("INSERT INTO changes VALUES(?,?,?,?)",((user,b"\t".join(k),rev,v) for k,v in parsed.items()))
+        db.execute("INSERT INTO versions VALUES(?,?,?)",(user,rev,header.decode()))
+    if method=="GET":
+        match=db.execute("SELECT max(rev) FROM versions WHERE owner=? AND header=?",(user,base)).fetchone()[0]
+        if match is None:
+            return reply(200,b"0\n"+old,rev)
+        diff=db.execute("SELECT line FROM changes WHERE owner=? AND rev>? ORDER BY k",(user,match))
+        return reply(200,b"1\n"+(snapshot(v[0] for v in diff) if match<rev else b""),rev)
+    if base!=str(rev):
+        return reply(409)
+    expected,_,patch=data.partition(b"\n")
+    updates=rows(patch)
+    merged=rows(body)
+    merged.update(updates)
+    if len(merged)>200000:
+        return reply(413)
+    packet=snapshot(merged[k] for k in sorted(merged))
+    if len(packet)>LIMIT:
+        return reply(413)
+    if packet.partition(b"\n")[0]!=expected:
+        return reply(422)
+    if packet==old:
+        return reply(200,rev=rev)
+    rev+=1
+    db.executemany("INSERT OR REPLACE INTO changes VALUES(?,?,?,?)",
+                   ((user,b"\t".join(k),rev,v) for k,v in updates.items()))
+    db.execute("INSERT OR REPLACE INTO objects VALUES(?,'words',?,?)",(user,rev,packet))
+    db.execute("INSERT INTO versions VALUES(?,?,?)",(user,rev,expected.decode()))
+    db.execute("DELETE FROM versions WHERE owner=? AND rev<=?",(user,rev-256))
+    db.commit()
+    return reply(200,rev=rev)
+
+
 def application(env, start):
     def reply(status, data=b"", rev=0):
         start(f"{status} {HTTPStatus(status).phrase}", [
@@ -54,7 +147,7 @@ def application(env, start):
             ("Content-Length", str(len(data))), ("X-Revision", str(rev))])
         return [data]
 
-    match = re.fullmatch(r"/v1/(account|words|scheme|clip)", env["PATH_INFO"])
+    match = re.fullmatch(r"/v1/(account|words|scheme|clip|delta)", env["PATH_INFO"])
     if not match:
         return reply(404)
     slot = match[1]
@@ -63,9 +156,18 @@ def application(env, start):
         if not user:
             return reply(401)
         method = env["REQUEST_METHOD"]
+        version=env.get("HTTP_X_REVISION")
+        if method=="GET" and slot=="delta":
+            try:
+                return delta(db,user,method,version,None,reply)
+            except ValueError:
+                db.rollback()
+                return reply(422)
         if method == "GET":
             row = db.execute("SELECT data,rev FROM objects WHERE owner=? AND slot=?",
                              (user, slot)).fetchone()
+            if row and slot=="clip" and version==str(row[1]):
+                return reply(200,rev=row[1])
             return reply(200, *row) if row else reply(200)
         if method != "PUT" or slot == "account":
             return reply(405)
@@ -78,11 +180,17 @@ def application(env, start):
         data = env["wsgi.input"].read(size)
         if len(data) != size or (slot == "scheme" and not data.startswith(b"PK\x03\x04")):
             return reply(400)
+        if slot=="delta":
+            try:
+                return delta(db,user,method,version,data,reply)
+            except ValueError:
+                db.rollback()
+                return reply(422)
         # No decryption, archive extraction or interpretation of client files.
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT rev FROM objects WHERE owner=? AND slot=?", (user, slot)).fetchone()
         rev = row[0] if row else 0
-        if slot == "words" and env.get("HTTP_X_REVISION") != str(rev):
+        if (slot=="words" or slot=="clip" and version is not None) and version!=str(rev):
             return reply(409)
         db.execute("INSERT OR REPLACE INTO objects VALUES (?,?,?,?)", (user, slot, rev+1, data))
         db.commit()
