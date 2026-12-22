@@ -23,6 +23,23 @@ curl --fail --user myuser https://sync.example.com/v1/account
 
 最后一条也要使用实际域名。出现密码提示时输入登录密码，成功会返回 HTTP 200 和空响应体。用 `sudo systemctl status fuxi` 检查服务。更新代码后执行 `sudo systemctl restart fuxi`。账号只在服务器本机创建，再次运行同名账号命令可重置登录密码并保留数据。用户名限 1 至 64 个英文字母、数字、点、下划线和短横线。使用独立的强密码，至少 12 字节。登录使用 HTTPS Basic，服务端仅存储加盐 scrypt 密码摘要。不要直接对外暴露 8787 端口，也不要记录 Authorization 请求头或请求正文。
 
+## 使用自定义 HTTPS 端口
+
+客户端的「私有云同步」填写服务器根地址，例如 `https://sync.example.com:8788` 或 `https://192.0.2.41:8788`。示例地址需替换成真实域名或完整 IP，不要填写星号、账号、路径或 `/v1/account`。如果使用域名证书，请使用证书对应的域名。直接使用 IP 时，受信任证书的 SAN 必须包含该 IP 的 iPAddress 项。
+
+示例 Nginx 默认监听 443。要使用 8788，在同一 server 块内把 `listen 443 ssl;` 改为 `listen 8788 ssl;`。如果需要同时支持两个端口，就保留原行并增加一行。将 `server_name` 和证书路径改为部署的实际值。运行 `sudo nginx -t && sudo systemctl reload nginx` 并确保系统防火墙和云安全组允许客户端访问 TCP 8788。后端仍仅监听 127.0.0.1:8787。
+
+在能访问该服务器的设备上测试，以下命令不发送密码。
+
+```bash
+curl -i https://sync.example.com:8788/v1/account
+```
+
+- 返回 401 表示已到达需要登录的接口。登录时仍报 401 请检查账号密码。
+- 返回 404 请检查反向代理是否保留完整的 `/v1/` 路径，502 请检查 fuxi 服务。
+- 拒绝连接或超时请检查 HTTPS 监听、防火墙和安全组。
+- 证书错误请核对证书有效期、完整信任链和访问地址。不要跳过证书验证。
+
 ## 双端使用
 
 1. Android 打开「首页 → 私有云同步」，Windows 打开「配置中心 → 双端同步」。输入相同的 HTTPS 根地址、账号和密码并登录。

@@ -13,6 +13,32 @@ internal val providers=listOf(
 )
 
 internal object CloudProtocol {
+    // Copying from chat can append a zero-width space after the port.
+    // Only normalize the address; never change account credentials.
+    fun syncRoot(input:String):String {
+        val clean=buildString {
+            for(c in input) when(c) {
+                in "\u200b\u200c\u200d\u2060\ufeff" -> Unit
+                '。' -> append('.')
+                in '！'..'～' -> append(c-0xfee0)
+                else -> append(c)
+            }
+        }.trim()
+        require('*' !in clean) { "请输入完整 IP 地址或域名，不能含星号" }
+        val message="请填写 HTTPS 根地址，例如 https://192.0.2.41:8788"
+        require(clean.matches(Regex("""(?i:https)://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?/?"""))) { message }
+        val uri=try { URI(clean) } catch(_:java.net.URISyntaxException) { error(message) }
+        val host=requireNotNull(uri.host) { message }
+        require(uri.port==-1 || uri.port in 1..65535) { "端口范围为 1–65535" }
+        if(host.all { it.isDigit() || it=='.' }) {
+            val parts=host.split('.')
+            require(parts.size==4 && parts.all { it.toIntOrNull()?.let { n -> n in 0..255 && n.toString()==it }==true }) {
+                "请填写完整的四段 IPv4 地址"
+            }
+        }
+        val port=if(uri.port==-1 || uri.port==443) "" else ":"+uri.port
+        return "https://"+host.lowercase()+port
+    }
     fun endpoint(value:String):String {
         val uri=URI(value.trim())
         require(uri.scheme=="https" && uri.host!=null && uri.userInfo==null &&

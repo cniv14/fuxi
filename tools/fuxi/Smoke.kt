@@ -6,6 +6,15 @@ import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
 fun main(args: Array<String>) = runBlocking {
+    val rootAddress="https://192.0.2.41:8788"
+    check(CloudProtocol.syncRoot(rootAddress+"\u200b")==rootAddress)
+    check(CloudProtocol.syncRoot(" ＨＴＴＰＳ：／／１９２。０。２。４１：８７８８／\ufeff")==rootAddress)
+    check(CloudProtocol.syncRoot("HTTPS://EXAMPLE.com:443/")=="https://example.com")
+    check(CloudProtocol.syncRoot("https://[2001:db8::7]:8788/")=="https://[2001:db8::7]:8788")
+    for(bad in listOf("http://example.com","https://192.0.＊＊.41:8788",rootAddress+"/path",rootAddress+"0",
+        "https://example.com:0","https://example.com:","https://user@host","https://example.com?x=1","https://127.1"))
+        check(runCatching { CloudProtocol.syncRoot(bad) }.isFailure)
+    println("Private sync HTTPS, IPv4, IPv6, ports, pasted invisible characters and invalid roots OK")
     run {
         val tree=File(args.first(),"portable").apply { mkdirs() }
         val source=File(tree,"source").apply { mkdirs() }

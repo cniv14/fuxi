@@ -1284,6 +1284,9 @@ class ControlCenter : ComponentActivity() {
         }
     }
 
+    private var syncAddress=""
+    private var syncUser=""
+    private var syncProblem=""
     private fun syncSettings() {
         body.line(0) {
             put(chip(" ‹ 返回 ") { back() })
@@ -1305,14 +1308,33 @@ class ControlCenter : ComponentActivity() {
             if(p.flag("private",false)) note("隐私模式下暂停同步")
             else if(cloud.account.isEmpty()) {
                 note("使用自己的 Ubuntu 服务器。词库与方案在服务器可读，剪贴板使用独立密钥端到端加密。")
-                val url=field("https://sync.example.com")
-                val user=field("用户名")
+                note("支持 HTTPS 域名或 IP 加端口。证书必须匹配所填地址，不用添加 /v1/。")
+                val url=field("https://192.0.2.41:8788").apply { setText(syncAddress) }
+                val user=field("用户名").apply { setText(syncUser) }
                 val password=field("登录密码",true)
+                if(syncProblem.isNotEmpty()) put(label(syncProblem,14,danger),8)
                 button("登录",true) {
-                    val host=url.text.toString()
+                    val host=runCatching { CloudProtocol.syncRoot(url.text.toString()) }.getOrElse {
+                        url.error=it.message
+                        url.requestFocus()
+                        return@button
+                    }
+                    url.setText(host)
                     val name=user.text.toString().trim()
                     val pass=password.text.toString()
-                    work("正在登录…") { cloud.login(host,name,pass) }
+                    syncAddress=host
+                    syncUser=name
+                    work("正在登录…") {
+                        try {
+                            cloud.login(host,name,pass)
+                            syncProblem=""
+                            syncAddress=""
+                            syncUser=""
+                        } catch(e:Exception) {
+                            syncProblem=e.message ?: "登录失败"
+                            throw e
+                        }
+                    }
                 }
             } else {
                 note(cloud.account)

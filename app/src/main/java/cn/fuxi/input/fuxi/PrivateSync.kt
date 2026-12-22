@@ -46,14 +46,11 @@ internal class PrivateSync(private val context:Context) {
         return Account(j.getString(0),j.getString(1),j.getString(2),j.getString(3))
     }
     fun login(address:String,user:String,password:String) {
-        val u=java.net.URI(address.trim())
-        require(u.scheme=="https" && u.host!=null && u.userInfo==null && u.rawPath in listOf("","/") &&
-            u.query==null && u.fragment==null && user.matches(Regex("[a-zA-Z0-9_.-]{1,64}")) && password.isNotBlank())
-            { "请填写 HTTPS 站点根地址、用户名和密码" }
-        val host="https://"+u.rawAuthority
+        val host=CloudProtocol.syncRoot(address)
+        require(user.matches(Regex("[a-zA-Z0-9_.-]{1,64}")) && password.isNotBlank()) { "请检查用户名和密码" }
         val old=if(account.isEmpty()) null else load()
         require(password!=old?.key) { "登录密码不能使用剪贴板密钥" }
-        val a=Account(host,user,password,old?.takeIf { it.host==host && it.user==user }?.key.orEmpty())
+        val a=Account(host,user,password,old?.takeIf { CloudProtocol.syncRoot(it.host)==host && it.user==user }?.key.orEmpty())
         request(a,"account")
         save(a)
     }
@@ -94,10 +91,21 @@ internal class PrivateSync(private val context:Context) {
             when(val status=conn.responseCode) {
                 200 -> Unit
                 401 -> error("账号或密码错误")
+                404 -> error("未找到同步接口，请检查 /v1/ 反向代理")
                 409 -> error("其他设备已更新词库，请重新合并")
                 else -> error("服务器响应 $status")
             }
             return read(conn.inputStream,if(slot=="clip") 65564 else max) to conn.getHeaderField("X-Revision").orEmpty()
+        } catch(_:javax.net.ssl.SSLPeerUnverifiedException) {
+            error("证书与地址不匹配，请使用证书包含的 IP 或域名")
+        } catch(_:javax.net.ssl.SSLException) {
+            error("HTTPS 验证失败，请检查证书信任、有效期及端口是否启用 TLS")
+        } catch(_:java.net.UnknownHostException) {
+            error("无法解析域名，请检查服务器地址")
+        } catch(_:java.net.ConnectException) {
+            error("连接失败，请检查端口 "+(if(conn.url.port<0) 443 else conn.url.port)+" 的 HTTPS 监听及防火墙")
+        } catch(_:java.net.SocketTimeoutException) {
+            error("连接或响应超时，请检查网络及服务器端口 "+(if(conn.url.port<0) 443 else conn.url.port))
         } finally { conn.disconnect() }
     }
     fun words() {
