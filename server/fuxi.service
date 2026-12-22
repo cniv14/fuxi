@@ -1,0 +1,19 @@
+[Unit]
+Description=Fuxi private sync
+After=network.target
+
+[Service]
+User=fuxi
+WorkingDirectory=/opt/fuxi
+StateDirectory=fuxi
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/gunicorn --workers 2 --timeout 60 --bind 127.0.0.1:8787 sync:application
+Restart=on-failure
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

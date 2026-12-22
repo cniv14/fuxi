@@ -414,6 +414,7 @@ class ControlCenter : ComponentActivity() {
         else -> "正在导出…"
     },kind!="import") {
         when(kind) {
+            "scheme_send","scheme_get" -> PrivateSync(this).scheme(uri,kind=="scheme_send")
             "sync_dir" -> ProfileSync.connect(this,uri)
             "sync_in","sync_out" -> ProfileSync.transfer(this,uri,kind=="sync_out")
             "theme_in" -> {
@@ -537,7 +538,7 @@ class ControlCenter : ComponentActivity() {
                     slider("启动距离（按键宽高 %）","glide_distance",80,250,135)
                     note("默认滑出约 1.35 个键位。容易误触时可调高，想更快启动可调低。")
                 }
-                note("在全键盘连划至少三个字母键后松手。短滑左侧输入英文小写，右侧输入大写。长按仍可打开轮盘。")
+                note("在全键盘连划至少三个字母键后松手。短滑左侧以小写、右侧以大写进入英语候选，后续轻点继续拼词。长按仍可打开轮盘。")
                 toggle("邻键纠错候选","adjacent_keys",true,true)
                 if(p.flag("adjacent_keys",true)) slider("最多显示几条纠错候选","adjacent_limit",1,8,4)
                 note("按当前布局尝试相邻字母，标有 ≈ 的备选需手动点选。纯血 Rime 使用方案自己的候选。")
@@ -1171,7 +1172,7 @@ class ControlCenter : ComponentActivity() {
                     },8)
                 }
                 card("制作预设") {
-                    note("长按全键盘的 123 临时切到九宫格。要常用，选「预设 → 九宫格字母」并保存。输入 64426 试打「你好」，按键面标记四向滑动可直输英文。")
+                    note("长按全键盘的 123 临时切到九宫格。要常用，选「预设 → 九宫格字母」并保存。输入 64426 试打「你好」，按大写字母方向滑动可指定单个编码。长按编码或候选栏的 × 可修改拼音。")
                     note("选中按键后可拖动、复制或修改功能。向下滚动可调整键宽、行高和留白。")
                     note("点「＋ 页面」新建页面并分配 ID，再绑定到按键或工具栏。点「预设」保存所有页面和背景图。载入后可继续编辑，点右上角「保存」应用到键盘。")
                     button("打开自定义键盘",true) { openEditor() }
@@ -1202,6 +1203,77 @@ class ControlCenter : ComponentActivity() {
             line {
                 button("模型推理") { go(6) }
                 button("数据导出") { go(5) }
+            }
+        }
+        card("私有云同步") {
+            val cloud=PrivateSync(this@ControlCenter)
+            fun field(title:String,secret:Boolean=false)=EditText(this@ControlCenter).apply {
+                hint=title
+                setSingleLine()
+                textSize=14f
+                isSaveEnabled=false
+                imeOptions=imeOptions or 0x1000000
+                inputType=android.text.InputType.TYPE_CLASS_TEXT or if(secret)
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_URI
+                if(android.os.Build.VERSION.SDK_INT>=26) importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+                put(this)
+            }
+            if(p.flag("private",false)) note("隐私模式下暂停同步")
+            else if(cloud.account.isEmpty()) {
+                note("使用自己的 Ubuntu 服务器。词库与方案在服务器可读，剪贴板使用独立密钥端到端加密。")
+                val url=field("https://sync.example.com")
+                val user=field("用户名")
+                val password=field("登录密码",true)
+                button("登录",true) {
+                    val host=url.text.toString()
+                    val name=user.text.toString().trim()
+                    val pass=password.text.toString()
+                    work("正在登录…") { cloud.login(host,name,pass) }
+                }
+            } else {
+                note(cloud.account)
+                note("手动合并词频、自造词、优先级和忘记操作。方案保留最新一份 ZIP，下载后可在输入方案页选择导入。")
+                button("合并云端词库",true) { work("正在合并…") { cloud.words() } }
+                line {
+                    button("上传方案") { confirm("用所选 ZIP 替换云端方案？") { pick("scheme_send") } }
+                    button("下载方案") { pick("scheme_get","Fuxi-Rime.zip") }
+                }
+                note("剪贴板仅收发当前文本，限 64 KiB。两端分别填入同一密钥，本机用 Android Keystore 加密保存。密钥丢失无法恢复。")
+                val key=field(if(cloud.configured) "已保存 · 输入新密钥可替换" else "独立密钥 · 32 字节 Base64",true)
+                line {
+                    button("生成密钥") {
+                        val value=cloud.generate()
+                        key.setText(value)
+                        val dialog=AlertDialog.Builder(this@ControlCenter).setTitle("离线备份后点保存密钥")
+                            .setMessage(value).setPositiveButton("知道了",null).create()
+                        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                        dialog.show()
+                    }
+                    button("保存密钥") {
+                        val value=key.text.toString().trim()
+                        confirm("已备份密钥？更换后旧密文仍需要原密钥。") { work("正在保存…") { cloud.key(value) } }
+                    }
+                }
+                val clipboard=getSystemService(android.content.ClipboardManager::class.java)!!
+                if(cloud.configured) line {
+                    button("发送文本") {
+                        confirm("加密发送系统剪贴板当前文本？") {
+                            val value=clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                            work("正在加密发送…") { cloud.clip(value) }
+                        }
+                    }
+                    button("接收文本") {
+                        work("正在接收…") {
+                            val text=cloud.clip()
+                            withContext(Dispatchers.Main) {
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("伏羲",text))
+                            }
+                        }
+                    }
+                }
+                button("退出并清除本机密钥",red=true) {
+                    confirm("确认已备份独立密钥？") { work("正在退出…") { cloud.clear() } }
+                }
             }
         }
         card("双端同步") {

@@ -21,6 +21,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     var nativeFrame:LiveFrame?=null
     var canForget=false
     var onNativePage:(Boolean)->Unit={}
+    var onEditCode:(Int)->Unit={}
     var onCaret:(Int)->Unit={}
     private var lastSelected=-1
     private var lastLabels=emptyList<String>()
@@ -221,6 +222,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             return
         }
         tap { edit(index) }
+        if(interactive) setOnLongClickListener { onEditCode(index); true }
         if(!interactive || p.pure || !p.flag("code_swipe")) return
         var x=0f
         var y=0f
@@ -379,6 +381,8 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             upper.reveal(if(follow) line.childCount-1 else at,follow)
         }
         close.tap(cancel)
+        if(interactive && nativeFrame==null) close.setOnLongClickListener { onEditCode(parts.size); true }
+        else close.setOnLongClickListener(null)
         val words=candidateWords(single,fixed,result)
         val visible=words
         val tip=when {

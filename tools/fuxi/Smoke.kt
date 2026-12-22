@@ -6,6 +6,20 @@ import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
 fun main(args: Array<String>) = runBlocking {
+    val packet=("00".repeat(12)+"cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
+        .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    val zeroKey=javax.crypto.spec.SecretKeySpec(ByteArray(32),"AES")
+    check(SyncCipher.crypt(zeroKey,packet,false).contentEquals(ByteArray(16)))
+    val sampleText="伏羲 · 🐧".toByteArray()
+    val encrypted=SyncCipher.crypt(zeroKey,sampleText,true)
+    check(!encrypted.contentEquals(SyncCipher.crypt(zeroKey,sampleText,true)))
+    check(SyncCipher.crypt(zeroKey,encrypted,false).contentEquals(sampleText))
+    encrypted[15]=(encrypted[15]+1).toByte()
+    check(runCatching { SyncCipher.crypt(zeroKey,encrypted,false) }.isFailure)
+    println("Clipboard AES-GCM interop vector, nonce rotation and integrity OK")
+    check(CodeDraft("nihao",2).erase().insert("i").move(10)==CodeDraft("nihao",5))
+    val en=englishChoices("Fu",listOf("FuXi","FuXi","符"),listOf("future","other"),Priorities(emptyMap()))
+    check(en.words.map { it.text }==listOf("Fu","FuXi","Future") && en.words.all { it.scheme=="english" })
     val history=SettingsHistory(-1)
     history.open(3,840)
     history.open(5,153)

@@ -61,3 +61,20 @@ internal fun personalize(code:String,base:Choices,learned:List<Learned>,spans:Li
     }
     return base.copy(sentence=sentence,words=(sentence.take(1)+whole.map { it.part }+base.words).distinctBy { it.text to it.code })
 }
+
+// Keep the typed prefix verbatim, including mixed case, even in full-width mode.
+internal fun englishChoices(code:String, learned:List<String>, dictionary:List<String>, priorities:Priorities):Choices {
+    val typed=Segment(code,code,"english")
+    val matches=(learned.asSequence()+dictionary.asSequence())
+        .filter { it.length in code.length+1..48 && it.startsWith(code,true) && it.all { c -> c in 'a'..'z' || c in 'A'..'Z' } }
+        .map { code+it.drop(code.length) }.distinct().take(24)
+        .map { Segment(it,it,"english") }.toList()
+    return Choices(listOf(typed),listOf(typed)+priorities.order(matches))
+}
+
+internal data class CodeDraft(val value:String,val caret:Int) {
+    fun move(delta:Int)=copy(caret=(caret+delta).coerceIn(0,value.length))
+    fun insert(text:String)=if(value.length+text.length>48) this else
+        CodeDraft(value.substring(0,caret)+text+value.substring(caret),caret+text.length)
+    fun erase()=if(caret==0) this else CodeDraft(value.removeRange(caret-1,caret),caret-1)
+}

@@ -1,0 +1,36 @@
+# 伏羲私有云
+
+Ubuntu 24.04 上用 Gunicorn、Nginx 和 SQLite 运行。准备一个指向本机的域名及受信任的 TLS 证书，仅向外开放 HTTPS。默认配置使用已有的 Let's Encrypt 证书，部署前把示例域名和证书路径换成自己的。
+
+在仓库根目录执行以下命令。首次部署建立独立系统用户，升级时跳过已完成的用户创建和账号初始化。
+
+```bash
+sudo apt update
+sudo apt install nginx gunicorn python3
+sudo useradd --system --home-dir /var/lib/fuxi --shell /usr/sbin/nologin fuxi
+sudo install -d -m 755 /opt/fuxi
+sudo install -d -m 700 -o fuxi -g fuxi /var/lib/fuxi
+sudo install -m 644 server/sync.py /opt/fuxi/
+sudo install -m 644 server/fuxi.service /etc/systemd/system/
+sudo -u fuxi python3 /opt/fuxi/sync.py myuser
+sudo systemctl daemon-reload
+sudo systemctl enable --now fuxi.service
+sudo install -m 644 server/nginx.conf /etc/nginx/conf.d/fuxi.conf
+sudoedit /etc/nginx/conf.d/fuxi.conf
+sudo nginx -t && sudo systemctl reload nginx
+curl --fail --user myuser https://sync.example.com/v1/account
+```
+
+最后一条也要使用实际域名。出现密码提示时输入登录密码，成功会返回 HTTP 200 和空响应体。用 `sudo systemctl status fuxi` 检查服务。更新代码后执行 `sudo systemctl restart fuxi`。账号只在服务器本机创建，再次运行同名账号命令可重置登录密码并保留数据。用户名限 1 至 64 个英文字母、数字、点、下划线和短横线。使用独立的强密码，至少 12 字节。登录使用 HTTPS Basic，服务端仅存储加盐 scrypt 密码摘要。不要直接对外暴露 8787 端口，也不要记录 Authorization 请求头或请求正文。
+
+## 双端使用
+
+1. Android 打开「词频与学习 → 私有云同步」，Windows 打开「配置中心 → 双端同步」。输入相同的 HTTPS 根地址、账号和密码并登录。
+2. 在一端点「合并云端词库」，再到另一端合并。支持全拼、五笔 86 和英语的个人词条、词频与偏好。重复合并不会重复计数。如提示其他设备已更新，请再合并一次。不同账号仍会使用同一台机器上的本地词库，只连接本人的账号。
+3. 方案传输使用每账号一个 ZIP 槽位，最多 32 MiB。用「上传方案」选择导出的 Rime ZIP，另一端点「下载方案」保存。上传会覆盖前一份。只导入来源可信的方案。Windows 端提供 ZIP 文件交换，未增加任意 Rime 方案的安装支持。
+4. 在任一端生成独立的 32 字节随机密钥，离线备份，点「保存密钥」。另一端手动输入相同的 Base64 字符串并保存。不要把它用作登录密码，也不要通过云剪贴板传送。Android 通过 Keystore、Windows 通过当前用户 DPAPI 保护本机保存的凭据和密钥，重启后保留。退出、卸载或清除数据前先备份，服务端无法找回。
+5. 点「发送文本」发送当前系统剪贴板，另一端点「接收文本」写入系统剪贴板。一次最多 64 KiB UTF-8，只保留最近一次发送的密文。接收会替换当前系统剪贴板，系统或本机历史仍可能保留明文。避免发送密码等敏感信息。更换密钥后两端都要重新配置并发送新文本。
+
+服务器能读取词库和方案，能看到剪贴板密文长度及访问时间。剪贴板数据采用 AES-256-GCM，依次存放随机 12 字节 IV、密文和 16 字节认证标签。服务端没有解密密钥。密文认证可检测内容损坏，不能阻止服务器回放旧密文。数据库位于 `/var/lib/fuxi/cloud.sqlite`，请限制访问并妥善保护备份。
+
+用 `python3 -B server/test_sync.py` 在临时数据库运行协议测试。

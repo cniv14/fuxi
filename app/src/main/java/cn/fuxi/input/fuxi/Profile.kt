@@ -12,7 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class Record(val time: Long, val elapsed: Long, val mode: String, val code: String,
-    val parts: List<Segment>, val candidates: List<Segment>, val edits: Int,val prior:List<Segment>,val englishCase:Int) {
+    val parts: List<Segment>, val candidates: List<Segment>, val edits: Int,val prior:List<Segment>,val englishCase:Int,val englishEntry:Boolean=false) {
     val text get() = parts.joinToString("") { it.text }
 }
 
@@ -177,10 +177,10 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
                             val bucket=if(s.scheme=="english") "english-"+r.englishCase else s.scheme
                             db.execSQL("INSERT OR IGNORE INTO words VALUES(?,?,?,?,?,0)",
                                 arrayOf<Any>(bucket,s.code,s.text,s.scheme,custom))
-                            db.execSQL("UPDATE words SET n=n+1 WHERE mode=? AND code=? AND word=?",
-                                arrayOf(bucket,s.code,s.text))
+                            db.execSQL("UPDATE words SET n=n+1,custom=max(custom,?) WHERE mode=? AND code=? AND word=?",
+                                arrayOf<Any>(custom,bucket,s.code,s.text))
                         }
-                        r.parts.filter { it.scheme !in setOf("raw","literal","bundle","path","whole","cloud") }.forEach { add(it,0) }
+                        r.parts.filter { it.scheme !in setOf("raw","literal","bundle","path","whole","cloud") }.forEach { add(it,if(r.englishEntry && it.scheme=="english" && it.text.length>1) 1 else 0) }
                         phraseSpans(r.prior+r.parts,r.prior.size).forEach { add(it.segment,1) }
                     }
                     if (text.isNotEmpty() && (trials || sentences) && r.parts.none { it.scheme=="raw" }) {

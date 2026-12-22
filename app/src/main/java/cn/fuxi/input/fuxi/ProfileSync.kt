@@ -34,7 +34,7 @@ internal object ProfileSync {
         return bytes.toByteArray()
     }
 
-    private fun exchange(c:Context,peer:ByteArray?):ByteArray {
+    @Synchronized fun exchange(c:Context,peer:ByteArray?):ByteArray {
         native
         if(peer!=null) {
             require(peer.size>=10) { "同步文件为空" }
