@@ -9,6 +9,26 @@ internal const val MAX_CLIP_BYTES=64*1024
 
 internal fun String.fitsClipboard()=length<=MAX_CLIP_BYTES && toByteArray().size<=MAX_CLIP_BYTES
 
+// Selection belongs to one panel session; never persist the collected text.
+internal class ClipSelection {
+    private val values=linkedSetOf<String>()
+    private val separators=listOf("\n"," ","")
+    private var separator=0
+    val size get()=values.size
+    val label get()=listOf("换行","空格","连写")[separator]
+    fun next() { separator=(separator+1)%separators.size }
+    fun position(text:String)=values.indexOf(text)+1
+    fun clear() { values.clear() }
+    fun toggle(text:String):Boolean {
+        if(values.remove(text)) return true
+        if(text.isBlank() || values.size>=50 || !text.fitsClipboard()) return false
+        values.add(text)
+        if(!joined().fitsClipboard()) { values.remove(text); return false }
+        return true
+    }
+    fun joined()=values.joinToString(separators[separator])
+}
+
 internal enum class ClipUpdate { Keep, Publish, Clear }
 
 // Never clear a newer clip from another app. A matching mirror must not trigger another copy.

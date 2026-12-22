@@ -302,6 +302,55 @@ class ControlCenter : ComponentActivity() {
         }
         restorePosition()
     }
+    private fun findSetting() {
+        val pages=titles.indices.map { i -> Triple(titles[i],notes[i],i) }+listOf(
+            Triple("候选设置","轮盘 滑行 纠错 分词 手势 飞字 动效 单双列 编码",13),
+            Triple("字体与布局","滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",1),
+            Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP",2),
+            Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",-2),
+            Triple("剪贴板与常用语","剪切板 复制 粘贴 置顶 历史",15),
+            Triple("私有云同步","服务器 登录 密钥 连接检测 账号 密码 同步词库",16),
+            Triple("外部数据目录","备份 迁移 恢复",17),
+            Triple("云端候选","API 大模型 千问 DeepSeek",14),
+            Triple("词频与学习","个人词库 隐私 自造词",3),
+            Triple("打字统计","按键 热力图 频率",4),
+            Triple("数据导出","清理 清空 日志 上限",5),
+            Triple("使用引导","启用 试打 切换",8)
+        )
+        val container=column().apply { setPadding(dp(18),dp(6),dp(18),0) }
+        val query=EditText(this).apply {
+            setSingleLine()
+            hint="搜索设置，例如 轮盘、备份、振动"
+            imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or 0x1000000
+            isSaveEnabled=false
+        }
+        val results=ListView(this)
+        container.addView(query)
+        container.addView(results,LinearLayout.LayoutParams(-1,dp(260)))
+        val dialog=AlertDialog.Builder(this).setView(container).setNegativeButton("关闭",null).create()
+        fun update() {
+            val terms=query.text.toString().trim().split(Regex("\\s+"))
+            val matches=pages.filter { (title,detail,_) -> terms.all { (title+detail).contains(it,true) } }.distinctBy { it.third }
+            results.adapter=ArrayAdapter(this,android.R.layout.simple_list_item_1,matches.map { it.first }.ifEmpty { listOf("没有匹配项，试试其他关键词") })
+            fun open(index:Int) {
+                val target=matches.getOrNull(index)?.third ?: return
+                dialog.dismiss()
+                if(target == -2) openEditor() else go(target)
+            }
+            results.setOnItemClickListener { _,_,index,_ -> open(index) }
+            query.setOnEditorActionListener { _,_,_ -> open(0); true }
+        }
+        query.addTextChangedListener(object:android.text.TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {}
+            override fun afterTextChanged(s:android.text.Editable?) { update() }
+        })
+        update()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.show()
+        query.requestFocus()
+    }
+
     private fun home() {
         card(color=hero) {
             line(0) {
@@ -312,7 +361,8 @@ class ControlCenter : ComponentActivity() {
                     put(label("RIME    /    "+p.chosen(files.modes()).caption(),13,0xff91e0ce.toInt()),3)
                 },14,1f)
             }
-            line(18) {
+            put(chip("搜索设置    ·    轮盘、备份、振动…") { findSetting() },14)
+            line(12) {
                 button("启用输入法") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
                 button("切换到伏羲输入法",true) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
             }
@@ -1006,6 +1056,7 @@ class ControlCenter : ComponentActivity() {
                 else "已关闭保护。即使处于隐私模式或密码框，也可查看历史，自动记录按上方开关运行。")
             note("历史保存在伏羲内。置顶、删除或收录后，只把列表首条同步给系统。点其他条目直接粘贴，不影响系统剪贴板。")
             if(!p.flag("auto_clips",false)) toggle("仅打开剪贴板时保存","remember_clips",false)
+            toggle("粘贴历史或常用语后返回键盘","clip_return",false)
             toggle("紧凑卡片 · 每条显示一行","clip_compact",false)
             slider("剪贴板字号","clip_size",12,22,15)
             item("历史上限","${p.clipLimit} 条 · 点此调整（1 至 9999）") {
@@ -1036,7 +1087,7 @@ class ControlCenter : ComponentActivity() {
         }
         card("常用语") {
             button("＋ 新建常用语",true) { editPhrase(null) }
-            note("点工具栏剪贴板图标打开剪贴板，长按直达常用语。☆ 可将剪贴内容加入常用语。")
+            note("长按工具栏剪贴板直达常用语。长按任一条文本后，依次点选多条，点「换行」切换空格或连写，再点「拼接粘贴」。")
             for(value in p.phrases) line {
                 put(label(value.take(180),15).apply {
                     maxLines=2
@@ -1305,11 +1356,28 @@ class ControlCenter : ComponentActivity() {
                 if(android.os.Build.VERSION.SDK_INT>=26) importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
                 put(this)
             }
+            fun probeButton(address:()->String) {
+                val result=label("",14,accent)
+                button("检测连接 · 不发送账号和密码") {
+                    val host=address()
+                    val frame=generation
+                    result.setTextColor(accent)
+                    result.text="正在检查 HTTPS 和登录接口…"
+                    lifecycleScope.launch {
+                        val check=runCatching { withContext(Dispatchers.IO) { cloud.probe(host) } }
+                        if(frame!=generation) return@launch
+                        result.setTextColor(if(check.isSuccess) accent else danger)
+                        result.text=check.fold({ "登录接口正常 · $it ms · 未验证账号" },{ it.message ?: "检测失败" })
+                    }
+                }
+                put(result,4)
+            }
             if(p.flag("private",false)) note("隐私模式下暂停同步")
             else if(cloud.account.isEmpty()) {
                 note("使用自己的 Ubuntu 服务器。词库与方案在服务器可读，剪贴板使用独立密钥端到端加密。")
                 note("支持 HTTPS 域名或 IP 加端口。证书必须匹配所填地址，不用添加 /v1/。")
                 val url=field("https://192.0.2.41:8788").apply { setText(syncAddress) }
+                probeButton { url.text.toString() }
                 val user=field("用户名").apply { setText(syncUser) }
                 val password=field("登录密码",true)
                 if(syncProblem.isNotEmpty()) put(label(syncProblem,14,danger),8)
@@ -1320,7 +1388,7 @@ class ControlCenter : ComponentActivity() {
                         return@button
                     }
                     url.setText(host)
-                    val name=user.text.toString().trim()
+                    val name=CloudProtocol.syncUser(user.text.toString())
                     val pass=password.text.toString()
                     syncAddress=host
                     syncUser=name
@@ -1338,6 +1406,23 @@ class ControlCenter : ComponentActivity() {
                 }
             } else {
                 note(cloud.account)
+                val host=cloud.account.substringAfter(" @ ")
+                val name=cloud.account.substringBefore(" @ ")
+                if(cloud.needsLogin) put(label("自动同步暂停 · 请重新登录",14,danger,true),8)
+                probeButton { host }
+                button("重新登录 · 保留密钥与同步开关") {
+                    val pass=EditText(this@ControlCenter).apply {
+                        hint="登录密码"
+                        inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        isSaveEnabled=false
+                        imeOptions=imeOptions or 0x1000000
+                    }
+                    AlertDialog.Builder(this@ControlCenter).setTitle(cloud.account).setView(pass)
+                        .setNegativeButton("取消",null).setPositiveButton("登录") { _,_ ->
+                            val value=pass.text.toString()
+                            work("正在登录…") { cloud.login(host,name,value) }
+                        }.show()
+                }
                 note("自动同步默认关闭。键盘开关、上屏和复制时检查变化，使用中每 10 秒检查一次。隐私模式暂停。方案 ZIP 仍需手动传输。")
                 fun auto(title:String,enabled:Boolean,set:(Boolean)->Unit) {
                     put(Switch(this@ControlCenter).apply {
@@ -1357,8 +1442,25 @@ class ControlCenter : ComponentActivity() {
                     note("开启后，复制和剪切会将最新文本加密发送到其他设备。接收会更新本机剪贴板。请留意未标记为敏感的私人内容。")
                     auto("自动同步加密剪贴板",cloud.autoClip) { cloud.autoClip=it }
                 } else note("保存独立密钥后可开启剪贴板自动同步。")
-                if(cloud.enabled) note(cloud.status.ifEmpty { "等待首次同步" })
-                button("合并云端词库",true) { work("正在合并…") { cloud.words() } }
+                val syncInfo=label("",13,muted)
+                put(syncInfo,7)
+                val frame=generation
+                lifecycleScope.launch {
+                    while(isActive && frame==generation) {
+                        syncInfo.text=when {
+                            cloud.needsLogin -> "验证失败，自动同步已暂停，请重新登录"
+                            cloud.enabled -> cloud.status.ifEmpty { "等待首次同步" }
+                            else -> "自动同步已关闭"
+                        }
+                        delay(1500)
+                    }
+                }
+                button("合并云端词库",true) {
+                    work("正在合并…",notify=false) {
+                        val result=cloud.words()
+                        withContext(Dispatchers.Main) { toast(result) }
+                    }
+                }
                 line {
                     button("上传方案") { confirm("用所选 ZIP 替换云端方案？") { pick("scheme_send") } }
                     button("下载方案") { pick("scheme_get","Fuxi-Rime.zip") }
@@ -1383,7 +1485,7 @@ class ControlCenter : ComponentActivity() {
                 if(cloud.configured) line {
                     button("发送文本") {
                         confirm("加密发送系统剪贴板当前文本？") {
-                            val value=clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                            val value=clipboard.safeTextItems().firstOrNull().orEmpty()
                             work("正在加密发送…") { cloud.clip(value) }
                         }
                     }

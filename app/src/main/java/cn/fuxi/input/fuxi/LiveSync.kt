@@ -39,11 +39,12 @@ internal object LiveSync {
         worker.launch {
             for(app in events) {
                 delay(550)
-                while(events.tryReceive().isSuccess) Unit
+                while(events.tryReceive().isSuccess) {}
                 val sync=PrivateSync(app)
                 val (user,version,text)=synchronized(this@LiveSync) { Triple(owner,generation,pending) }
                 if(user.isEmpty() || user!=sync.account || !sync.enabled || FuxiPrefs(app).flag("private",false)) continue
                 var failure:String?=null
+                var detail=""
                 if(sync.autoClip && allowReceive) try {
                     val value=sync.clip(text,true)
                     synchronized(this@LiveSync) {
@@ -57,11 +58,11 @@ internal object LiveSync {
                         }
                     }
                 } catch(e:Exception) { failure=e.message ?: "剪贴板同步失败" }
-                if(sync.autoWords && user==sync.account) try { sync.words(true) }
+                if(sync.enabled && sync.autoWords && user==sync.account) try { detail=sync.words(true) }
                 catch(e:Exception) { failure=e.message ?: "词库同步失败" }
                 synchronized(this@LiveSync) {
                     if(user==sync.account && sync.enabled) {
-                        sync.status=failure ?: "最近同步  "+java.text.DateFormat.getTimeInstance().format(java.util.Date())
+                        sync.status=failure ?: ("最近同步  "+java.text.DateFormat.getTimeInstance().format(java.util.Date())+"  "+detail)
                         retry?.cancel()
                         if(failure!=null && text!=null && pending!=null)
                             retry=worker.launch { delay(30000); trigger(app) }

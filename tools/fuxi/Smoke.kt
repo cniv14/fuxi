@@ -6,6 +6,9 @@ import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
 fun main(args: Array<String>) = runBlocking {
+    check(CloudProtocol.syncUser(" ｕｓｅｒ\u200b ")=="user")
+    check(CloudProtocol.syncRoot("１９２。０。２。４１：８７８８/v1/account/")=="https://192.0.2.41:8788")
+    check(CloudProtocol.syncRoot("sync.example.org/v1")=="https://sync.example.org")
     val rootAddress="https://192.0.2.41:8788"
     check(CloudProtocol.syncRoot(rootAddress+"\u200b")==rootAddress)
     check(CloudProtocol.syncRoot(" ＨＴＴＰＳ：／／１９２。０。２。４１：８７８８／\ufeff")==rootAddress)
@@ -533,6 +536,16 @@ fun main(args: Array<String>) = runBlocking {
     check(CustomLayout.read(org.json.JSONObject(oldPad.encode()).put("version",5).toString())==layout)
     check(CustomLayout.read(org.json.JSONObject(art.encode()).put("version",5).toString())==art)
     check(CustomLayout.read(CustomLayout.starter().encode())==CustomLayout.starter())
+    val collect=ClipSelection()
+    check(collect.toggle("乙") && collect.toggle("甲") && collect.joined()=="乙\n甲")
+    collect.next()
+    check(collect.joined()=="乙 甲" && collect.toggle("乙") && collect.position("甲")==1)
+    collect.next()
+    check(collect.toggle("丙") && collect.joined()=="甲丙")
+    check(!collect.toggle("汉".repeat(22000)) && collect.size==2)
+    collect.clear()
+    repeat(50) { check(collect.toggle(it.toString())) }
+    check(!collect.toggle("extra") && collect.size==50)
     var clips=ClipHistory().add("置顶",true)
     for(i in 0..35) clips=clips.add("保存 $i")
     check(clips.items.size==30 && clips.items.first().pinned)

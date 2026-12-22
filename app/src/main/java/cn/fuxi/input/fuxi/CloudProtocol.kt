@@ -14,9 +14,12 @@ internal val providers=listOf(
 
 internal object CloudProtocol {
     // Copying from chat can append a zero-width space after the port.
-    // Only normalize the address; never change account credentials.
+    // Only normalize the address and username; never change passwords.
+    fun syncUser(input:String)=input.filterNot { it in "\u200b\u200c\u200d\u2060\ufeff" }
+        .map { if(it in '！'..'～') it-0xfee0 else it }.joinToString("").trim()
+
     fun syncRoot(input:String):String {
-        val clean=buildString {
+        val raw=buildString {
             for(c in input) when(c) {
                 in "\u200b\u200c\u200d\u2060\ufeff" -> Unit
                 '。' -> append('.')
@@ -24,6 +27,7 @@ internal object CloudProtocol {
                 else -> append(c)
             }
         }.trim()
+        val clean=(if("://" in raw) raw else "https://$raw").replace(Regex("(?i)/v1(?:/account)?/?$"),"")
         require('*' !in clean) { "请输入完整 IP 地址或域名，不能含星号" }
         val message="请填写 HTTPS 根地址，例如 https://192.0.2.41:8788"
         require(clean.matches(Regex("""(?i:https)://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?/?"""))) { message }

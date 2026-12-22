@@ -76,6 +76,7 @@ internal class ClipboardStore private constructor(private val app:Context):
     }
     fun refreshMirror()=mutate { }
     fun limit(n:Int)=mutate { trim(it,n) }
+    fun clearUnpinned()=mutate { it.delete("clips","pin=0",null) }
     fun clear()=mutate { it.delete("clips",null,null) }
     fun delete(text:String)=mutate { it.delete("clips","value=?",arrayOf(text)) }
     fun put(values:List<String>,pin:Boolean?=null,fromSystem:Boolean=false) {

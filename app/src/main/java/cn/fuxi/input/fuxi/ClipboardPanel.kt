@@ -46,6 +46,18 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     private val tools=LinearLayout(context)
     private val list=ListView(context)
     private var phrases=personal && startPhrases
+    private fun insertText(value:String) {
+        selection.clear()
+        paste(value)
+        if(prefs.flag("clip_return",false)) exit() else render()
+    }
+    private val selection=ClipSelection()
+    private fun select(value:String) {
+        if(!selection.toggle(value)) Toast.makeText(context,"一次最多选 50 条，合计 64 KiB",Toast.LENGTH_SHORT).show()
+        confirming=false
+        enabling=false
+        render()
+    }
     private var confirming=false
     private var enabling=false
     private var entries=emptyList<ClipEntry>()
@@ -101,11 +113,20 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 layoutParams=AbsListView.LayoutParams(-1,dp(if(compact) maxOf(42,font*2) else maxOf(56,font*3)))
             }
             row.removeAllViews()
-            row.background=skin.toolbar(if(item.pinned) 1 else 8,density,item.pinned)
-            row.addView(label(value.take(180),font,if(item.pinned) accent else ink).apply {
+            val order=selection.position(value)
+            val selected=order>0
+            row.background=skin.toolbar(if(selected) 3 else if(item.pinned) 1 else 8,density,selected || item.pinned)
+            val prefix=if(selected) "〔$order〕 " else ""
+            row.addView(label(prefix+value.take(180),font,if(selected || item.pinned) accent else ink).apply {
                 maxLines=if(compact) 1 else 2
-                setOnClickListener { paste(value) }
+                setOnClickListener { if(selection.size>0) select(value) else insertText(value) }
+                setOnLongClickListener { select(value); true }
             },LayoutParams(0,-1,1f))
+            if(selection.size>0) {
+                row.icon(if(selected) R.drawable.ic_clip_check else R.drawable.ic_clip_add,
+                    if(selected) "取消选择" else "加入拼接",selected) { select(value) }
+                return row
+            }
             if(phrases) {
                 if(position>0) row.icon(R.drawable.ic_clip_top,"移到最前") {
                     prefs.phrases=listOf(value)+saved
@@ -136,13 +157,18 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         if(record && mayRecord && (prefs.flag("auto_clips",false) || prefs.flag("remember_clips",false)))
             prefs.capture(manager.incomingTexts())
         confirming=false
-        if(!phrases) { batch=0; resetScroll=true; render() }
+        if(!phrases) {
+            if(selection.size==0 && (record || batch==0 && list.firstVisiblePosition==0)) { batch=0; resetScroll=true }
+            render()
+        }
     }
     override fun onDetachedFromWindow() {
+        selection.clear()
         generation++
         super.onDetachedFromWindow()
     }
     private fun switchTab(toPhrases:Boolean=false,pins:Boolean=false) {
+        selection.clear()
         val leavingPhrases=phrases && !toPhrases
         phrases=toPhrases
         pinnedOnly=pins
@@ -204,7 +230,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             val enabled=prefs.flag("auto_clips",false)
             if(enabling || confirming) {
                 val enableRecording=enabling
-                tools.heading(if(enableRecording) "收起键盘后也自动保存复制文本？" else "清空历史和系统首条副本？")
+                tools.heading(if(enableRecording) "收起键盘后也自动保存复制文本？" else "清理未置顶的历史？")
                 tools.icon(R.drawable.ic_clip_check,if(enableRecording) "确认开启" else "确认清空",tone=if(enableRecording) 1 else 5) {
                     if(enableRecording!=enabling || (!enableRecording && !confirming)) return@icon
                     if(enableRecording) {
@@ -212,7 +238,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                         enabling=false
                         refresh()
                     } else {
-                        prefs.history.clear()
+                        prefs.history.clearUnpinned()
                         confirming=false
                         render()
                     }
@@ -230,7 +256,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                     if(incoming.isEmpty()) Toast.makeText(context,"没有可收录的新文本",Toast.LENGTH_SHORT).show()
                     else { prefs.history.put(incoming,fromSystem=true); switchTab() }
                 }
-                if(!pinnedOnly) tools.icon(R.drawable.ic_clip_trash,"清空历史",tone=5) { confirming=true; render() }
+                if(!pinnedOnly) tools.icon(R.drawable.ic_clip_trash,"清理未置顶历史",tone=5) { confirming=true; render() }
                 tools.icon(R.drawable.ic_baseline_settings_24,"剪贴板设置",click=manage)
             }
             if(count>ClipboardStore.PAGE) {
@@ -251,6 +277,24 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 pager.icon(R.drawable.ic_clip_next,"下一页") { turn(batch+1) }
             }
             entries=history
+        }
+        if(selection.size>0) {
+            tools.removeAllViews()
+            tools.heading("已选 "+selection.size,"按点选顺序")
+            tools.addView(label(selection.label,14,accent).apply {
+                gravity=Gravity.CENTER
+                contentDescription="分隔方式，点按切换换行、空格或连写"
+                setOnClickListener { selection.next(); render() }
+            },LayoutParams(dp(56),-1))
+            tools.addView(label("拼接粘贴",14,accent).apply {
+                gravity=Gravity.CENTER
+                setOnClickListener {
+                    val value=selection.joined()
+                    if(!value.fitsClipboard()) Toast.makeText(context,"合计超过 64 KiB，请减少选择",Toast.LENGTH_SHORT).show()
+                    else if(value.isNotEmpty()) insertText(value)
+                }
+            },LayoutParams(dp(82),-1))
+            tools.icon(R.drawable.ic_clip_close,"取消多选") { selection.clear(); render() }
         }
         val first=list.firstVisiblePosition
         val top=list.getChildAt(0)?.top ?: 0

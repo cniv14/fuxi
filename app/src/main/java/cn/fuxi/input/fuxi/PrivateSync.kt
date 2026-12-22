@@ -35,7 +35,8 @@ internal class PrivateSync(private val context:Context) {
             store.edit().putBoolean("auto_clip",value).apply()
             if(!value) LiveSync.reset()
         }
-    val enabled get()=account.isNotEmpty() && (autoWords || autoClip)
+    val needsLogin get()=store.getBoolean("needs_login",false)
+    val enabled get()=!needsLogin && account.isNotEmpty() && (autoWords || autoClip)
     var status:String
         get()=store.getString("status","").orEmpty()
         set(value) { store.edit().putString("status",value).apply() }
@@ -60,7 +61,13 @@ internal class PrivateSync(private val context:Context) {
         val j=JSONArray(String(crypt(vault(),Base64.decode(data,Base64.DEFAULT),false),Charsets.UTF_8))
         return Account(j.getString(0),j.getString(1),j.getString(2),j.getString(3))
     }
-    fun login(address:String,user:String,password:String) {
+    fun probe(address:String):Long {
+        val host=CloudProtocol.syncRoot(address)
+        val start=android.os.SystemClock.elapsedRealtime()
+        request(Account(host,"","",""),"account",probe=true)
+        return android.os.SystemClock.elapsedRealtime()-start
+    }
+    fun login(address:String,user:String,password:String)=synchronized(networkLock) {
         val host=CloudProtocol.syncRoot(address)
         require(user.matches(Regex("[a-zA-Z0-9_.-]{1,64}")) && password.isNotBlank()) { "请检查用户名和密码" }
         val old=if(account.isEmpty()) null else load()
@@ -69,6 +76,8 @@ internal class PrivateSync(private val context:Context) {
         request(a,"account")
         if(old!=null && (old.user!=user || CloudProtocol.syncRoot(old.host)!=host)) clear()
         save(a)
+        store.edit().remove("needs_login").remove("status").apply()
+        LiveSync.trigger(context)
     }
     fun key(value:String) {
         val a=load()
@@ -90,15 +99,15 @@ internal class PrivateSync(private val context:Context) {
         }
         out.toByteArray()
     }
-    private fun request(a:Account,slot:String,body:ByteArray?=null,revision:String?=null):Pair<ByteArray,String> {
+    private fun request(a:Account,slot:String,body:ByteArray?=null,revision:String?=null,probe:Boolean=false):Pair<ByteArray,String> {
         check(!FuxiPrefs(context).flag("private",false)) { "隐私模式下暂停同步" }
         val conn=URL(a.host+"/v1/"+slot).openConnection() as HttpsURLConnection
         try {
             conn.instanceFollowRedirects=false
             conn.useCaches=false
             conn.connectTimeout=12000
-            conn.readTimeout=45000
-            conn.setRequestProperty("Authorization","Basic "+encode((a.user+":"+a.password).toByteArray()))
+            conn.readTimeout=if(slot=="account") 12000 else 45000
+            if(!probe) conn.setRequestProperty("Authorization","Basic "+encode((a.user+":"+a.password).toByteArray()))
             if(revision!=null) conn.setRequestProperty("X-Revision",revision)
             if(body!=null) {
                 require(body.size in 1..max)
@@ -108,8 +117,23 @@ internal class PrivateSync(private val context:Context) {
                 conn.outputStream.use { it.write(body) }
             }
             when(val status=conn.responseCode) {
-                200 -> Unit
-                401 -> error("账号或密码错误")
+                200 -> if(slot=="account") check(!probe && conn.getHeaderField("X-Revision")=="0" && conn.contentLength<=0) {
+                    "响应与伏羲接口不符，请检查 /v1/account 反向代理"
+                }
+                401 -> {
+                    if(probe) {
+                        check(conn.getHeaderField("X-Revision")=="0") { "已连接，未收到伏羲版本头，请检查反向代理" }
+                        return ByteArray(0) to "0"
+                    }
+                    if(slot!="account" && account==a.user+" @ "+a.host) {
+                        store.edit().putBoolean("needs_login",true).apply()
+                        LiveSync.reset()
+                    }
+                    error("账号或密码错误，请重新登录")
+                }
+                403 -> error("服务器拒绝访问，请检查代理权限")
+                429 -> error("请求过于频繁，请稍后重试")
+                in 500..599 -> error("HTTP $status，请检查 Ubuntu 同步服务和反向代理")
                 404 -> error(if(slot=="delta") "请先升级 Ubuntu 同步服务 sync.py" else "未找到同步接口，请检查 /v1/ 反向代理")
                 409 -> throw Conflict()
                 422 -> error("词库校验失败，未覆盖云端数据")
@@ -128,27 +152,29 @@ internal class PrivateSync(private val context:Context) {
             error("连接或响应超时，请检查网络及服务器端口 "+(if(conn.url.port<0) 443 else conn.url.port))
         } finally { conn.disconnect() }
     }
-    fun words(automatic:Boolean=false)=synchronized(networkLock) {
+    fun words(automatic:Boolean=false):String=synchronized(networkLock) {
         val a=load()
         repeat(3) { attempt ->
-            if(automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized
+            if(automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized ""
             val before=ProfileSync.baseline(context).decodeToString()
             val (data,rev)=request(a,"delta",revision=SyncDelta.base(before))
             require(rev.toLongOrNull()!=null) { "无效的词库版本" }
             val reply=data.decodeToString(throwOnInvalidSequence=true)
             val peer=SyncDelta.peer(reply)
-            if(automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized
+            if(automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized ""
             val merged=ProfileSync.exchange(context,peer.takeIf { it.isNotEmpty() }?.toByteArray()).decodeToString()
             val patch=SyncDelta.patch(before,reply,merged)
-            if(patch.isEmpty() || automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized
+            if(automatic && (!autoWords || account!=a.user+" @ "+a.host)) return@synchronized ""
+            if(patch.isEmpty()) return@synchronized if(reply=="1\n") "词库已是最新" else "词库已合并，无需上传"
             try {
                 request(a,"delta",patch.toByteArray(),rev)
-                return@synchronized
+                return@synchronized "词库上传 ${patch.count { it=='\n' }-1} 条变动"
             } catch(e:Conflict) {
                 if(attempt==2) throw e
                 Thread.sleep(500L*(attempt+1))
             }
         }
+        throw Conflict()
     }
     fun scheme(uri:Uri,upload:Boolean) {
         val a=load()

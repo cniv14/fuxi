@@ -20,6 +20,11 @@ class SyncTest(unittest.TestCase):
                     self.assertEqual(int(code[:3]), status)
                     self.version = dict(headers)["X-Revision"]
                 return b"".join(sync.application(env,check))
+            # Both clients probe this route without sending credentials.
+            def probe(code, headers):
+                self.assertEqual(code, "401 Unauthorized")
+                self.assertEqual(dict(headers)["X-Revision"], "0")
+            self.assertEqual(sync.application(dict(PATH_INFO="/v1/account", REQUEST_METHOD="GET"),probe),[b""])
             call("account",401,user="unknown")
             call("account")
             call("words",body=b"one",rev="0")
