@@ -12,16 +12,26 @@ import android.view.ViewGroup
 import android.widget.*
 
 // Never resolve URIs or coerce non-text data. This also handles multi-item clips.
-internal fun ClipboardManager.safeTextItems():List<String> = try {
-    val clip=primaryClip
-    if(clip==null || Build.VERSION.SDK_INT>=24 &&
+internal fun android.content.ClipData?.textItems():List<String> {
+    val clip=this
+    return if(clip==null || Build.VERSION.SDK_INT>=24 &&
         clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE",false)==true) emptyList()
     else (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString() }.filter { it.isNotBlank() }
+}
+
+internal fun ClipboardManager.safeTextItems():List<String> = try { primaryClip.textItems() }
+    catch(_:SecurityException) { emptyList() }
+
+internal const val MIRROR_LABEL="cn.fuxi.history.top"
+internal fun ClipboardManager.incomingTexts():List<String> = try {
+    val clip=primaryClip
+    if(clip?.description?.label?.toString()==MIRROR_LABEL) emptyList() else clip.textItems()
 } catch(_:SecurityException) { emptyList() }
 
-internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,private val personal:Boolean,
+internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,private var personal:Boolean,
     startPhrases:Boolean,private val paste:(String)->Unit,private val systemPaste:()->Unit,
     private val edit:()->Unit,private val manage:()->Unit,private val newPhrase:()->Unit,private val exit:()->Unit):LinearLayout(context) {
+    private val mayRecord=personal
     private val manager=context.getSystemService(ClipboardManager::class.java)
     private val skin=KeyboardSkin(prefs)
     private var batch=0
@@ -36,7 +46,6 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     private val tools=LinearLayout(context)
     private val list=ListView(context)
     private var phrases=personal && startPhrases
-    private var current=""
     private var confirming=false
     private var enabling=false
     private var entries=emptyList<ClipEntry>()
@@ -103,7 +112,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                     resetScroll=true
                     render()
                 }
-            } else if(value.length<=4096) {
+            } else if(value.fitsClipboard()) {
                 val favorite=value in saved
                 row.icon(R.drawable.ic_clip_star,if(favorite) "移出常用语" else "加入常用语",favorite,3) {
                     prefs.phrases=if(favorite) saved-value else listOf(value)+saved
@@ -117,16 +126,15 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             row.icon(R.drawable.ic_clip_trash,"删除",tone=5) {
                 if(phrases) prefs.phrases=saved-value else {
                     prefs.history.delete(value)
-                    if(current==value) current=""
                 }
                 render()
             }
             return row
         }
     }
-    fun refresh(texts:List<String> = if(personal) manager.safeTextItems() else emptyList(),record:Boolean=true) {
-        current=texts.firstOrNull().orEmpty()
-        if(record && personal && (prefs.flag("auto_clips",false) || prefs.flag("remember_clips",false))) prefs.capture(texts)
+    fun refresh(record:Boolean=true) {
+        if(record && mayRecord && (prefs.flag("auto_clips",false) || prefs.flag("remember_clips",false)))
+            prefs.capture(manager.incomingTexts())
         confirming=false
         if(!phrases) { batch=0; resetScroll=true; render() }
     }
@@ -170,7 +178,8 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         tools.removeAllViews()
         if(!personal) {
             bar.icon(R.drawable.ic_clip_back,"返回键盘",click=exit)
-            tools.heading("隐私输入 · 已隐藏历史和常用语")
+            tools.heading("隐私输入 · 历史已隐藏")
+            tools.icon(R.drawable.ic_clipboard,"本次显示历史",tone=0) { personal=true; render() }
             empty.text="点此使用系统粘贴"
             empty.setOnClickListener { systemPaste() }
             return
@@ -187,7 +196,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             tools.icon(R.drawable.ic_clip_add,"新建常用语",true,click=newPhrase)
             tools.icon(R.drawable.ic_clipboard,"从剪贴板添加",tone=0) {
                 val value=manager.safeTextItems().firstOrNull()
-                if(value==null || value.length>4096) Toast.makeText(context,"没有可添加的短文本",Toast.LENGTH_SHORT).show()
+                if(value==null || !value.fitsClipboard()) Toast.makeText(context,"请复制不超过 64 KiB 的文本",Toast.LENGTH_SHORT).show()
                 else { prefs.phrases=listOf(value)+saved; resetScroll=true; render() }
             }
             tools.icon(R.drawable.ic_baseline_settings_24,"管理常用语",click=manage)
@@ -195,7 +204,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             val enabled=prefs.flag("auto_clips",false)
             if(enabling || confirming) {
                 val enableRecording=enabling
-                tools.heading(if(enableRecording) "收起键盘后也自动保存复制文本？" else "清空全部历史和置顶？")
+                tools.heading(if(enableRecording) "收起键盘后也自动保存复制文本？" else "清空历史和系统首条副本？")
                 tools.icon(R.drawable.ic_clip_check,if(enableRecording) "确认开启" else "确认清空",tone=if(enableRecording) 1 else 5) {
                     if(enableRecording!=enabling || (!enableRecording && !confirming)) return@icon
                     if(enableRecording) {
@@ -204,7 +213,6 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                         refresh()
                     } else {
                         prefs.history.clear()
-                        current=""
                         confirming=false
                         render()
                     }
@@ -212,12 +220,16 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 tools.icon(R.drawable.ic_clip_close,"取消") { enabling=false; confirming=false; render() }
             } else {
                 tools.heading(if(pinnedOnly) "置顶" else "历史",if(pinnedOnly) "$count 条" else "$count / ${prefs.clipLimit}",manage)
-                tools.icon(R.drawable.ic_clip_record,if(enabled) "关闭自动记录" else "开启自动记录",enabled,1) {
+                if(mayRecord) tools.icon(R.drawable.ic_clip_record,if(enabled) "关闭自动记录" else "开启自动记录",enabled,1) {
                     if(enabled) prefs.set("auto_clips",false) else enabling=true
                     render()
                 }
-                if(current.isEmpty()) tools.icon(R.drawable.ic_clipboard,"系统粘贴",tone=0,click=systemPaste)
-                else tools.icon(R.drawable.ic_refresh,"刷新",tone=0) { refresh() }
+                tools.icon(R.drawable.ic_clipboard,"系统粘贴",tone=0,click=systemPaste)
+                if(!enabled) tools.icon(R.drawable.ic_clip_add,"收录系统当前文本",tone=2) {
+                    val incoming=manager.incomingTexts().filter { it.fitsClipboard() }
+                    if(incoming.isEmpty()) Toast.makeText(context,"没有可收录的新文本",Toast.LENGTH_SHORT).show()
+                    else { prefs.history.put(incoming,fromSystem=true); switchTab() }
+                }
                 if(!pinnedOnly) tools.icon(R.drawable.ic_clip_trash,"清空历史",tone=5) { confirming=true; render() }
                 tools.icon(R.drawable.ic_baseline_settings_24,"剪贴板设置",click=manage)
             }
@@ -238,8 +250,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 },LayoutParams(0,-1,1f))
                 pager.icon(R.drawable.ic_clip_next,"下一页") { turn(batch+1) }
             }
-            entries=if(!pinnedOnly && batch==0 && current.isNotEmpty() && history.none { it.text==current })
-                listOf(ClipEntry(current,false))+history else history
+            entries=history
         }
         val first=list.firstVisiblePosition
         val top=list.getChildAt(0)?.top ?: 0

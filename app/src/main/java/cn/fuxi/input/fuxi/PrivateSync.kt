@@ -26,7 +26,7 @@ internal class PrivateSync(private val context:Context) {
     val configured get()=store.getBoolean("key",false)
     fun clear() { check(store.edit().clear().commit()) }
 
-    private fun vault():SecretKey {
+    internal fun vault(alias:String=this.alias):SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias,null) as? SecretKey)?.let { return it }
         val g=KeyGenerator.getInstance("AES","AndroidKeyStore")

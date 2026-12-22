@@ -9,7 +9,7 @@ import android.view.View
 import android.widget.*
 
 internal class CompositionView(context:Context, private val p:FuxiPrefs,
-    private val interactive:Boolean=false, private val wheelPreview:Boolean=false) : LinearLayout(context) {
+    private val interactive:Boolean=false, private val wheelPreview:Boolean=false, guideDemo:Boolean=false) : LinearLayout(context) {
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     private fun bg(index:Int)=GradientDrawable().apply {
         setColor(p.color(index))
@@ -35,10 +35,10 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val textSize=p.number("text_size",18)
     private val menuSize=p.number("menu_size",18)
     private val pad=dp(p.number("gap",4)/2+2)
-    private val single=p.flag("candidate_single",false)
-    private val floating=p.flag("show_code") && (single || p.flag("floating_code"))
+    private val single=!guideDemo && p.flag("candidate_single",false)
+    private val floating=!guideDemo && p.flag("show_code") && (single || p.flag("floating_code"))
     private val hints=!single && p.flag("show_tips",true)
-    private val codes=!floating && p.flag("show_code")
+    private val codes=guideDemo || !floating && p.flag("show_code")
     private var previousFixed=-1
     private var previousCuts=emptySet<Int>()
     private val max=p.number("menu_rows",7)

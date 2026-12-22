@@ -19,12 +19,13 @@ class FuxiInputMethodService : InputMethodService() {
     private val prefs by lazy { FuxiPrefs(this) }
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
     private val clipChanged=ClipboardManager.OnPrimaryClipChangedListener {
-        if(prefs.flag("auto_clips",false) && !prefs.flag("private",false)) {
+        if(prefs.flag("auto_clips",false)) {
             val info=currentInputEditorInfo
-            if(info==null || FuxiKeyboard.permitsHistory(info)) {
-                val texts=clipboard.safeTextItems()
+            if(prefs.clipboardAvailable(info==null || FuxiKeyboard.permitsHistory(info))) {
+                val texts=clipboard.incomingTexts()
+                if(texts.isEmpty()) return@OnPrimaryClipChangedListener
                 prefs.capture(texts)
-                board?.clipboardChanged(texts)
+                board?.clipboardChanged()
             }
         }
     }
@@ -59,6 +60,7 @@ class FuxiInputMethodService : InputMethodService() {
     }
     override fun onFinishInputView(finishingInput:Boolean) {
         board?.finish()
+        ExternalData.schedule(this)
         val wait = FuxiPrefs(this).number("release",60)
         unload?.cancel()
         unload = serviceScope.launch {

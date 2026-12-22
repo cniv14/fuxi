@@ -32,9 +32,11 @@ internal class FuxiPrefs(private val context: Context) {
     var phrases:List<String>
         get()=ClipHistory.read(string("phrases","[]")).items.map { it.text }
         set(value) { set("phrases",ClipHistory(value.distinct().map { ClipEntry(it,false) }).encode()) }
+    fun clipboardAvailable(allowedField:Boolean)=!flag("clip_protect") ||
+        (allowedField && !flag("private",false))
     fun capture(texts:List<String>) {
-        if(texts.isEmpty() || flag("private",false)) return
-        history.put(texts)
+        if(texts.isEmpty() || !clipboardAvailable(true)) return
+        history.put(texts,fromSystem=true)
     }
     fun flag(key: String, default: Boolean = true) = store.getBoolean(key, default)
     fun number(key: String, default: Int) = store.getInt(key, default)

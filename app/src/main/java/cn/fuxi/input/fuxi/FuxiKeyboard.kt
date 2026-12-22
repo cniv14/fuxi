@@ -1479,8 +1479,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         return returning || super.dispatchTouchEvent(e)
     }
 
-    fun clipboardChanged(texts:List<String>) {
-        if(personal) (rows.getChildAt(0) as? ClipboardPanel)?.refresh(texts,false)
+    fun clipboardChanged() {
+        if(prefs.clipboardAvailable(personal)) (rows.getChildAt(0) as? ClipboardPanel)?.refresh(false)
     }
     private fun openPanel(kind:String) {
         dismissNumber()
@@ -1505,7 +1505,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             updateBackground()
             exit()
         },exit)
-        else if(kind=="Clipboard" || kind=="Phrases") ClipboardPanel(ime,prefs,personal,kind=="Phrases",
+        else if(kind=="Clipboard" || kind=="Phrases") ClipboardPanel(ime,prefs,prefs.clipboardAvailable(personal),kind=="Phrases",
             { value -> ime.commitText(value) },
             { ime.currentInputConnection?.performContextMenuAction(android.R.id.paste) },
             { openPanel("Edit") },{ ime.settings(15) },{ ime.settings(15,true) },exit)

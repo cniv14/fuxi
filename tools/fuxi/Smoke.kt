@@ -6,6 +6,38 @@ import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
 fun main(args: Array<String>) = runBlocking {
+    run {
+        val tree=File(args.first(),"portable").apply { mkdirs() }
+        val source=File(tree,"source").apply { mkdirs() }
+        val restore=File(tree,"restore").apply { mkdirs() }
+        val zip=File(tree,"first.zip")
+        val reopened=File(tree,"second.zip")
+        val packetFile=File(tree,"backup.fxb")
+        val sample="模型与词库".repeat(2000)
+        BackupArchive.records.forEach { File(source,it).writeText(sample) }
+        File(source,"rime/test/source").mkdirs()
+        File(source,"rime/test/source/test.schema.yaml").writeText("schema: test")
+        File(source,"models").mkdir()
+        val modelBytes=java.util.Random(44).let { rng -> ByteArray(600000).also { rng.nextBytes(it) } }
+        File(source,"models/test").writeBytes(modelBytes)
+        File(source,"sync_local").writeText("never export")
+        BackupArchive.pack(source,source,zip)
+        val salt=BackupArchive.salt()
+        val password="测试备份密码1234"
+        val derived=BackupArchive.key(password,salt)
+        packetFile.outputStream().use { BackupArchive.seal(zip,it,salt,derived) }
+        fun unpackPacket(data:ByteArray,pass:String=password)=BackupArchive.open(data.inputStream(),reopened,pass)
+        val sealed=packetFile.readBytes()
+        check(runCatching { unpackPacket(sealed,"bad-pass") }.isFailure)
+        check(runCatching { unpackPacket(sealed.copyOf(sealed.size-32)) }.isFailure)
+        check(runCatching { unpackPacket(sealed.clone().apply { this[400000]=(this[400000]+1).toByte() }) }.isFailure)
+        check(unpackPacket(sealed).second.contentEquals(derived))
+        BackupArchive.unpack(reopened,restore)
+        check(File(restore,"profile").readText()==sample && !File(restore,"sync_local").exists())
+        check(File(restore,"models/test").readBytes().contentEquals(modelBytes))
+        check(File(restore,"rime/test/source/test.schema.yaml").readText()=="schema: test")
+        println("Portable archive, multi-block restore, wrong password, truncation, integrity and exclusions OK")
+    }
     val packet=("00".repeat(12)+"cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
         .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     val zeroKey=javax.crypto.spec.SecretKeySpec(ByteArray(32),"AES")
@@ -495,7 +527,18 @@ fun main(args: Array<String>) = runBlocking {
     var clips=ClipHistory().add("置顶",true)
     for(i in 0..35) clips=clips.add("保存 $i")
     check(clips.items.size==30 && clips.items.first().pinned)
-    check(clips.add("保存 35")==clips && clips.add("字".repeat(4097))==clips)
+    check(clips.add("保存 35")==clips)
+    val longText="字".repeat(4097)
+    check(clips.add(longText).items[1].text==longText)
+    check("😀".repeat(16384).fitsClipboard() && !("😀".repeat(16384)+"a").fitsClipboard())
+    check(clips.add("字".repeat(23000))==clips)
+    check(clipUpdate("置顶",false,"新复制",false)==ClipUpdate.Publish)
+    check(clipUpdate("置顶",true,"置顶",false)==ClipUpdate.Keep)
+    check(clipUpdate("下一条",true,"已删除",false)==ClipUpdate.Publish)
+    check(clipUpdate(null,true,"已删除",false)==ClipUpdate.Clear)
+    check(clipUpdate(null,false,"其他应用",false)==ClipUpdate.Keep)
+    check(clipUpdate("旧内容",false,"新复制",true)==ClipUpdate.Keep)
+    println("Clipboard one-item projection, race handling and long UTF-8 text OK")
     check(ClipHistory.read(clips.encode())==clips)
     val clipBatch=ClipHistory().add("常驻",true).capture(listOf("甲","乙","乙",""),5).capture(listOf("丙","丁"),5)
     check(clipBatch.items.map { it.text }==listOf("常驻","丙","丁","甲","乙"))

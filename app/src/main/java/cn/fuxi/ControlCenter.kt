@@ -57,6 +57,7 @@ class ControlCenter : ComponentActivity() {
         action=""
         val uri=result.data?.data.takeIf { result.resultCode==RESULT_OK }
         when {
+            kind=="backup_dir" && uri!=null -> chooseDirectory(uri)
             kind=="extra" && uri!=null -> deployImport(uri)
             kind=="extra" -> chooseImport()
             uri!=null && kind=="sync_in" -> confirm("合并自己的同步文件？文件中的忘记操作也会应用到本机。") { process(kind,uri) }
@@ -67,7 +68,7 @@ class ControlCenter : ComponentActivity() {
         val state=savedInstanceState
         super.onCreate(state)
         val start=if(!intent.hasExtra("page") && !p.flag("guide_v4",false)) 8
-            else intent.getIntExtra("page",-1).coerceIn(-1,15)
+            else intent.getIntExtra("page",-1).coerceIn(-1,17)
         history=SettingsHistory(start,state?.getIntArray("navigation"))
         action=state?.getString("action") ?: ""
         token=state?.getString("importId") ?: ""
@@ -99,10 +100,14 @@ class ControlCenter : ComponentActivity() {
         show(history.offset)
         if(state==null && page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
+    override fun onStop() {
+        super.onStop()
+        if(!busy && action!="backup_dir") ExternalData.schedule(this)
+    }
     override fun onResume() {
         super.onResume()
         ProfileSync.schedule(this)
-        if(!busy && page in listOf(8,5)) show()
+        if(!busy && page in listOf(8,5,17)) show()
     }
     override fun onWindowFocusChanged(hasFocus:Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -113,7 +118,7 @@ class ControlCenter : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if(!intent.hasExtra("page") && page in 8..12) return
-        go(intent.getIntExtra("page",-1).coerceIn(-1,15))
+        go(intent.getIntExtra("page",-1).coerceIn(-1,17))
         if(page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
     override fun onSaveInstanceState(outState:Bundle) {
@@ -232,7 +237,7 @@ class ControlCenter : ComponentActivity() {
         navigate()
     }
     private fun back() {
-        if(page in 8..12) p.set("guide_v4",true)
+        if(page in 9..12) { go(page-1); return }
         if(history.back()) navigate() else finish()
     }
     private fun navigate() {
@@ -267,6 +272,8 @@ class ControlCenter : ComponentActivity() {
         }
         when(page) {
             0,1 -> appearance()
+            17 -> externalSettings()
+            16 -> syncSettings()
             15 -> clipboardSettings()
             14 -> {
                 body.line(0) {
@@ -312,6 +319,8 @@ class ControlCenter : ComponentActivity() {
         }
         card {
             item("候选设置","分词手势 · 候选轮盘 · 飞字与光波 · 单双列") { go(13) }
+            item("外部数据目录",ExternalData(this@ControlCenter).status.ifEmpty { "选择目录 · 自动备份 · 重装恢复" }) { go(17) }
+            item("私有云同步",if(PrivateSync(this@ControlCenter).account.isEmpty()) "登录服务器 · 词库、方案和加密剪贴板" else "已登录 · 合并词库、传输方案和剪贴板") { go(16) }
             item("云端候选",if(p.pure) "纯血 Rime 模式已暂停" else if(p.flag("cloud_on",false)) "已启用 · "+p.string("cloud_model") else "默认关闭 · 千问、DeepSeek、OpenAI 及自定义接口") { go(14) }
             item("剪贴板与常用语","自动记录 · 当前上限 ${p.clipLimit} 条 · 编辑常用语") { go(15) }
             item("自定义键盘","自定义页面 · 工具栏 · 背景图 · 布局预设") { openEditor() }
@@ -991,7 +1000,11 @@ class ControlCenter : ComponentActivity() {
         }
         card("剪贴板历史") {
             toggle("自动记录复制的文本","auto_clips",false,true)
-            note("开启后，伏羲作为默认输入法且服务运行时会将复制的文本保存在本机，即使键盘已收起。跳过敏感标记、隐私输入和超过 4096 个字符的文本。")
+            note("开启后，伏羲作为默认输入法运行时会收录系统复制的文本，单条上限 64 KiB。系统标记为敏感的文本不会自动收录。")
+            toggle("剪贴板隐私保护","clip_protect",true,true)
+            note(if(p.flag("clip_protect")) "隐私输入时暂停记录并隐藏历史，仍可手动粘贴。"
+                else "已关闭保护。即使处于隐私模式或密码框，也可查看历史，自动记录按上方开关运行。")
+            note("历史保存在伏羲内。置顶、删除或收录后，只把列表首条同步给系统。点其他条目直接粘贴，不影响系统剪贴板。")
             if(!p.flag("auto_clips",false)) toggle("仅打开剪贴板时保存","remember_clips",false)
             toggle("紧凑卡片 · 每条显示一行","clip_compact",false)
             slider("剪贴板字号","clip_size",12,22,15)
@@ -1016,7 +1029,7 @@ class ControlCenter : ComponentActivity() {
                         }
                     }.show()
             }
-            button("清空本机历史",red=true) { confirm("清空本机剪贴板历史？系统剪贴板和常用语将保留。") {
+            button("清空本机历史",red=true) { confirm("清空历史和伏羲写入系统的首条副本？常用语将保留。") {
                 p.history.clear()
                 show()
             } }
@@ -1025,7 +1038,7 @@ class ControlCenter : ComponentActivity() {
             button("＋ 新建常用语",true) { editPhrase(null) }
             note("点工具栏剪贴板图标打开剪贴板，长按直达常用语。☆ 可将剪贴内容加入常用语。")
             for(value in p.phrases) line {
-                put(label(value,15).apply {
+                put(label(value.take(180),15).apply {
                     maxLines=2
                     ellipsize=android.text.TextUtils.TruncateAt.END
                     setOnClickListener { editPhrase(value) }
@@ -1043,13 +1056,14 @@ class ControlCenter : ComponentActivity() {
             minLines=2
             maxLines=6
             imeOptions=imeOptions or 0x1000000
-            filters=arrayOf(android.text.InputFilter.LengthFilter(4096))
+            isSaveEnabled=false
         }
         val dialog=AlertDialog.Builder(this).setTitle(if(old==null) "新建常用语" else "编辑常用语")
             .setView(field).setNegativeButton("取消",null).setPositiveButton("保存",null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val value=field.text.toString()
             if(value.isBlank()) { field.error="请填写内容"; return@setOnClickListener }
+            if(!value.fitsClipboard()) { field.error="单条限 64 KiB"; return@setOnClickListener }
             val entries=p.phrases
             if(value!=old && value in entries) { field.error="已存在相同内容"; return@setOnClickListener }
             p.phrases=if(old==null) listOf(value)+entries else entries.map { if(it==old) value else it }
@@ -1060,7 +1074,10 @@ class ControlCenter : ComponentActivity() {
 
     private fun openEditor() = startActivity(Intent(this,KeyboardEditor::class.java))
 
-    private fun closeGuide() = back()
+    private fun closeGuide() {
+        p.set("guide_v4",true)
+        if(history.back()) navigate() else finish()
+    }
     private fun guide(step:Int) {
         val headings=listOf("启用伏羲输入法","挑选输入方案","试试分词选字","熟悉键盘手势","定制你的键盘")
         body.line(2) {
@@ -1068,10 +1085,11 @@ class ControlCenter : ComponentActivity() {
             put(chip("  跳过  ") { closeGuide() })
         }
         body.line(12) {
-            for(i in headings.indices) put(View(this@ControlCenter).apply {
-                background=tile(if(i<=step) accent else 0xffd6e3e1.toInt())
-                minimumHeight=dp(4)
-            },if(i==0) 0 else 5,1f)
+            for(i in headings.indices) addView(View(this@ControlCenter).apply {
+                background=tile(if(i<=step) accent else if(systemNight) 0xff304643.toInt() else 0xffd6e3e1.toInt(),2)
+            },LinearLayout.LayoutParams(0,dp(4),1f).apply {
+                if(i>0) marginStart=dp(5)
+            })
         }
         card(color=hero) {
             line {
@@ -1101,6 +1119,7 @@ class ControlCenter : ComponentActivity() {
                     }
                     note("输入法可接触你输入的内容。默认本地输入。云端候选需单独启用，会发送当前编码和方案类型。个人词频和打字统计默认开启，原文样本默认关闭。")
                     toggle("开启隐私模式","private",false)
+                    button("从外部数据目录恢复") { go(17) }
                 }
             }
             1 -> {
@@ -1113,13 +1132,13 @@ class ControlCenter : ComponentActivity() {
             2 -> {
                 card("点一点上面的编码") {
                     var selected=1
-                    val demoView=CompositionView(this@ControlCenter,p)
+                    val demoView=CompositionView(this@ControlCenter,p,guideDemo=true)
                     val tip=label("",14,accent)
-                    val parts=listOf(Segment("世界","anlw","wubi86"),Segment("你好","nihk","natural"))
+                    val parts=listOf(Segment("你好","nihao","pinyin"),Segment("世界","shijie","pinyin"))
                     fun update() {
                         val current=parts[selected]
-                        val candidates=if(selected==0) listOf("世界","世") else listOf("你好","你号")
-                        demoView.render(emptyList(),"anlwnihk",Choices(parts,candidates.map { current.copy(text=it) }),
+                        val candidates=if(selected==0) listOf("你好","你号") else listOf("世界","时节","视界")
+                        demoView.render(emptyList(),"nihaoshijie",Choices(parts,candidates.map { current.copy(text=it) }),
                             focus=selected,edit={ selected=it; update() },pick={ tip.text="选中了「${it.text}」" },
                             cancel={ selected=1; update() })
                         tip.text="当前词  ·  ${current.text}     编码  ·  ${current.code}"
@@ -1127,7 +1146,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「候选设置」切换单双列和动效。")
+                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「候选设置」切换单双列和动效。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -1151,6 +1170,7 @@ class ControlCenter : ComponentActivity() {
                 note("越大越灵敏。之后可到「字体与布局」调整。")
                 for((title,hint) in listOf(
                     "剪贴板与编辑" to "点工具栏剪贴板图标打开历史，长按打开常用语，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「自定义键盘」里重新布局。",
+                    "英文造词" to "全键盘左滑输入小写、右滑输入大写，继续轻点拼词，空格确认英语候选。",
                     "打字日志" to "需要调整候选时，在「数据导出」开启打字日志，试打后导出 JSONL。默认关闭。",
                     "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",
                     "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
@@ -1164,7 +1184,7 @@ class ControlCenter : ComponentActivity() {
             }
             4 -> {
                 card("数字键盘") {
-                    note("数字页点 ⋮ 或长按数字打开轮盘。先选内圈类别，再点外圈符号，也可以拖动后松手。")
+                    note("数字键整键轻点输入，长按打开轮盘。先选内圈类别，再点外圈符号，也可以拖动后松手。")
                     put(EditText(this@ControlCenter).apply {
                         inputType=android.text.InputType.TYPE_CLASS_NUMBER
                         hint="点这里试试数字键盘"
@@ -1192,20 +1212,84 @@ class ControlCenter : ComponentActivity() {
         "phrase" -> "旧版"
         else -> id.substringAfterLast('/')
     }
-    private fun learning() {
-        card("本机学习") {
-            toggle("隐私模式","private",false,true)
-            note("开启后暂停词频学习、个人排序、打字统计和样本采集。密码和邮箱输入框直接输入。网址或浏览器搜索框可以用方案输入，不保存记录。")
-            toggle("学习词频与自造词","learn")
-            note("自动按编码方案切分。五笔、全拼、自然码和各导入方案独立组词，标点与英文会断开。")
-            toggle("本地模型排序","model_enabled")
-            toggle("在本机保存选择样本","collect_trials",false)
-            line {
-                button("模型推理") { go(6) }
-                button("数据导出") { go(5) }
+    private fun externalSettings() {
+        val store=ExternalData(this)
+        body.line(0) {
+            put(chip(" ‹ 返回 ") { back() })
+            put(label("外部数据目录",22,ink,true),14,1f)
+        }
+        card("卸载后保留数据") {
+            note("选一个独立的本地文件夹，例如 Documents/伏羲。不要选 Android/data 或共享词库目录。重装后重新选择该文件夹，再输入备份密码。")
+            note("设置、键盘预设、背景、图标、词库、统计、已采集的日志、剪贴板历史、常用语、方案和模型会加密保存。登录凭据、云端 API 密钥和剪贴板密钥不随备份迁移。")
+            note("数据库仍在应用内运行。退出设置、收起键盘或剪贴板变化后自动备份，频繁变更时约每分钟合并一次。卸载前请点立即备份并确认校验时间。")
+            if(store.path.isNotEmpty()) {
+                put(label(Uri.parse(store.path).lastPathSegment.orEmpty(),15,accent,true),12)
+                note(store.status)
+                button("立即备份并校验",true) { work("正在备份并校验…") { store.backup() } }
+                button("断开目录",red=true) { confirm("停止自动备份？外部文件会保留。") {
+                    work("正在断开…") { store.disconnect() }
+                } }
+            }
+            button(if(store.path.isEmpty()) "选择目录或恢复备份" else "更换目录或恢复备份",store.path.isEmpty()) {
+                action="backup_dir"
+                picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION))
             }
         }
-        card("私有云同步") {
+    }
+
+    private fun chooseDirectory(tree:Uri) {
+        val store=ExternalData(this)
+        fun unlock(source:Uri?) {
+            fun passwordField(title:String)=EditText(this).apply {
+                hint=title
+                setSingleLine()
+                isSaveEnabled=false
+                imeOptions=imeOptions or 0x1000000
+                inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                if(android.os.Build.VERSION.SDK_INT>=26) importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            val password=passwordField("独立备份密码 · 至少 8 位")
+            val repeat=passwordField("再次输入密码")
+            val view=column().apply {
+                setPadding(dp(22),dp(12),dp(22),0)
+                note(if(source==null) "请离线保存强密码，丢失后无法恢复。请勿使用登录密码或剪贴板密钥。"
+                     else "只恢复自己的备份。现有本地数据、历史、方案和设置将被替换，首条历史会同步到系统剪贴板。")
+                put(password,8)
+                if(source==null) put(repeat,6)
+            }
+            val dialog=AlertDialog.Builder(this).setTitle(if(source==null) "开启加密备份" else "恢复并连接目录")
+                .setView(view).setNegativeButton("取消",null)
+                .setPositiveButton(if(source==null) "创建备份" else "替换并恢复",null).show()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value=password.text.toString()
+                if(value.isBlank() || value.length<8) { password.error="至少 8 位"; return@setOnClickListener }
+                if(source==null && value!=repeat.text.toString()) { repeat.error="两次输入不一致"; return@setOnClickListener }
+                dialog.dismiss()
+                work(if(source==null) "正在备份并校验…" else "正在验证并恢复…") {
+                    store.connect(tree,source,value)
+                }
+            }
+        }
+        work("正在检查目录…",false) {
+            require(tree.toString()!=p.string("sync_tree")) { "请选择独立于共享词库的目录" }
+            val copies=store.list(tree)
+            withContext(Dispatchers.Main) {
+                if(copies.isEmpty()) unlock(null)
+                else AlertDialog.Builder(this@ControlCenter).setTitle("选择要恢复的备份")
+                    .setItems(copies.map { it.first }.toTypedArray()) { _,i -> unlock(copies[i].second) }
+                    .setNegativeButton("取消",null).show()
+            }
+        }
+    }
+
+    private fun syncSettings() {
+        body.line(0) {
+            put(chip(" ‹ 返回 ") { back() })
+            put(label("私有云同步",22,ink,true),14,1f)
+        }
+        card("账号与同步") {
             val cloud=PrivateSync(this@ControlCenter)
             fun field(title:String,secret:Boolean=false)=EditText(this@ControlCenter).apply {
                 hint=title
@@ -1238,7 +1322,7 @@ class ControlCenter : ComponentActivity() {
                     button("上传方案") { confirm("用所选 ZIP 替换云端方案？") { pick("scheme_send") } }
                     button("下载方案") { pick("scheme_get","Fuxi-Rime.zip") }
                 }
-                note("剪贴板仅收发当前文本，限 64 KiB。两端分别填入同一密钥，本机用 Android Keystore 加密保存。密钥丢失无法恢复。")
+                note("发送系统当前文本，接收后加入伏羲历史，置顶优先。单条限 64 KiB。两端分别填入同一密钥，本机用 Android Keystore 加密保存。密钥丢失无法恢复。")
                 val key=field(if(cloud.configured) "已保存 · 输入新密钥可替换" else "独立密钥 · 32 字节 Base64",true)
                 line {
                     button("生成密钥") {
@@ -1266,7 +1350,7 @@ class ControlCenter : ComponentActivity() {
                         work("正在接收…") {
                             val text=cloud.clip()
                             withContext(Dispatchers.Main) {
-                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("伏羲",text))
+                                p.history.put(listOf(text))
                             }
                         }
                     }
@@ -1274,6 +1358,21 @@ class ControlCenter : ComponentActivity() {
                 button("退出并清除本机密钥",red=true) {
                     confirm("确认已备份独立密钥？") { work("正在退出…") { cloud.clear() } }
                 }
+            }
+        }
+    }
+
+    private fun learning() {
+        card("本机学习") {
+            toggle("隐私模式","private",false,true)
+            note("开启后暂停词频学习、个人排序、打字统计和样本采集。密码和邮箱输入框直接输入。网址或浏览器搜索框可以用方案输入，不保存记录。")
+            toggle("学习词频与自造词","learn")
+            note("自动按编码方案切分。五笔、全拼、自然码和各导入方案独立组词，标点与英文会断开。")
+            toggle("本地模型排序","model_enabled")
+            toggle("在本机保存选择样本","collect_trials",false)
+            line {
+                button("模型推理") { go(6) }
+                button("数据导出") { go(5) }
             }
         }
         card("双端同步") {

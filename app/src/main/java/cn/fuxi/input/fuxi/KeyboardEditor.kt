@@ -101,6 +101,7 @@ class KeyboardEditor : ComponentActivity() {
     }
     private fun message(s:String)=Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
 
+    override fun onStop() { super.onStop(); ExternalData.schedule(this) }
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)

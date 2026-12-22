@@ -5,16 +5,30 @@ import kotlin.math.sqrt
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val MAX_CLIP_BYTES=64*1024
+
+internal fun String.fitsClipboard()=length<=MAX_CLIP_BYTES && toByteArray().size<=MAX_CLIP_BYTES
+
+internal enum class ClipUpdate { Keep, Publish, Clear }
+
+// Never clear a newer clip from another app. A matching mirror must not trigger another copy.
+internal fun clipUpdate(top:String?,ours:Boolean,current:String?,stale:Boolean):ClipUpdate = when {
+    stale && !ours -> ClipUpdate.Keep
+    top==null -> if(ours) ClipUpdate.Clear else ClipUpdate.Keep
+    ours && current==top -> ClipUpdate.Keep
+    else -> ClipUpdate.Publish
+}
+
 internal data class ClipEntry(val text:String,val pinned:Boolean)
 
 internal data class ClipHistory(val items:List<ClipEntry> = emptyList()) {
     fun add(text:String,pin:Boolean=items.any { it.text==text && it.pinned },limit:Int=30):ClipHistory {
-        if(text.isBlank() || text.length>4096) return this
+        if(text.isBlank() || !text.fitsClipboard()) return this
         val next=(listOf(ClipEntry(text,pin))+items.filterNot { it.text==text }).sortedByDescending { it.pinned }
         return ClipHistory(next.take(limit))
     }
     fun capture(texts:List<String>,limit:Int):ClipHistory {
-        val incoming=texts.filter { it.isNotBlank() && it.length<=4096 }.distinct().take(limit)
+        val incoming=texts.filter { it.isNotBlank() && it.fitsClipboard() }.distinct().take(limit)
         val pinned=items.filter { it.pinned }
         val others=(incoming.map { ClipEntry(it,false) }+items)
         return ClipHistory((pinned+others).distinctBy { it.text }.take(limit))

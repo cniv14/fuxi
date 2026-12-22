@@ -1,0 +1,131 @@
+package cn.fuxi.input.fuxi
+
+import java.io.*
+import java.security.SecureRandom
+import java.util.zip.*
+import javax.crypto.*
+import javax.crypto.spec.*
+
+/** Portable backups are independent of Android's uninstall-scoped keystore.
+ * Encrypt bounded chunks to avoid buffering a whole Rime dictionary on GCM decryption. */
+internal object BackupArchive {
+    private const val BLOCK=256*1024
+    private const val LIMIT=2L*1024*1024*1024
+    private val magic="FUXIBK01".toByteArray()
+    val folders=listOf("rime","native_rime","builtin_2","models","key_icons","backgrounds")
+    val records=listOf("settings","presets","profile","clipboard")
+    fun salt()=ByteArray(16).also { SecureRandom().nextBytes(it) }
+    fun key(password:String,salt:ByteArray):ByteArray {
+        require(password.length>=8) { "备份密码至少 8 位" }
+        // Hex gives older Android PBKDF2 providers an unambiguous ASCII password.
+        val chars=password.toByteArray().joinToString("") { (it.toInt() and 255).toString(16).padStart(2,'0') }.toCharArray()
+        val spec=PBEKeySpec(chars,salt,310000,256)
+        return try { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).encoded }
+            finally { spec.clearPassword(); chars.fill('0') }
+    }
+
+    fun seal(zip:File,target:OutputStream,salt:ByteArray,key:ByteArray) {
+        val out=DataOutputStream(target.buffered())
+        val archiveId=BackupArchive.salt()
+        out.write(magic); out.write(salt); out.write(archiveId)
+        val block=ByteArray(BLOCK)
+        var index=0
+        zip.inputStream().use { input ->
+            while(true) {
+                val size=input.read(block).coerceAtLeast(0)
+                val aes=Cipher.getInstance("AES/GCM/NoPadding")
+                aes.init(Cipher.ENCRYPT_MODE,SecretKeySpec(key,"AES"))
+                check(aes.iv.size==12)
+                aes.updateAAD(archiveId+index++.toString().toByteArray())
+                out.writeInt(size)
+                out.write(aes.iv)
+                out.write(aes.doFinal(block,0,size))
+                if(size==0) break
+            }
+        }
+        out.flush()
+    }
+
+    fun open(source:InputStream,zip:File,password:String):Pair<ByteArray,ByteArray> {
+        val input=DataInputStream(source.buffered())
+        fun bytes(size:Int)=ByteArray(size).also { input.readFully(it) }
+        require(bytes(8).contentEquals(magic)) { "无法识别备份版本" }
+        val salt=bytes(16)
+        val key=key(password,salt)
+        val id=bytes(16)
+        var total=0L
+        var index=0
+        zip.outputStream().use { out ->
+            while(true) {
+                val size=input.readInt()
+                total+=size
+                require(size in 0..BLOCK && total<=LIMIT && index<65536)
+                val aes=Cipher.getInstance("AES/GCM/NoPadding")
+                aes.init(Cipher.DECRYPT_MODE,SecretKeySpec(key,"AES"),GCMParameterSpec(128,bytes(12)))
+                aes.updateAAD(id+index++.toString().toByteArray())
+                val data=try { aes.doFinal(bytes(size+16)) }
+                    catch(_:BadPaddingException) { error("备份密码不正确或文件损坏") }
+                if(size==0) break
+                out.write(data)
+            }
+            require(input.read()==-1)
+        }
+        return salt to key
+    }
+
+    fun pack(files:File,stage:File,zip:File) {
+        var total=0L
+        var count=0
+        ZipOutputStream(zip.outputStream().buffered()).use { out ->
+            out.setLevel(1)
+            fun entry(file:File,path:String) {
+                total+=file.length()
+                require(total<=LIMIT && ++count<=60000) { "备份超过 2 GiB 或文件过多" }
+                val size=file.length()
+                val mtime=file.lastModified()
+                out.putNextEntry(ZipEntry(path))
+                val copied=file.inputStream().use { it.copyTo(out,65536) }
+                out.closeEntry()
+                check(size==copied && file.lastModified()==mtime) { "数据正在变化，请稍后重试" }
+            }
+            for(name in records) entry(File(stage,name),name)
+            for(name in folders) {
+                val folder=File(files,name)
+                if(!folder.exists()) continue
+                for(file in folder.walkTopDown().onEnter { !it.name.startsWith('.') && it.canonicalFile==it.absoluteFile }) {
+                    if(file.isFile && file.name!="LOCK" && file.canonicalFile==file.absoluteFile)
+                        entry(file,file.relativeTo(files).invariantSeparatorsPath)
+                }
+            }
+        }
+        require(zip.length()<=LIMIT)
+    }
+
+    fun unpack(zip:File,stage:File) {
+        var total=0L
+        ZipFile(zip).use { input ->
+            require(input.size()<=60000)
+            for(entry in input.entries()) {
+                val name=entry.name
+                require(name in records || '/' in name && name.substringBefore('/') in folders)
+                require(name.split('/').none { it.isEmpty() || it=="." || it==".." } && '\\' !in name)
+                val file=File(stage,name)
+                require(file.canonicalPath.startsWith(stage.canonicalPath+"/") && !file.exists())
+                file.parentFile!!.mkdirs()
+                file.outputStream().use { output ->
+                    input.getInputStream(entry).use { stream ->
+                        val buf=ByteArray(65536)
+                        while(true) {
+                            val n=stream.read(buf)
+                            if(n<0) break
+                            total+=n
+                            require(total<=LIMIT)
+                            output.write(buf,0,n)
+                        }
+                    }
+                }
+            }
+        }
+        require(records.all { File(stage,it).isFile })
+    }
+}

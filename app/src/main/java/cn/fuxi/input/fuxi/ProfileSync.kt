@@ -114,7 +114,10 @@ internal object ProfileSync {
     fun connect(c:Context,uri:Uri?) {
         val p=FuxiPrefs(c)
         val old=p.string("sync_tree")
-        if(uri!=null)c.contentResolver.takePersistableUriPermission(uri,FLAGS)
+        if(uri!=null) {
+            require(uri.toString()!=ExternalData(c).path) { "请勿选择外部备份目录" }
+            c.contentResolver.takePersistableUriPermission(uri,FLAGS)
+        }
         p.set("sync_tree",uri?.toString().orEmpty())
         p.set("sync_status","")
         if(old.isNotEmpty() && old!=uri?.toString()) runCatching {

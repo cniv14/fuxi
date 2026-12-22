@@ -180,8 +180,6 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                     english.isNotEmpty() && key.nineDirections.isNotEmpty() -> board.nineSwipe(english)
                     english.isNotEmpty() -> board.englishSwipe(english)
                     swipe.isNotEmpty() -> board.gestureAction(swipe,swipe==key.lowerAction)
-                    digit!=null && startX>=width*.74f && event.x>=width*.72f && abs(event.y-startY)<height*.5f ->
-                        board.expandDigit(this,startX,startY,digit)
                     abs(event.x - startX) < width && abs(event.y - startY) < height -> {
                         board.effect(this,key.main,true)
                         performClick()
@@ -360,14 +358,6 @@ internal class KeyPainter(context:android.content.Context) {
                 draw(mainText.takeLast(1),cx,h*.64f,main*.63f)
             }
             else -> draw(mainText,cx,cy,main)
-        }
-        if(digitMenu && width>30*d) {
-            val x=w-gap-w*.12f
-            paint.color=skin.alpha(if(isPressed) skin.onPrimary else skin.accent,34)
-            val pill=minOf(6*d,w*.1f)
-            canvas.drawRoundRect(x-pill,cy-10*d,x+pill,cy+10*d,pill,pill,paint)
-            paint.color=if(isPressed) skin.onPrimary else skin.accent
-            repeat(3) { canvas.drawCircle(x,cy+(it-1)*3.7f*d,1.05f*d,paint) }
         }
         draw(key.upperCaption ?: upText,cx,.19f*h,hint,swipe==key.upperAction && isPressed)
         draw(key.lowerCaption ?: downText,cx,.81f*h,hint,swipe==key.lowerAction && isPressed)
