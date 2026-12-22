@@ -40,7 +40,8 @@ partial class Center {
         }
     }
     static void CheckCloudCrypto(){
-        if(Patch("h\na\n","1\nh\nb\n","out\na\nb\nc\n")!="out\nc\n" ||
+        if(Patch("h\ns\tc\tw\t2\n","1\nh\ns\tc\tw\t1\n","h\ns\tc\tw\t2\n")!="h\ns\tc\tw\t2\n" ||
+           Patch("h\na\n","1\nh\nb\n","out\na\nb\nc\n")!="out\nc\n" ||
            Patch("h\na\n","0\nh\na\n","h\na\n")!="")throw new Exception("word delta");
         CheckSyncRoot();
         var k=RandomBytes(32);
@@ -121,7 +122,11 @@ partial class Center {
     static string Patch(string before,string reply,string merged){
         if(!reply.StartsWith("1\n")&&!reply.StartsWith("0\n"))throw new IOException("请升级 Ubuntu 同步服务");
         var known=new HashSet<string>(reply.Substring(2).Split('\n').Skip(1),StringComparer.Ordinal);
-        if(reply[0]=='1')known.UnionWith(before.Split('\n').Skip(1));
+        if(reply[0]=='1'){
+            string Key(string line)=>string.Join("\t",line.Split('\t').Take(3));
+            var replaced=new HashSet<string>(known.Select(Key),StringComparer.Ordinal);
+            known.UnionWith(before.Split('\n').Skip(1).Where(line=>!replaced.Contains(Key(line))));
+        }
         var lines=merged.Split('\n');
         var changed=lines.Skip(1).Where(line=>line.Length>0&&!known.Contains(line)).ToArray();
         return changed.Length==0?"":lines[0]+"\n"+string.Join("\n",changed)+"\n";
@@ -176,6 +181,8 @@ partial class Center {
     async void SyncTick(){
         if(!autoWords&&!autoClip)return;
         var seq=GetClipboardSequenceNumber();
+        if(seq!=seenClip)nextPoll=DateTime.MinValue;
+        if(!autoClip)seenClip=seq;
         if(autoClip&&seq!=seenClip){
             try{
                 pendingClip=null;
@@ -220,7 +227,7 @@ partial class Center {
     }
     void StartCloud(){
         SourceInitialized+=(s,e)=>((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this)).AddHook(SyncFocus);
-        try{SetAuto(LoadAccount());}catch{return;}
+        try{SetAuto(LoadAccount());}catch{autoWords=autoClip=false;}
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(650)};
         timer.Tick+=(s,e)=>SyncTick();
         timer.Start();
