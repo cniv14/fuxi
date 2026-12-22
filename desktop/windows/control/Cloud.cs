@@ -20,6 +20,8 @@ partial class Center {
     static string SyncRoot(string input){
         var clean=new string(input.Where(c=>"\u200b\u200c\u200d\u2060\ufeff".IndexOf(c)<0)
             .Select(c=>c=='。'?'.':c>='\uff01'&&c<='\uff5e'?(char)(c-0xfee0):c).ToArray()).Trim();
+        if(!clean.Contains("://"))clean="https://"+clean;
+        clean=Regex.Replace(clean,@"(?i)/v1(?:/account)?/?\z","");
         if(clean.Contains("*"))throw new InvalidDataException("请输入完整 IP 地址或域名，不能含星号");
         if(!Regex.IsMatch(clean,@"\A(?i:https)://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?/?\z") ||
             !Uri.TryCreate(clean,UriKind.Absolute,out var u) || u.Port<1 || u.Port>65535)
@@ -32,14 +34,46 @@ partial class Center {
     }
     static void CheckSyncRoot(){
         const string root="https://192.0.2.41:8788";
-        if(SyncRoot(root+"\u200b")!=root || SyncRoot(" ＨＴＴＰＳ：／／１９２。０。２。４１：８７８８／\ufeff")!=root)
+        if(SyncRoot("192.0.2.41:8788")!=root || SyncRoot(root+"/v1/account/")!=root ||
+            SyncRoot("sync.example.org/v1")!="https://sync.example.org" || SyncRoot(root+"\u200b")!=root || SyncRoot(" ＨＴＴＰＳ：／／１９２。０。２。４１：８７８８／\ufeff")!=root)
             throw new Exception("IP and port normalization failed");
         foreach(var bad in new[]{"http://example.com","https://192.0.＊＊.41:8788",root+"/path",root+"0","https://host:0","https://user@host"}){
             try{SyncRoot(bad);throw new Exception("Invalid sync URL accepted");}
             catch(InvalidDataException){}
         }
     }
-    static void CheckCloudCrypto(){
+    static string[] LoginFields(string[] old,string host,string user,string password){
+        host=SyncRoot(host);
+        user=new string(user.Where(c=>"\u200b\u200c\u200d\u2060\ufeff".IndexOf(c)<0)
+            .Select(c=>c>='\uff01'&&c<='\uff5e'?(char)(c-0xfee0):c).ToArray()).Trim();
+        if(!Regex.IsMatch(user,@"\A[a-zA-Z0-9_.-]{1,64}\z"))
+            throw new InvalidDataException("账号限 1–64 位英文字母、数字、点、短横线和下划线");
+        if(old[3]!="" && password==old[3])throw new InvalidDataException("登录密码不能使用剪贴板密钥");
+        var next=new[]{host,user,password,"","0","0"};
+        if(user==old[1] && old[0]!=""){
+            try{
+                if(host==SyncRoot(old[0]))Array.Copy(old,3,next,3,Math.Min(3,old.Length-3));
+            }catch(InvalidDataException){ /* A bad saved address must not block a new login. */ }
+        }
+        return next;
+    }
+    void CheckCloudCrypto(){
+#if UI_TEST
+        const string loginRoot="https://192.0.2.41:8788";
+        var old=new[]{loginRoot,"user","old","key","1","1"};
+        var login=LoginFields(old,"１９２。０。２。４１：８７８８\u200b"," ｕｓｅｒ "," 测试:Secret#22 ");
+        if(!login.Skip(3).SequenceEqual(old.Skip(3)) ||
+           !LoginFields(old,"other.example","user","new").Skip(3).SequenceEqual(new[]{"","0","0"}))
+            throw new Exception("Account scope");
+        var testRequest=CreateRequest(login,"account");
+        if(testRequest.RequestUri.AbsoluteUri!=loginRoot+"/v1/account" || testRequest.AllowAutoRedirect ||
+           Strict.GetString(Convert.FromBase64String(testRequest.Headers["Authorization"].Substring(6)))!="user: 测试:Secret#22 ")
+            throw new Exception("Login request");
+        SaveAccount(old);
+        SaveAccount(login);
+        if(!LoadAccount().SequenceEqual(login))throw new Exception("DPAPI login persistence");
+        File.Delete(CloudFile);
+#endif
         if(Patch("h\ns\tc\tw\t2\n","1\nh\ns\tc\tw\t1\n","h\ns\tc\tw\t2\n")!="h\ns\tc\tw\t2\n" ||
            Patch("h\na\n","1\nh\nb\n","out\na\nb\nc\n")!="out\nc\n" ||
            Patch("h\na\n","0\nh\na\n","h\na\n")!="")throw new Exception("word delta");
@@ -59,23 +93,36 @@ partial class Center {
     string CloudFile=>Path.Combine(Build,"cloud.dpapi");
     string[] LoadAccount(){
         if(!File.Exists(CloudFile))return new[]{"","","",""};
-        return Strict.GetString(System.Security.Cryptography.ProtectedData.Unprotect(
+        var fields=Strict.GetString(System.Security.Cryptography.ProtectedData.Unprotect(
             File.ReadAllBytes(CloudFile),null,System.Security.Cryptography.DataProtectionScope.CurrentUser)).Split('\n');
+        if(fields.Length!=4 && fields.Length!=6)throw new InvalidDataException("本机登录信息损坏，请重新登录");
+        return fields;
     }
     void SaveAccount(string[] account){
         Directory.CreateDirectory(Build);
-        File.WriteAllBytes(CloudFile,System.Security.Cryptography.ProtectedData.Protect(
-            Strict.GetBytes(string.Join("\n",account)),null,System.Security.Cryptography.DataProtectionScope.CurrentUser));
+        var encrypted=System.Security.Cryptography.ProtectedData.Protect(
+            Strict.GetBytes(string.Join("\n",account)),null,System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        var temp=CloudFile+"."+Guid.NewGuid().ToString("N");
+        try{
+            File.WriteAllBytes(temp,encrypted);
+            if(File.Exists(CloudFile))File.Replace(temp,CloudFile,null);
+            else File.Move(temp,CloudFile);
+        }finally{if(File.Exists(temp))File.Delete(temp);}
     }
-    static byte[] Request(string[] a,string slot,out string revision,byte[] body=null,string expected=null){
-        revision="";
+    static System.Net.HttpWebRequest CreateRequest(string[] a,string slot){
         var u=new Uri(SyncRoot(a[0]));
-        if(!Regex.IsMatch(a[1],@"^[a-zA-Z0-9_.-]{1,64}$")||string.IsNullOrWhiteSpace(a[2])||a[2].Contains("\n"))
+        if(!Regex.IsMatch(a[1],@"^[a-zA-Z0-9_.-]{1,64}$")||string.IsNullOrWhiteSpace(a[2])||a[2].IndexOfAny(new[]{'\r','\n'})>=0)
             throw new InvalidDataException("请检查用户名和密码");
         var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(new Uri(u,"/v1/"+slot));
         req.AllowAutoRedirect=false;
         req.Timeout=45000; req.ReadWriteTimeout=45000;
         req.Headers["Authorization"]="Basic "+Convert.ToBase64String(Strict.GetBytes(a[1]+":"+a[2]));
+        return req;
+    }
+    static byte[] Request(string[] a,string slot,out string revision,byte[] body=null,string expected=null){
+        revision="";
+        var req=CreateRequest(a,slot);
+        var u=req.RequestUri;
         if(expected!=null)req.Headers["X-Revision"]=expected;
         try {
             if(body!=null){
@@ -86,6 +133,8 @@ partial class Center {
             using(var r=(System.Net.HttpWebResponse)req.GetResponse()){
                 if((int)r.StatusCode!=200)throw new IOException("请检查站点地址");
                 revision=r.Headers["X-Revision"];
+                if(slot=="account" && (revision!="0" || r.ContentLength>0))
+                    throw new IOException("该地址未返回伏羲登录响应，请检查 /v1/account 反向代理");
                 if((slot=="delta"||slot=="clip") && !Regex.IsMatch(revision??"","^[0-9]+$"))throw new IOException("无效的词库版本");
                 using(var stream=r.GetResponseStream())using(var m=new MemoryStream()){
                     var b=new byte[16384];int n;
@@ -108,6 +157,8 @@ partial class Center {
                     case System.Net.WebExceptionStatus.Timeout:
                         throw new IOException("连接失败，请检查端口 "+u.Port+" 的 HTTPS 监听及防火墙");
                 }
+                if(res!=null&&(int)res.StatusCode==429)throw new IOException("请求过于频繁，请稍后重试");
+                if(res!=null&&(int)res.StatusCode==403)throw new IOException("服务器拒绝访问，请检查反向代理权限");
                 if(res!=null&&(int)res.StatusCode==401)throw new IOException("账号或密码错误");
                 if(slot=="delta" && res!=null&&(int)res.StatusCode==404)throw new IOException("请先升级 Ubuntu 端 sync.py");
                 if(res!=null&&(int)res.StatusCode==404)throw new IOException("未找到同步接口，请检查 /v1/ 反向代理");
@@ -178,7 +229,9 @@ partial class Center {
         Clipboard.SetText(text);
         seenClip=GetClipboardSequenceNumber();
     }
+    bool signingIn;
     async void SyncTick(){
+        if(signingIn)return;
         if(!autoWords&&!autoClip)return;
         var seq=GetClipboardSequenceNumber();
         if(seq!=seenClip)nextPoll=DateTime.MinValue;
@@ -226,6 +279,8 @@ partial class Center {
         return IntPtr.Zero;
     }
     void StartCloud(){
+        // Raw csc builds can inherit the pre-4.7 .NET Framework TLS defaults.
+        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.SystemDefault;
         SourceInitialized+=(s,e)=>((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this)).AddHook(SyncFocus);
         try{SetAuto(LoadAccount());}catch{autoWords=autoClip=false;}
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(650)};
@@ -248,21 +303,48 @@ partial class Center {
         var box=Card(content,"私有云    ·    HTTPS");
         string[] account;
         try{account=LoadAccount();}catch{account=new[]{"","","",""};}
-        Add(box,Text("支持 HTTPS 域名或 IP 加端口，例如 https://192.0.2.41:8788。证书须匹配。",13,Muted),8);
-        var host=Add(box,new TextBox{Text=account[0],Padding=new Thickness(6)},8);
-        var user=Add(box,new TextBox{Text=account[1],Padding=new Thickness(6)},6);
-        var pass=Add(box,new PasswordBox{Padding=new Thickness(6)},6);
+        Add(box,Text("服务器地址    ·    默认 HTTPS，支持域名或 IP:端口，例如 192.0.2.41:8788",13,Muted),10);
+        var host=Add(box,new TextBox{Text=account[0],Padding=new Thickness(6)},4);
+        Add(box,Text("账号",13,Muted),10);
+        var user=Add(box,new TextBox{Text=account[1],Padding=new Thickness(6)},4);
+        InputMethod.SetIsInputMethodEnabled(host,false);
+        InputMethod.SetIsInputMethodEnabled(user,false);
+        Add(box,Text("登录密码    ·    与剪贴板密钥分开",13,Muted),10);
+        var pass=Add(box,new PasswordBox{Padding=new Thickness(6)},4);
+        var feedback=Add(box,Text(account[0]==""?"":"已保存登录信息。仅更换账号或密码时需要重新登录。",13,Muted),8);
         var row=Add(box,Stack(true),10);
-        Add(row,Btn("登录",()=>{
-            var a=new[]{host.Text.Trim(),user.Text.Trim(),pass.Password,""};
-            if(account[3]!="" && a[2]==account[3]){status.Text="登录密码不能使用剪贴板密钥";return;}
+        async void Login(){
+            if(signingIn)return;
+            signingIn=true;
             try{
-                a[0]=SyncRoot(a[0]);
-                host.Text=a[0];
-                if(account[0]!=""&&a[0]==SyncRoot(account[0])&&a[1]==account[1])a[3]=account[3];
-            }catch(InvalidDataException e){status.Text=e.Message;return;}
-            CloudRun(()=>{Request(a,"account",out _);SaveAccount(a);return "";},x=>{SetAuto(a);ShowPage(5);});
-        },true),0,8);
+                var a=LoginFields(account,host.Text,user.Text,pass.Password);
+                if(string.IsNullOrWhiteSpace(a[2]))throw new InvalidDataException("请输入登录密码");
+                host.Text=a[0];user.Text=a[1];
+                host.IsEnabled=user.IsEnabled=pass.IsEnabled=false;
+                feedback.Text="等待当前同步完成…";
+                while(exchanging){
+                    await System.Threading.Tasks.Task.Delay(150);
+                    if(!box.IsLoaded)return;
+                }
+                exchanging=true;
+                try{
+                    feedback.Text="正在登录…";
+                    await System.Threading.Tasks.Task.Run(()=>{Request(a,"account",out _);SaveAccount(a);});
+                    pass.Clear();
+                    SetAuto(a);
+                    if(current==5)ShowPage(5);
+                    status.Text="登录成功    ·    "+a[1];
+                }finally{exchanging=false;}
+            }catch(Exception e){
+                feedback.Foreground=Paint("#B44232");
+                feedback.Text=status.Text="登录失败    ·    "+e.Message;
+            }finally{
+                host.IsEnabled=user.IsEnabled=pass.IsEnabled=true;
+                signingIn=false;
+            }
+        }
+        pass.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){e.Handled=true;Login();}};
+        Add(row,Btn(account[0]==""?"登录":"重新登录",Login,true),0,8);
         if(account[0]=="")return;
         Add(row,Btn("退出并清除本机密钥",()=>{if(!exchanging&&Confirm("确认已备份密钥？")){File.Delete(CloudFile);SetAuto(LoadAccount());ShowPage(5);}}));
         Add(box,Text("当前账号  "+account[1]+" @ "+account[0]+"    ·    词库和方案在服务器可读",13,Jade),12);

@@ -521,7 +521,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL in_focus) override {
         // Signal activity only. Neither editor text nor credentials cross processes.
-        if (auto center=FindWindowW(nullptr,L"伏羲  ·  配置中心  α20"))
+        if (auto center=FindWindowW(nullptr,L"伏羲  ·  配置中心  α21"))
             PostMessageW(center,WM_APP+0x345,0,0);
         if (!in_focus) reset();
         else mode_->sync();
