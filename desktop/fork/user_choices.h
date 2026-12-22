@@ -296,7 +296,9 @@ public:
         if (!read_) return 0.0;
         const int count = bind(read_, scheme, code, text) && step_(read_) == 100 ? count_(read_, 0) : 0;
         reset_(read_);
-        return std::min(6.0, 1.8 * std::log1p(std::max(0, count)));
+        // A single mistaken pick should not displace an established spelling.
+        if (count <= 1) return count == 1 ? 0.55 : 0.0;
+        return std::min(5.5, 1.85 * std::log1p(count));
     }
 
     bool record(const std::string& scheme, const std::string& code, const std::string& text) {

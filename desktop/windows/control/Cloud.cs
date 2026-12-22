@@ -40,6 +40,8 @@ partial class Center {
         }
     }
     static void CheckCloudCrypto(){
+        if(Patch("h\na\n","1\nh\nb\n","out\na\nb\nc\n")!="out\nc\n" ||
+           Patch("h\na\n","0\nh\na\n","h\na\n")!="")throw new Exception("word delta");
         CheckSyncRoot();
         var k=RandomBytes(32);
         var c=ClipCrypt(true,k,Strict.GetBytes("伏羲"));
@@ -73,17 +75,17 @@ partial class Center {
         req.AllowAutoRedirect=false;
         req.Timeout=45000; req.ReadWriteTimeout=45000;
         req.Headers["Authorization"]="Basic "+Convert.ToBase64String(Strict.GetBytes(a[1]+":"+a[2]));
+        if(expected!=null)req.Headers["X-Revision"]=expected;
         try {
             if(body!=null){
                 req.Method="PUT";
                 req.ContentLength=body.Length;
-                if(expected!=null)req.Headers["X-Revision"]=expected;
                 using(var w=req.GetRequestStream())w.Write(body,0,body.Length);
             }
             using(var r=(System.Net.HttpWebResponse)req.GetResponse()){
                 if((int)r.StatusCode!=200)throw new IOException("请检查站点地址");
                 revision=r.Headers["X-Revision"];
-                if(slot=="words" && body==null && !Regex.IsMatch(revision??"","^[0-9]+$"))throw new IOException("无效的词库版本");
+                if((slot=="delta"||slot=="clip") && !Regex.IsMatch(revision??"","^[0-9]+$"))throw new IOException("无效的词库版本");
                 using(var stream=r.GetResponseStream())using(var m=new MemoryStream()){
                     var b=new byte[16384];int n;
                     while((n=stream.Read(b,0,b.Length))>0){
@@ -106,11 +108,123 @@ partial class Center {
                         throw new IOException("连接失败，请检查端口 "+u.Port+" 的 HTTPS 监听及防火墙");
                 }
                 if(res!=null&&(int)res.StatusCode==401)throw new IOException("账号或密码错误");
+                if(slot=="delta" && res!=null&&(int)res.StatusCode==404)throw new IOException("请先升级 Ubuntu 端 sync.py");
                 if(res!=null&&(int)res.StatusCode==404)throw new IOException("未找到同步接口，请检查 /v1/ 反向代理");
-                if(res!=null&&(int)res.StatusCode==409)throw new IOException("词库已更新，请重新合并");
+                if(res!=null&&(int)res.StatusCode==409)throw new RevisionConflict();
                 throw;
             }
         }
+    }
+    sealed class RevisionConflict:IOException {
+        public RevisionConflict():base("其他设备刚更新，请稍后重试"){}
+    }
+    static string Patch(string before,string reply,string merged){
+        if(!reply.StartsWith("1\n")&&!reply.StartsWith("0\n"))throw new IOException("请升级 Ubuntu 同步服务");
+        var known=new HashSet<string>(reply.Substring(2).Split('\n').Skip(1),StringComparer.Ordinal);
+        if(reply[0]=='1')known.UnionWith(before.Split('\n').Skip(1));
+        var lines=merged.Split('\n');
+        var changed=lines.Skip(1).Where(line=>line.Length>0&&!known.Contains(line)).ToArray();
+        return changed.Length==0?"":lines[0]+"\n"+string.Join("\n",changed)+"\n";
+    }
+    string SyncWords(string[] a){
+        for(int attempt=0;;attempt++){
+            string before="";
+            Transaction(db=>{before=Execute(db,"SELECT snapshot FROM fx_state WHERE id=1").FirstOrDefault()?[0]??"";});
+            var reply=Strict.GetString(Request(a,"delta",out var rev,null,before.Length==0?"0":before.Split('\n')[0]));
+            if(!reply.StartsWith("0\n")&&!reply.StartsWith("1\n"))throw new IOException("无效的增量响应");
+            string merged=Exchange(reply.Substring(2));
+            var patch=Patch(before,reply,merged);
+            if(patch=="")return "";
+            try{Request(a,"delta",out _,Strict.GetBytes(patch),rev);return "";}
+            catch(RevisionConflict)when(attempt<2){System.Threading.Thread.Sleep(500*(attempt+1));}
+        }
+    }
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    uint seenClip;
+    IntPtr seenWindow;
+    DateTime nextSync, nextPoll;
+    string clipRev="0",lastText="",pendingClip;
+    bool autoWords,autoClip;
+    void SetAuto(string[] a){
+        autoWords=a.Length>4 && a[4]=="1";
+        autoClip=a.Length>5 && a[5]=="1" && a[3]!="";
+        seenClip=GetClipboardSequenceNumber();
+        pendingClip=null;clipRev="0";lastText="";
+        nextSync=DateTime.MinValue;nextPoll=DateTime.MinValue;
+    }
+    string TransferClip(string[] a,string text,bool force=false){
+        var key=Convert.FromBase64String(a[3]);
+        var data=Request(a,"clip",out var rev,null,force?"0":clipRev);
+        string remote="";
+        try{if(data.Length!=0)remote=Strict.GetString(ClipCrypt(false,key,data));}
+        catch(InvalidDataException)when(force && text!=null){ /* confirmed manual replacement after key rotation */ }
+        if(text!=null){
+            if(text.Contains(a[3]))throw new IOException("不能发送剪贴板密钥");
+            if((data.Length!=0?remote:lastText)!=text)
+                Request(a,"clip",out rev,ClipCrypt(true,key,Strict.GetBytes(text)),rev);
+            lastText=text;
+        }else if(data.Length>0)lastText=remote;
+        clipRev=rev;
+        return text==null?remote:"";
+    }
+    void ReceiveClip(string text){
+        if(string.IsNullOrEmpty(text))return;
+        Clipboard.SetText(text);
+        seenClip=GetClipboardSequenceNumber();
+    }
+    async void SyncTick(){
+        if(!autoWords&&!autoClip)return;
+        var seq=GetClipboardSequenceNumber();
+        if(autoClip&&seq!=seenClip){
+            try{
+                pendingClip=null;
+                if(!Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") &&
+                   !Clipboard.ContainsData("CanIncludeInClipboardHistory") &&
+                   !Clipboard.ContainsData("CanUploadToCloudClipboard") && Clipboard.ContainsText()){
+                    var t=Clipboard.GetText();
+                    if(!string.IsNullOrWhiteSpace(t)&&Strict.GetByteCount(t)<=65536)pendingClip=t;
+                }
+                seenClip=seq;
+            }catch(ExternalException){return;}
+        }
+        var window=GetForegroundWindow();
+        var now=DateTime.UtcNow;
+        if(exchanging||now<nextSync||pendingClip==null&&window==seenWindow&&now<nextPoll)return;
+        seenWindow=window;
+        nextPoll=now.AddSeconds(10);
+        nextSync=now.AddSeconds(2);
+        exchanging=true;
+        try{
+            var account=LoadAccount();
+            var text=pendingClip;
+            Exception clipError=null;
+            if(autoClip)try{
+                var received=await System.Threading.Tasks.Task.Run(()=>TransferClip(account,text));
+                if(seq==GetClipboardSequenceNumber()){
+                    pendingClip=null;
+                    if(text==null)ReceiveClip(received);
+                }
+            }catch(Exception failure){clipError=failure;}
+            if(autoWords)await System.Threading.Tasks.Task.Run(()=>SyncWords(account));
+            if(clipError!=null)throw clipError;
+            status.Text="自动同步完成    ·    "+DateTime.Now.ToString("HH:mm:ss");
+        }catch(Exception e){
+            nextSync=DateTime.UtcNow.AddSeconds(10);
+            status.Text="自动同步稍后重试    ·    "+e.Message;
+        }finally{exchanging=false;}
+    }
+    IntPtr SyncFocus(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){
+        if(msg==0x8345)nextPoll=DateTime.MinValue;
+        return IntPtr.Zero;
+    }
+    void StartCloud(){
+        SourceInitialized+=(s,e)=>((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this)).AddHook(SyncFocus);
+        try{SetAuto(LoadAccount());}catch{return;}
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(650)};
+        timer.Tick+=(s,e)=>SyncTick();
+        timer.Start();
+        Closed+=(s,e)=>timer.Stop();
     }
     async void CloudRun(Func<string> task,Action<string> done=null){
         if(exchanging)return;
@@ -140,18 +254,24 @@ partial class Center {
                 host.Text=a[0];
                 if(account[0]!=""&&a[0]==SyncRoot(account[0])&&a[1]==account[1])a[3]=account[3];
             }catch(InvalidDataException e){status.Text=e.Message;return;}
-            CloudRun(()=>{Request(a,"account",out _);SaveAccount(a);return "";},x=>ShowPage(5));
+            CloudRun(()=>{Request(a,"account",out _);SaveAccount(a);return "";},x=>{SetAuto(a);ShowPage(5);});
         },true),0,8);
         if(account[0]=="")return;
-        Add(row,Btn("退出并清除本机密钥",()=>{if(!exchanging&&Confirm("确认已备份密钥？")){File.Delete(CloudFile);ShowPage(5);}}));
+        Add(row,Btn("退出并清除本机密钥",()=>{if(!exchanging&&Confirm("确认已备份密钥？")){File.Delete(CloudFile);SetAuto(LoadAccount());ShowPage(5);}}));
         Add(box,Text("当前账号  "+account[1]+" @ "+account[0]+"    ·    词库和方案在服务器可读",13,Jade),12);
         row=Add(box,Stack(true),10);
-        Add(row,Btn("合并词库",()=>CloudRun(()=>{
-            var peer=Request(account,"words",out var rev);
-            var merged=Exchange(Strict.GetString(peer));
-            Request(account,"words",out _,Strict.GetBytes(merged),rev);
-            return "";
-        }),true),0,8);
+        Add(box,Text("配置中心运行时自动同步，可最小化。关闭后暂停。复制和剪切会发送加密文本，接收会更新系统剪贴板。",13,Muted),8);
+        var switches=Add(box,Stack(true),8);
+        Action<bool,bool> configure=(words,clip)=>{
+            if(exchanging){status.Text="正在同步，请稍后再切换";return;}
+            var updated=account.Take(4).Concat(new[]{words?"1":"0",clip?"1":"0"}).ToArray();
+            SaveAccount(updated);SetAuto(updated);ShowPage(5);
+        };
+        Add(switches,Btn(autoWords?"关闭词库自动同步":"开启词库自动同步",()=>configure(!autoWords,autoClip),autoWords),0,8);
+        if(account[3]!="")Add(switches,Btn(autoClip?"关闭剪贴板自动同步":"开启剪贴板自动同步",()=>{
+            if(autoClip||Confirm("配置中心运行时自动加密发送新复制或剪切的文本，接收时替换系统剪贴板？"))configure(autoWords,!autoClip);
+        },autoClip));
+        Add(row,Btn("合并词库",()=>CloudRun(()=>SyncWords(account)),true),0,8);
         Add(row,Btn("上传方案",()=>{
             var d=new Microsoft.Win32.OpenFileDialog{Filter="Rime ZIP|*.zip"};
             if(d.ShowDialog()!=true||!Confirm("替换云端方案 ZIP？"))return;
@@ -176,7 +296,7 @@ partial class Center {
             var value=key.Password.Trim();
             if(value==account[2]||Convert.FromBase64String(value).Length!=32)throw new InvalidDataException("请输入独立密钥");
             if(account[3]!=""&&!Confirm("替换本机密钥？旧密文仍需要原密钥。"))return;
-            account[3]=value;SaveAccount(account);ShowPage(5);
+            account[3]=value;SaveAccount(account);SetAuto(account);ShowPage(5);
         }),0,8);
         Add(row,Btn("生成密钥",()=>{
             var value=Convert.ToBase64String(RandomBytes(32));
@@ -187,12 +307,8 @@ partial class Center {
         Add(row,Btn("发送文本",()=>{
             if(!Confirm("加密发送系统剪贴板当前文本？"))return;
             var text=Clipboard.GetText();
-            CloudRun(()=>{Request(account,"clip",out _,ClipCrypt(true,Convert.FromBase64String(account[3]),Strict.GetBytes(text)));return "";});
+            CloudRun(()=>TransferClip(account,text,true));
         }),0,8);
-        Add(row,Btn("接收文本",()=>CloudRun(()=>{
-            var packet=Request(account,"clip",out _);
-            if(packet.Length==0)throw new IOException("暂无云剪贴板");
-            return Strict.GetString(ClipCrypt(false,Convert.FromBase64String(account[3]),packet));
-        },text=>Clipboard.SetText(text))));
+        Add(row,Btn("接收文本",()=>CloudRun(()=>TransferClip(account,null,true),ReceiveClip)));
     }
 }
