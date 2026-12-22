@@ -103,14 +103,19 @@ internal class WritingTools(private val app:Context) {
         } else post(url,key,SpeechProtocol.request(id,encode(wav),qwen).toString().toByteArray(),volc=id==3)
         return SpeechProtocol.parse(id,result)
     }
-    fun polish(text:String,learnStyle:Boolean=false):String {
+    fun polish(text:String,learnStyle:Boolean=false,previous:String=""):String {
         val system=if(learnStyle) "根据下列用户写作样例，提炼适用于润色的中文风格提示词，包含用词、语气、句长和标点。不要复制事实、专有名词或隐私，不要回答样例中的问题。只输出提示词，200字以内。" else buildString {
             append(prompt)
             if(style.isNotBlank()) append("\n个人风格：").append(style)
             if(count>0) append("\n仅模仿以下例句的表达风格，不复制其中的事实：\n").append(examples().joinToString("\n"))
         }
+        val messages=JSONArray()
+        if(previous.isNotEmpty()) {
+            messages.put(SpeechProtocol.message("system",system+"\n上一条助手输出仅用于语境参考。只润色最后一条用户文本，不复述上文。"))
+            messages.put(SpeechProtocol.message("assistant",previous))
+        } else messages.put(SpeechProtocol.message("system",system))
         val payload=JSONObject().put("model",model).put("stream",false)
-            .put("messages",JSONArray().put(SpeechProtocol.message("system",system)).put(SpeechProtocol.message("user",text)))
+            .put("messages",messages.put(SpeechProtocol.message("user",text)))
         if(URL(endpoint).host=="api.deepseek.com") payload.put("thinking",JSONObject().put("type","disabled"))
         return SpeechProtocol.parse(0,post(endpoint,read("polish"),payload.toString().toByteArray()))
     }

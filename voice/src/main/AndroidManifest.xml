@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries><package android:name="cn.fuxi"/></queries>
-    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <permission android:name="cn.fuxi.voice.TRANSCRIBE" android:protectionLevel="signature"/>
     <application android:label="伏羲离线语音 · 中文" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
-        <activity android:name=".Listen" android:exported="true" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|keyboardHidden"/>
+        <provider android:name=".Transcriber" android:authorities="cn.fuxi.voice.asr"
+            android:permission="cn.fuxi.voice.TRANSCRIBE" android:exported="true"/>
     </application>
 </manifest>

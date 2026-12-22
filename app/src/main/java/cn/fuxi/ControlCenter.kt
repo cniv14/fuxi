@@ -52,6 +52,10 @@ class ControlCenter : ComponentActivity() {
     private var custom=false
     private val timeline=Timeline()
     private var heatTab=0
+    private val microphone=registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        toast(if(granted) "麦克风已授权" else "未授权，请在系统应用权限中允许使用麦克风")
+        show()
+    }
     private val picker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val kind=action
         action=""
@@ -302,7 +306,7 @@ class ControlCenter : ComponentActivity() {
     }
     private fun findSetting() {
         val pages=titles.indices.map { i -> Triple(titles[i],notes[i],i) }+listOf(
-            Triple("候选设置","轮盘 滑行 纠错 分词 手势 飞字 动效 单双列 编码",13),
+            Triple("候选设置","轮盘 滑行 纠错 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
             Triple("字体与布局","滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",1),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP",2),
             Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",-2),
@@ -592,6 +596,25 @@ class ControlCenter : ComponentActivity() {
             },12)
         }
         if(page==13) {
+            card("画手势") {
+                toggle("在键盘上画图触发操作","draw_gestures",true,true)
+                if(p.flag("draw_gestures")) {
+                    note("没有待选编码时，从全键盘任一字母起笔，画出闭合图形后松手。顺时针、逆时针都可以。")
+                    for(shape in DrawGesture.entries) {
+                        val actions=DrawGesture.actions
+                        val current=p.string(shape.pref,shape.default)
+                        item(shape.title,actions[current] ?: "不绑定") {
+                            AlertDialog.Builder(this@ControlCenter).setTitle(shape.title)
+                                .setSingleChoiceItems(actions.values.toTypedArray(),actions.keys.indexOf(current)) { dialog,index ->
+                                    p.set(shape.pref,actions.keys.elementAt(index))
+                                    dialog.dismiss()
+                                    show()
+                                }.show()
+                        }
+                    }
+                    slider("图形最小宽高（dp）","draw_size",42,120,66)
+                }
+            }
             card("滑行与纠错") {
                 toggle("连续滑行输入","glide_input",false,true)
                 if(p.flag("glide_input",false)) {
@@ -1724,12 +1747,15 @@ class ControlCenter : ComponentActivity() {
         }
         card("语音输入 · 下滑 Shift") {
             toggle("语音波形和 AI 润色动效","ai_motion")
-            note("松开后进入录音页，点停止识别，回到原应用后点文字插入。密码框和隐私模式禁用。自定义键盘里可重新绑定语音和润色。")
+            note("画圈或下滑 Shift 在键盘上方录音，停止后预览并点插入。密码框和隐私模式禁用。")
+            if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0)
+                button("授权使用麦克风",true) { microphone.launch(android.Manifest.permission.RECORD_AUDIO) }
+            item("画手势","配置圆形、三角形、方框的操作") { go(13) }
             val choice=Spinner(this@ControlCenter)
             choice.adapter=ArrayAdapter(this@ControlCenter,android.R.layout.simple_spinner_dropdown_item,SpeechProtocol.names)
             choice.setSelection(ai.provider)
             put(choice,10)
-            val installed=packageManager.checkSignatures(packageName,"cn.fuxi.voice")==android.content.pm.PackageManager.SIGNATURE_MATCH
+            val installed=hasOfflineSpeech()
             val description=label("",13,muted)
             put(description,6)
             val key=field("所选服务 API 密钥 · 已保存时留空沿用",secret=true)
@@ -1742,7 +1768,7 @@ class ControlCenter : ComponentActivity() {
                     model.isEnabled=position==2
                     key.hint=if(ai.has(position)) "已保存" else if(position==0) "离线识别无需密钥" else "请填写对应服务密钥"
                     description.text=when(position) {
-                        0 -> if(installed) "已安装离线中文插件 · 本机识别" else "需从发布页单独安装伏羲离线语音 APK，内含 Vosk 框架和中文模型。"
+                        0 -> if(installed) "已安装离线中文插件 · 本机识别" else "需从发布页单独安装或升级伏羲离线语音插件 1.1，内含 Vosk 框架和中文模型。"
                         1 -> "DeepSeek ASR · 上传完整 WAV，最长 120 秒"
                         2 -> "千问 ASR · 阿里云百炼北京地域密钥"
                         else -> "豆包录音文件识别极速版 · 新版填 API Key，旧版填 AppID:AccessToken"
@@ -1758,12 +1784,12 @@ class ControlCenter : ComponentActivity() {
                     work("正在保存…") { ai.voice(id,token,name) }
                 }
                 button("获取离线插件") {
-                    startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/cniv14/fuxi/releases/tag/v0.2.0-alpha.23")))
+                    startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/cniv14/fuxi/releases/tag/v0.2.0-alpha.24")))
                 }
             }
         }
         card("AI 润色 · 下滑退格") {
-            note("先选中文字，未选择时取光标前的当前段落。确认后发送原文、提示词及保存的风格示例，预览后再替换。下滑 Z（Undo）撤销。")
+            note("先选中文字，未选择时取光标前的当前段落。确认后发送原文、提示词及保存的风格示例，预览后再替换。下滑 Z（Undo）撤销。点「加上文」可带入当前输入会话上次润色结果的末尾 2000 字，关闭键盘后清空。")
             val url=field("兼容 Chat Completions 的 HTTPS 地址",ai.endpoint)
             val model=field("模型或推理接入点 ID",ai.model)
             val key=field(if(ai.hasPolish) "密钥 · 同地址留空沿用" else "润色 API 密钥",secret=true)

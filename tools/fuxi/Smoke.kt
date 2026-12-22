@@ -140,6 +140,29 @@ fun main(args: Array<String>) = runBlocking {
     val trace="helo".mapIndexed { i,c -> TraceKey(c,i*20f,if(i%2==0) 0f else 40f,i*100L) }
     check("hello" in glideSpellings(trace))
     check(FuxiEngine.alternatives(glideSpellings(trace),Scheme.English.bit).any { it.text=="hello" })
+    val stroke=DrawStroke()
+    for(direction in listOf(1,-1)) {
+        stroke.clear()
+        for(i in 0..60) {
+            val a=direction*i*Math.PI/30
+            stroke.add(120f+60f*Math.cos(a).toFloat(),84f+46f*Math.sin(a).toFloat())
+        }
+        check(stroke.bent() && stroke.recognize(66)==DrawGesture.Circle && stroke.recognize(110)==null)
+        for(n in 3..4) {
+            stroke.clear()
+            for(i in 0..n*15) {
+                val angle=direction*2*Math.PI/n
+                val a=(i/15)*angle
+                val t=i%15/15.0
+                stroke.add((80+74*((1-t)*Math.cos(a)+t*Math.cos(a+angle))).toFloat(),
+                    (80+74*((1-t)*Math.sin(a)+t*Math.sin(a+angle))).toFloat())
+            }
+            check(stroke.recognize(66)==if(n==3) DrawGesture.Triangle else DrawGesture.Box)
+        }
+    }
+    stroke.clear()
+    for(i in 0..30) stroke.add(i*6f,i*4f)
+    check(!stroke.bent() && stroke.recognize(66)==null)
     val track=GlideTrack()
     val testCell=Slot(Position(0,0),0,0,40,60)
     fun point(c:Char,x:Int) = track.record(c,testCell,x.toFloat(),20f,x.toLong())

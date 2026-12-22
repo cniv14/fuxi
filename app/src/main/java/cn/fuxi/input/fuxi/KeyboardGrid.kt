@@ -14,6 +14,11 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
     var glide:((List<TraceKey>)->Unit)?=null
     var onNeighbours:((Map<Char,String>)->Unit)?=null
     var startDistance=135
+    var draw:((DrawGesture)->Boolean)?=null
+    var canDraw:()->Boolean={ false }
+    var minSize=66
+    private val stroke=DrawStroke()
+    private val density=resources.displayMetrics.density
     private val trace=GlideTrack()
     private var lastX=0f
     private var lastY=0f
@@ -36,6 +41,7 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
         trace.record(letter,cell,x,y,time)
     }
     private fun sample(x:Float,y:Float,time:Long) {
+        if(draw!=null) stroke.add(x/density,y/density)
         if(trace.empty) {
             trail.moveTo(x,y)
         } else {
@@ -53,14 +59,15 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
         lastTime=time
     }
     override fun dispatchTouchEvent(e:MotionEvent):Boolean {
-        if(glide==null) return super.dispatchTouchEvent(e)
+        if(glide==null && draw==null) return super.dispatchTouchEvent(e)
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 trace.clear()
+                stroke.clear()
                 trail.rewind()
                 captured=false
                 sample(e.x,e.y,e.eventTime)
-                tracing=!trace.empty
+                tracing=!trace.empty && (glide!=null || canDraw())
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 tracing=false
@@ -72,7 +79,7 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
                 if(tracing) {
                     for(i in 0 until e.historySize) sample(e.getHistoricalX(i),e.getHistoricalY(i),e.getHistoricalEventTime(i))
                     sample(e.x,e.y,e.eventTime)
-                    if(!captured && trace.ready(startDistance)) {
+                    if(!captured && (glide!=null && trace.ready(startDistance) || draw!=null && canDraw() && stroke.bent())) {
                         captured=true
                         val cancel=MotionEvent.obtain(e)
                         cancel.action=MotionEvent.ACTION_CANCEL
@@ -90,7 +97,11 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
         if(e.actionMasked==MotionEvent.ACTION_CANCEL || e.actionMasked==MotionEvent.ACTION_UP) {
             captured=false
             tracing=false
-            if(e.actionMasked==MotionEvent.ACTION_UP && !trace.empty) glide?.invoke(trace.finish())
+            if(e.actionMasked==MotionEvent.ACTION_UP && !trace.empty) {
+                val shape=if(draw!=null && canDraw()) stroke.recognize(minSize) else null
+                if((shape==null || draw?.invoke(shape)!=true) && trace.ready(startDistance))
+                    glide?.invoke(trace.finish())
+            }
             trace.clear()
             invalidate()
         }

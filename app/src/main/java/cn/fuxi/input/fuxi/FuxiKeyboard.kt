@@ -65,6 +65,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
     }
     fun keyDown(key:KeyUsage) {
+        if(floating!=null && searchPanel==null) closeFloat()
         if(!personal || !prefs.flag("stats")) return
         if(usage.isEmpty()) postDelayed(flushUsage,750)
         usage[key]=(usage[key] ?: 0)+1
@@ -299,8 +300,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(normalHeight>0 && rows.layoutParams.height!=normalHeight) rows.layoutParams=LayoutParams(-1,normalHeight)
     }
     private fun leaveSearch() {
-        val target=searchPanel ?: return
-        removeView(target)
+        if(searchPanel==null) return
+        closeFloat()
         searchPanel=null
         ime.currentInputEditorInfo?.let { start(it) }
     }
@@ -343,7 +344,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     fun start(info:EditorInfo) {
         finish()
-        VoiceResult.changed={ post { if(header.childCount>0 && !composing && !panel && !group) render() } }
         setPadding(dp(4),dp(prefs.number("keyboard_top",2)),dp(4),dp(prefs.number("keyboard_bottom",3)))
         pure=prefs.pure
         direct=!supports(info)
@@ -393,11 +393,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun finish() {
-        polishJob?.cancel()
+        closeFloat()
+        previousOutput=""
         undoPolish=null
-        VoiceResult.changed=null
         removeCallbacks(expireTip)
-        searchPanel?.let { removeView(it) }
         searchPanel=null
         draft=null
         englishRun=false
@@ -550,6 +549,20 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             grid.startDistance=prefs.number("glide_distance",135)
             grid.glide=::glide
             grid.trailColor(painter.skin.accent)
+        }
+        if(letters && prefs.flag("draw_gestures") && searchPanel==null && !prefs.flag("private",false)) {
+            grid.trailColor(painter.skin.accent)
+            grid.minSize=prefs.number("draw_size",66).coerceIn(42,120)
+            grid.canDraw={ !composing && !waiting && searchPanel==null && draft==null }
+            grid.draw={ shape ->
+                val key=prefs.string(shape.pref,shape.default)
+                if(key.isEmpty() || key !in DrawGesture.actions || composing || waiting || searchPanel!=null) false
+                else {
+                    if(haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    action(key)
+                    true
+                }
+            }
         }
         if(letters && !nativeInput && prefs.flag("adjacent_keys",true)) grid.onNeighbours={ neighbours=it }
         for((r,row) in page.rows.withIndex()) for((c,key) in row.keys.withIndex()) {
@@ -1178,23 +1191,127 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         action(key)
     }
 
-    private var polishJob:Job?=null
+    private var toolJob:Job?=null
     private var undoPolish:PolishEdit?=null
     private var undoUntil=0L
     private fun toast(text:String)=Toast.makeText(ime,text,Toast.LENGTH_SHORT).show()
+    private var previousOutput=""
+    private var floating:android.widget.PopupWindow?=null
+    private fun closeFloat() {
+        toolJob?.cancel()
+        toolJob=null
+        floating?.dismiss()
+        floating=null
+        syncBack()
+    }
+
+    // Separate IME subwindow, so opening tools never changes the editor's bottom inset.
+    private fun showFloat(view:View,heightDp:Int):Boolean {
+        closeFloat()
+        if(!isAttachedToWindow) return false
+        val pos=IntArray(2)
+        getLocationOnScreen(pos)
+        val gap=dp(if(view===searchPanel) 48 else 5)
+        val h=minOf(dp(heightDp),pos[1]-gap-dp(28))
+        if(h<dp(if(heightDp==228) 132 else 102)) { toast("键盘上方空间不足");return false }
+        val frame=FrameLayout(ime).apply {
+            background=GradientDrawable().apply {
+                setColor(prefs.color(0) or Color.BLACK)
+                cornerRadius=dp(16).toFloat()
+                setStroke(dp(1),prefs.color(3))
+            }
+            clipToOutline=true
+            setPadding(dp(4),dp(4),dp(4),dp(4))
+            addView(view,FrameLayout.LayoutParams(-1,-1))
+        }
+        val win=android.widget.PopupWindow(frame,width-dp(10),h,false).apply {
+            isClippingEnabled=false
+            elevation=dp(6).toFloat()
+            inputMethodMode=android.widget.PopupWindow.INPUT_METHOD_NOT_NEEDED
+            animationStyle=0
+        }
+        try { win.showAsDropDown(this,dp(5),-height-h-gap,Gravity.START) }
+        catch(_:android.view.WindowManager.BadTokenException) { return false }
+        floating=win
+        syncBack()
+        if(prefs.flag("ai_motion")) {
+            frame.translationY=dp(8).toFloat()
+            frame.alpha=0f
+            frame.animate().translationY(0f).alpha(1f).setDuration(150).start()
+        }
+        return true
+    }
     private fun startVoice() {
-        ime.startActivity(android.content.Intent(ime,VoiceActivity::class.java)
-            .putExtra("target",ime.currentInputEditorInfo?.packageName)
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        val tools=WritingTools(ime)
+        val id=tools.provider
+        if(ime.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) {
+            toast("请先在伏羲设置 → 语音与 AI 润色中授权麦克风");return
+        }
+        if(id==0 && !ime.hasOfflineSpeech()) { toast("请安装伏羲离线语音插件 1.1");return }
+        val mic=VoiceInput()
+        val box=LinearLayout(ime).apply { orientation=VERTICAL }
+        val label=TextView(ime).apply {
+            text=SpeechProtocol.names[id]+" · 正在录音"
+            gravity=Gravity.CENTER
+            setTextColor(prefs.color(2));textSize=16f
+            setPadding(dp(10),0,dp(10),0)
+        }
+        val wave=SignalView(ime)
+        val controls=LinearLayout(ime)
+        box.addView(android.widget.ScrollView(ime).apply { addView(label) },LayoutParams(-1,0,1f))
+        box.addView(wave,LayoutParams(-1,dp(32)))
+        box.addView(controls,LayoutParams(-1,dp(42)))
+        fun button(title:String,run:()->Unit) {
+            controls.addView(textButton(title,15f,run).apply {
+                setTextColor(prefs.color(2));background=tile(prefs.color(3))
+            },LayoutParams(0,-1,1f).apply {setMargins(dp(3),0,dp(3),0)})
+        }
+        fun cancel() { controls.removeAllViews();button("取消") { closeFloat() } }
+        cancel()
+        button(if(id==0) "结束识别" else "停止并发送") { mic.stopped=true;cancel() }
+        if(!showFloat(box,156)) return
+        val connection=ime.currentInputConnection
+        toolJob=ime.serviceScope.launch {
+            try {
+                val data=mic.record(wave)
+                if(id!=0 && !mic.stopped) {
+                    label.text="已录满 120 秒，发送至 "+SpeechProtocol.names[id]+"？"
+                    wave.visibility=GONE
+                    val send=kotlinx.coroutines.CompletableDeferred<Unit>()
+                    cancel()
+                    button("发送识别") { send.complete(Unit) }
+                    send.await()
+                    wave.visibility=VISIBLE
+                }
+                cancel()
+                label.text="识别中 · "+SpeechProtocol.names[id]
+                wave.level=-1f
+                val voice=withContext(Dispatchers.IO) {
+                    if(id==0) ime.offlineSpeech(data) else tools.speech(id,data)
+                }.take(16000)
+                require(voice.isNotBlank()) { "没有识别到语音" }
+                wave.visibility=GONE
+                label.text=voice
+                button("重录") { startVoice() }
+                button("插入") {
+                    if(connection===ime.currentInputConnection && personal && !composing && ime.commitText(voice)) closeFloat()
+                    else toast("请先完成选词或检查输入框")
+                }
+            } catch(e:CancellationException) { throw e }
+              catch(e:Exception) {
+                cancel()
+                wave.visibility=GONE
+                label.text=if(e is java.io.IOException) "识别失败，请检查插件或网络" else e.message ?: "识别失败"
+                button("重录") { startVoice() }
+            }
+        }
     }
     private fun polish() {
         val ai=WritingTools(ime)
-        if(!ai.hasPolish) { toast("请先设置润色 API");ime.settings(18);return }
+        if(!ai.hasPolish) { toast("请先在语音与 AI 润色中设置润色 API");return }
         val ic=ime.currentInputConnection ?: return
         val edit=runCatching { PolishEdit.capture(ic) }.getOrElse { toast(it.message ?: "无法读取选区");return }
-        panel=true;syncBack()
-        keys.forEach { it.cancel() }
-        rows.removeAllViews()
+        var contextOn=false
         val content=LinearLayout(ime).apply { orientation=VERTICAL;setPadding(dp(8),dp(3),dp(8),dp(5)) }
         val text=TextView(ime).apply { setTextColor(prefs.color(2));textSize=16f;setPadding(dp(10),dp(6),dp(10),dp(6)) }
         val holder=android.widget.ScrollView(ime).apply { addView(text) }
@@ -1203,24 +1320,32 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         content.addView(wave,LayoutParams(-1,dp(36)))
         content.addView(holder,LayoutParams(-1,0,1f))
         content.addView(controls,LayoutParams(-1,dp(50)))
-        rows.addView(content,LayoutParams(-1,-1))
+        if(!showFloat(content,228)) return
         fun button(name:String,click:()->Unit) {
             controls.addView(textButton(name,14f,click).apply {
-                setTextColor(prefs.color(2));background=tile(prefs.color(0))
+                setTextColor(prefs.color(2));background=tile(prefs.color(3))
+                setSingleLine()
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                    this,10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
             },LayoutParams(0,-1,1f).apply {setMargins(dp(3),dp(3),dp(3),dp(3))})
         }
-        fun cancel()=button("取消") { returnToMain() }
+        fun cancel()=button("取消") { closeFloat() }
         fun preview(value:String?) {
             wave.visibility=GONE
             controls.removeAllViews()
             text.text=if(value==null) "确认发送到 "+java.net.URI(ai.endpoint).host+" · 风格示例 "+ai.count+" 条\n\n"+edit.text
                 else "润色结果\n$value\n\n原文\n"+edit.text
+            if(contextOn) text.append("\n\n随请求发送的上次输出\n"+previousOutput)
             holder.scrollTo(0,0)
             if(value!=null && prefs.flag("ai_motion")) {
                 text.alpha=0f;text.translationY=dp(12).toFloat()
                 text.animate().translationY(0f).alpha(1f).setDuration(300).start()
             }
             cancel()
+            if(previousOutput.isNotEmpty()) button(if(contextOn) "✓ 上文" else "加上文") {
+                contextOn=!contextOn
+                preview(value)
+            }
             button("记风格") {
                 controls.removeAllViews()
                 text.text="将原文前 500 字保存为风格示例？以后的润色请求会把示例发给已配置的服务。"
@@ -1237,9 +1362,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 controls.removeAllViews();cancel()
                 wave.visibility=VISIBLE
                 text.text="正在润色…\n\n"+edit.text
-                polishJob=ime.serviceScope.launch {
+                toolJob=ime.serviceScope.launch {
                     try {
-                        val output=withContext(Dispatchers.IO) { ai.polish(edit.text) }
+                        val prior=if(contextOn) previousOutput else ""
+                        val output=withContext(Dispatchers.IO) { ai.polish(edit.text,previous=prior) }
+                        previousOutput=output.takeLast(2000)
+                        contextOn=false
                         if(content.isAttachedToWindow) preview(output)
                     } catch(e:CancellationException) { throw e }
                       catch(e:Exception) { preview(value);toast(e.message ?: "润色失败") }
@@ -1247,13 +1375,13 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             }
             if(value!=null) button("应用") {
                 try {
-                    check(ime.currentInputConnection===ic)
+                    check(!composing && ime.currentInputConnection===ic) { "请先完成选词或检查输入框" }
                     edit.apply(ic,value)
                     undoPolish=edit
                     undoUntil=SystemClock.elapsedRealtime()+12000
-                    returnToMain()
+                    closeFloat();render()
                     toast("已应用 · 下滑 Z 撤销")
-                } catch(e:Exception) { toast(e.message ?: "无法替换");returnToMain() }
+                } catch(e:Exception) { toast(e.message ?: "无法替换");closeFloat() }
             }
         }
         preview(null)
@@ -1268,6 +1396,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     "Tab","Del","Sel","Cut","Copy","Paste","Home","End") || key.startsWith("rime:") -> return
             }
         }
+        if(floating!=null && searchPanel==null) closeFloat()
         if(key=="Voice" || key=="Polish") {
             if(!personal) { toast("当前输入框不允许使用语音或润色");return }
             if(composing || waiting || draft!=null) { toast("请先完成选词");return }
@@ -1534,16 +1663,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             removeCallbacks(expireTip);postDelayed(expireTip,remaining+10)
             return
         }
-        val voice=VoiceResult.get(ime.currentInputEditorInfo?.packageName)
-        if(voice!=null && personal && !panel && !editing) {
-            tool(textButton("语音 · "+voice,16f) {
-                if(VoiceResult.get(ime.currentInputEditorInfo?.packageName)==voice && ime.commitText(voice)) VoiceResult.clear()
-                render()
-            }.apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END },6f,true)
-            icon(R.drawable.ic_clip_close,"放弃语音输入") { VoiceResult.clear();render() }
-            removeCallbacks(expireTip);postDelayed(expireTip,120001)
-            return
-        }
         val tip=RecentClip.current()
         if(tip!=null && !panel && !editing && prefs.flag("clip_suggest") && !prefs.flag("private",false)
             && ime.currentInputEditorInfo?.let { clipAllowed(it) }==true) {
@@ -1615,10 +1734,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         syncBack()
     }
 
-    private val subPage get()=searchPanel!=null || draft!=null || screen!=null || panel || editing || numbers || group
+    private val subPage get()=floating!=null || searchPanel!=null || draft!=null || screen!=null || panel || editing || numbers || group
     fun returnToMain():Boolean {
-        polishJob?.cancel()
         if(searchPanel!=null) { leaveSearch();return true }
+        if(floating!=null) { closeFloat();return true }
         if(draft!=null) { draftKey("Esc"); return true }
         if(numberMenu?.showing==true) { dismissNumber(); return true }
         if(!subPage) return false
@@ -1673,6 +1792,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     fun clipboardChanged() {
         if(prefs.clipboardAvailable(personal)) (rows.getChildAt(0) as? ClipboardPanel)?.refresh(false)
         searchPanel?.refresh(false)
+        if(searchPanel==null) ((floating?.contentView as? FrameLayout)?.getChildAt(0) as? ClipboardPanel)?.refresh(false)
         if(header.childCount>0 && !composing && !group && draft==null && !panel) render()
     }
     private fun clips(phrases:Boolean,searching:Boolean):ClipboardPanel {
@@ -1691,8 +1811,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     panel=false
                     direct=false; latin=false; pure=false; numbers=false; editing=false; screen=null
                     searchPanel=view
-                    addView(view,0,LayoutParams(-1,minOf(dp(290),maxOf(dp(122),(resources.displayMetrics.heightPixels*.85).toInt()-normalHeight-preview.reservedHeight))))
                     buildRows();render()
+                    if(!showFloat(view,330)) leaveSearch()
                 } else {
                     leaveSearch()
                     openPanel(if(tab) "Phrases" else "Clipboard")
@@ -1701,7 +1821,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun openPanel(kind:String) {
+        closeFloat()
         dismissNumber()
+        if(kind in listOf("Clipboard","Phrases") && prefs.flag("clip_up",false)) {
+            if(panel) returnToMain()
+            if(showFloat(clips(kind=="Phrases",false),380)) return
+        }
         if(kind=="Edit") {
             screen=null
             panel=false
@@ -1724,8 +1849,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             exit()
         },exit)
         else if(kind=="Clipboard" || kind=="Phrases") {
-            if(prefs.flag("clip_up",false)) rows.layoutParams=LayoutParams(-1,
-                maxOf(normalHeight,minOf(dp(530),(resources.displayMetrics.heightPixels*.62f).toInt())))
             clips(kind=="Phrases",false)
         }
         else PalettePanel(ime,prefs,kind=="Emoji",personal,::literal,
