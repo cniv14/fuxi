@@ -20,11 +20,11 @@ using Path=System.IO.Path;
 [assembly: AssemblyTitle("伏羲配置中心")]
 [assembly: AssemblyProduct("伏羲输入法")]
 [assembly: AssemblyCompany("Fuxi")]
-[assembly: AssemblyVersion("0.2.21.0")]
-[assembly: AssemblyFileVersion("0.2.21.0")]
+[assembly: AssemblyVersion("0.2.22.0")]
+[assembly: AssemblyFileVersion("0.2.22.0")]
 
 partial class Center : Window {
-    const string Caption="伏羲  ·  配置中心  α21";
+    const string Caption="伏羲  ·  配置中心  α22";
     const string Ink="#17313D", Jade="#007A68", Soft="#E9F4F1", Muted="#536D77", Paper="#F2F6F7", White="#FFFFFF";
     static string ServiceDirectory(){
         var path=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
@@ -167,7 +167,7 @@ partial class Center : Window {
             Add(r,new Image{Source=new BitmapImage(new Uri(Path.Combine(folder,mode+"-40.png"))),Width=21},0,10);
             Add(r,Text(mode=="xiantian"?"先天    半角符号":"后天    全角符号",13,"#DCF0F1"));
         }
-        Add(foot,Text("FUXI    /    α21",11,"#93ABB6",true),22);
+        Add(foot,Text("FUXI    /    α22",11,"#93ABB6",true),22);
         var links=Stack();links.Margin=new Thickness(12,24,12,0);sidebar.Children.Add(links);
         var brand=Add(links,Stack(true),0);brand.Margin=new Thickness(10,0,0,24);
         Add(brand,new Image{Source=Icon,Width=39,Height=39},0,12);Add(brand,Text("伏羲",23,White,true));
@@ -193,7 +193,7 @@ partial class Center : Window {
         }};
         var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
         timer.Tick+=(s,e)=>tick?.Invoke();timer.Start();
-        ShowPage(initial);StartSync();StartCloud();
+        StartCloud();ShowPage(initial);StartSync();
     }
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr FindWindow(string cls,string title);
     [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
