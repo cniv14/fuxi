@@ -6,7 +6,7 @@ python -m pip install pywin32 pefile
 if ($LASTEXITCODE) { throw 'Windows packaging modules unavailable' }
 & windows/control/build.ps1
 & windows/control/build.ps1 -UiTest
-g++ -std=c++17 -O2 -static -shared -s ../shared/profile_sync.cpp -o build/FuxiSync.dll
+g++ -std=c++17 -O2 -static -shared -s ../shared/profile_sync.cpp windows/clip_crypto.cpp -lbcrypt -o build/FuxiSync.dll
 if ($LASTEXITCODE) { throw 'Profile sync failed' }
 g++ -std=c++17 -Os -static -shared -s windows/msi_tsf.cpp -o build/msi/FuxiTsfInstall.dll -lmsi -lole32 -luuid
 if ($LASTEXITCODE) { throw 'TSF actions failed' }

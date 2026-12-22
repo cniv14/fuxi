@@ -4,8 +4,8 @@ $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $build=Join-Path $root 'build'
 $framework=Join-Path $env:windir 'Microsoft.NET/Framework64/v4.0.30319'
 $sdk=(Get-ChildItem 'C:/Program Files/dotnet/sdk/*/Roslyn/bincore/csc.dll' | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
-$refs=@('mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.Xaml','WPF/WindowsBase','WPF/PresentationCore','WPF/PresentationFramework')|ForEach-Object { '/reference:'+(Join-Path $framework "$_.dll") }
-$files='Main.cs','Appearance.cs','Data.cs','Statistics.cs','Sync.cs','Inference.cs'
+$refs=@('mscorlib','System','System.Core','System.Security','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.Xaml','WPF/WindowsBase','WPF/PresentationCore','WPF/PresentationFramework')|ForEach-Object { '/reference:'+(Join-Path $framework "$_.dll") }
+$files='Main.cs','Appearance.cs','Data.cs','Statistics.cs','Sync.cs','Cloud.cs','Inference.cs'
 $src=($files|ForEach-Object {Get-Content -Encoding utf8 -Raw -LiteralPath (Join-Path $PSScriptRoot $_)}) -join [Environment]::NewLine
 Set-Content -LiteralPath "$build/FuxiControl.g.cs" -Value $src -Encoding utf8
 $target=if($UiTest){'FuxiControl.test.exe'}else{'FuxiControl.exe'}

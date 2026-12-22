@@ -109,6 +109,7 @@ partial class Center {
         finally{exchanging=false;}
     }
     void SyncPage(){
+        CloudPanel();
         var p=Card(content,"共享文件夹");
         Add(p,Text("在两端选择同一个已同步的私有目录。配置中心打开期间每分钟合并一次，关闭后暂停。",14,Muted),10);
         Add(p,Text(Linked==""?"尚未连接":Linked,14,Jade,true),10);

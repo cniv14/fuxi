@@ -1,0 +1,159 @@
+partial class Center {
+    [DllImport("FuxiSync.dll",CallingConvention=CallingConvention.Cdecl)]
+    static extern int ClipGcm(int seal,byte[] key,byte[] nonce,byte[] input,int length,[Out] byte[] output,[In,Out] byte[] tag);
+    static byte[] RandomBytes(int n){
+        var b=new byte[n];
+        using(var rng=System.Security.Cryptography.RandomNumberGenerator.Create())rng.GetBytes(b);
+        return b;
+    }
+    static byte[] ClipCrypt(bool seal,byte[] key,byte[] data){
+        if(key.Length!=32 || (!seal && data.Length<=28))throw new InvalidDataException("请配置剪贴板专用密钥");
+        var nonce=seal?RandomBytes(12):data.Take(12).ToArray();
+        var tag=seal?new byte[16]:data.Skip(data.Length-16).ToArray();
+        var input=seal?data:data.Skip(12).Take(data.Length-28).ToArray();
+        if(input.Length<1 || input.Length>65536)throw new InvalidDataException("剪贴板限 64 KiB 文本");
+        var output=new byte[input.Length];
+        if(ClipGcm(seal?1:0,key,nonce,input,input.Length,output,tag)!=1)
+            throw new InvalidDataException("密钥不匹配或密文损坏，未修改剪贴板");
+        return seal?nonce.Concat(output).Concat(tag).ToArray():output;
+    }
+    static void CheckCloudCrypto(){
+        var k=RandomBytes(32);
+        var c=ClipCrypt(true,k,Strict.GetBytes("伏羲"));
+        if(Strict.GetString(ClipCrypt(false,k,c))!="伏羲")throw new Exception("GCM");
+        c[14]^=1;
+        try { ClipCrypt(false,k,c); throw new Exception("GCM authentication"); }
+        catch(InvalidDataException){}
+        // NIST AES-256-GCM, zero key and nonce, 16 zero plaintext bytes.
+        var packet=Enumerable.Range(0,12).Select(i=>(byte)0).Concat(
+            Enumerable.Range(0,32).Select(i=>Convert.ToByte("cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919".Substring(2*i,2),16))).ToArray();
+        if(ClipCrypt(false,new byte[32],packet).Any(x=>x!=0))throw new Exception("GCM vector");
+    }
+
+    string CloudFile=>Path.Combine(Build,"cloud.dpapi");
+    string[] LoadAccount(){
+        if(!File.Exists(CloudFile))return new[]{"","","",""};
+        return Strict.GetString(System.Security.Cryptography.ProtectedData.Unprotect(
+            File.ReadAllBytes(CloudFile),null,System.Security.Cryptography.DataProtectionScope.CurrentUser)).Split('\n');
+    }
+    void SaveAccount(string[] account){
+        Directory.CreateDirectory(Build);
+        File.WriteAllBytes(CloudFile,System.Security.Cryptography.ProtectedData.Protect(
+            Strict.GetBytes(string.Join("\n",account)),null,System.Security.Cryptography.DataProtectionScope.CurrentUser));
+    }
+    static byte[] Request(string[] a,string slot,out string revision,byte[] body=null,string expected=null){
+        revision="";
+        if(!Uri.TryCreate(a[0],UriKind.Absolute,out var u)||u.Scheme!="https"||u.UserInfo!=""||u.AbsolutePath!="/"||u.Query!=""||u.Fragment!=""||
+            !Regex.IsMatch(a[1],@"^[a-zA-Z0-9_.-]{1,64}$")||string.IsNullOrEmpty(a[2])||a[2].Contains("\n"))
+            throw new InvalidDataException("请填写 HTTPS 站点根地址、用户名和密码");
+        var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(new Uri(u,"/v1/"+slot));
+        req.AllowAutoRedirect=false;
+        req.Timeout=45000; req.ReadWriteTimeout=45000;
+        req.Headers["Authorization"]="Basic "+Convert.ToBase64String(Strict.GetBytes(a[1]+":"+a[2]));
+        if(body!=null){
+            req.Method="PUT";
+            req.ContentLength=body.Length;
+            if(expected!=null)req.Headers["X-Revision"]=expected;
+            using(var w=req.GetRequestStream())w.Write(body,0,body.Length);
+        }
+        try {
+            using(var r=(System.Net.HttpWebResponse)req.GetResponse()){
+                if((int)r.StatusCode!=200)throw new IOException("请检查站点地址");
+                revision=r.Headers["X-Revision"];
+                if(slot=="words" && body==null && !Regex.IsMatch(revision??"","^[0-9]+$"))throw new IOException("无效的词库版本");
+                using(var stream=r.GetResponseStream())using(var m=new MemoryStream()){
+                    var b=new byte[16384];int n;
+                    while((n=stream.Read(b,0,b.Length))>0){
+                        if(m.Length+n>33554432)throw new InvalidDataException("文件超过 32 MiB");
+                        m.Write(b,0,n);
+                    }
+                    return m.ToArray();
+                }
+            }
+        }catch(System.Net.WebException ex){
+            using(var res=ex.Response as System.Net.HttpWebResponse){
+                if(res!=null&&(int)res.StatusCode==409)throw new IOException("词库已更新，请重新合并");
+                throw;
+            }
+        }
+    }
+    async void CloudRun(Func<string> task,Action<string> done=null){
+        if(exchanging)return;
+        exchanging=true;
+        status.Text="正在连接…";
+        try{
+            var result=await System.Threading.Tasks.Task.Run(task);
+            done?.Invoke(result);
+            status.Text="已完成    ·    "+DateTime.Now.ToString("HH:mm:ss");
+        }catch(Exception e){status.Text="未完成    ·    "+e.Message;}
+        finally{exchanging=false;}
+    }
+    void CloudPanel(){
+        var box=Card(content,"私有云    ·    HTTPS");
+        string[] account;
+        try{account=LoadAccount();}catch{account=new[]{"","","",""};}
+        Add(box,Text("服务器地址、用户名和密码。凭据与独立密钥由 Windows 当前用户保护。",13,Muted),8);
+        var host=Add(box,new TextBox{Text=account[0],Padding=new Thickness(6)},8);
+        var user=Add(box,new TextBox{Text=account[1],Padding=new Thickness(6)},6);
+        var pass=Add(box,new PasswordBox{Padding=new Thickness(6)},6);
+        var row=Add(box,Stack(true),10);
+        Add(row,Btn("登录",()=>{
+            var a=new[]{host.Text.Trim(),user.Text.Trim(),pass.Password,""};
+            if(account[3]!="" && a[2]==account[3]){status.Text="登录密码不能使用剪贴板密钥";return;}
+            if(a[0]==account[0]&&a[1]==account[1])a[3]=account[3];
+            CloudRun(()=>{Request(a,"account",out _);SaveAccount(a);return "";},x=>ShowPage(5));
+        },true),0,8);
+        if(account[0]=="")return;
+        Add(row,Btn("退出并清除本机密钥",()=>{if(!exchanging&&Confirm("确认已备份密钥？")){File.Delete(CloudFile);ShowPage(5);}}));
+        Add(box,Text("当前账号  "+account[1]+" @ "+account[0]+"    ·    词库和方案在服务器可读",13,Jade),12);
+        row=Add(box,Stack(true),10);
+        Add(row,Btn("合并词库",()=>CloudRun(()=>{
+            var peer=Request(account,"words",out var rev);
+            var merged=Exchange(Strict.GetString(peer));
+            Request(account,"words",out _,Strict.GetBytes(merged),rev);
+            return "";
+        }),true),0,8);
+        Add(row,Btn("上传方案",()=>{
+            var d=new Microsoft.Win32.OpenFileDialog{Filter="Rime ZIP|*.zip"};
+            if(d.ShowDialog()!=true||!Confirm("替换云端方案 ZIP？"))return;
+            CloudRun(()=>{
+                if(new FileInfo(d.FileName).Length>33554432)throw new IOException("ZIP 超过 32 MiB");
+                Request(account,"scheme",out _,File.ReadAllBytes(d.FileName));return "";
+            });
+        }),0,8);
+        Add(row,Btn("下载方案",()=>{
+            var d=new Microsoft.Win32.SaveFileDialog{FileName="Fuxi-Rime.zip",Filter="Rime ZIP|*.zip"};
+            if(d.ShowDialog()==true)CloudRun(()=>{
+                var zip=Request(account,"scheme",out _);
+                if(zip.Length==0)throw new IOException("云端暂无方案");
+                File.WriteAllBytes(d.FileName,zip);return "";
+            });
+        }));
+        Add(box,Text("剪贴板    ·    只发送当前文本。两端填写相同的 32 字节 Base64 密钥，独立于密码。",13,Muted),14);
+        var key=Add(box,new PasswordBox{Padding=new Thickness(6)},8);
+        row=Add(box,Stack(true),8);
+        Add(row,Btn("保存密钥",()=>{
+            if(exchanging)return;
+            var value=key.Password.Trim();
+            if(value==account[2]||Convert.FromBase64String(value).Length!=32)throw new InvalidDataException("请输入独立密钥");
+            if(account[3]!=""&&!Confirm("替换本机密钥？旧密文仍需要原密钥。"))return;
+            account[3]=value;SaveAccount(account);ShowPage(5);
+        }),0,8);
+        Add(row,Btn("生成密钥",()=>{
+            var value=Convert.ToBase64String(RandomBytes(32));
+            MessageBox.Show("请离线备份并填入另一端，再点保存密钥。\n"+value,Caption);
+            key.Password=value;
+        }),0,8);
+        if(account[3]=="")return;
+        Add(row,Btn("发送文本",()=>{
+            if(!Confirm("加密发送系统剪贴板当前文本？"))return;
+            var text=Clipboard.GetText();
+            CloudRun(()=>{Request(account,"clip",out _,ClipCrypt(true,Convert.FromBase64String(account[3]),Strict.GetBytes(text)));return "";});
+        }),0,8);
+        Add(row,Btn("接收文本",()=>CloudRun(()=>{
+            var packet=Request(account,"clip",out _);
+            if(packet.Length==0)throw new IOException("暂无云剪贴板");
+            return Strict.GetString(ClipCrypt(false,Convert.FromBase64String(account[3]),packet));
+        },text=>Clipboard.SetText(text))));
+    }
+}
