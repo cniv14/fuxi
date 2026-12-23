@@ -26,9 +26,10 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     var rolling=-1
     private val reverseEnabled=interactive && p.flag("reverse_code",false)
     private var reverseLabel:TextView?=null
+    private var exclusive=false
     fun reverse(text:String) {
         reverseLabel?.let {
-            it.text=listOf(it.tag as String,text).filter(String::isNotBlank).joinToString("  ")
+            it.text=text
         }
     }
     private var lastSelected=-1
@@ -149,7 +150,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
         super.onLayout(changed,l,t,r,b)
         val window=bubble ?: return
-        if(!isShown || !isAttachedToWindow || !hasSnapshot || width<=0) return
+        if(exclusive || !isShown || !isAttachedToWindow || !hasSnapshot || width<=0) return
         spellings.line.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.makeMeasureSpec(bubbleHeight,MeasureSpec.EXACTLY))
         val w=minOf(width,spellings.line.measuredWidth+dp(14))
         val x=(width-w)/2
@@ -349,7 +350,11 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
 
     fun render(fixed:List<Segment>,pending:String,result:Choices?,page:Int=0,focus:Int=-1,
                pick:(Segment)->Unit={},edit:(Int)->Unit={},cancel:()->Unit={},
-               boundaries:Set<Int> = emptySet()) {
+               boundaries:Set<Int> = emptySet(),onlyReverse:Boolean=false) {
+        if(onlyReverse!=exclusive) {
+            resetPosition()
+            exclusive=onlyReverse
+        }
         val converted=result?.sentence.orEmpty()
         val parts=fixed+converted
         val tail=if(converted.singleOrNull()?.scheme=="rime") "" else pending.drop(converted.sumOf { it.code.length })
@@ -357,7 +362,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         val target=parts.getOrNull(at)
         val markersChanged=fixed.size!=previousFixed || boundaries!=previousCuts
         val changed=parts!=previousParts || tail!=previousTail || at!=previousFocus || markersChanged
-        if(changed) showSpelling(parts,tail,at,fixed.size,boundaries,edit)
+        if(changed && !exclusive) showSpelling(parts,tail,at,fixed.size,boundaries,edit)
         if(changed && !single) {
             val common=if(markersChanged) 0 else parts.indices.firstOrNull { i ->
                 previousParts.getOrNull(i)!=parts[i] || (i==at)!=(i==previousFocus)
@@ -374,7 +379,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                 }
                 val block=cell().apply {
                     if(i==at) background=bg(3)
-                    if(codes && word.scheme!="raw") addView(label(word.code,codeSize,4,"code_font"))
+                    if(!exclusive && codes && word.scheme!="raw") addView(label(word.code,codeSize,4,"code_font"))
                     val boundary=parts.take(i+1).sumOf { it.code.length } in boundaries
                     addView(label(word.text+if(boundary) "│" else "",textSize,tint,"text_font").apply {
                         paint.isUnderlineText=i<fixed.size
@@ -383,7 +388,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                 }
                 line.addView(block,LayoutParams(-2,-1))
             }
-            if(tail.isNotEmpty()) line.addView(label(tail+"│",codeSize.coerceAtLeast(14),4,"code_font"),
+            if(!exclusive && tail.isNotEmpty()) line.addView(label(tail+"│",codeSize.coerceAtLeast(14),4,"code_font"),
                 LayoutParams(-2,-1))
             val follow=at==parts.lastIndex
             upper.reveal(if(follow) line.childCount-1 else at,follow)
@@ -415,12 +420,12 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                     minimumWidth=dp(36)
                     if(i==selected) background=bg(3)
                     val mark=if(result?.alternatives?.contains(word)==true) "≈ " else when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
-                    if(hints || reverseEnabled && i==selected) {
-                        val hint=if(!hints) "" else if(frame!=null) listOfNotNull(labels.getOrNull(i),word.code.takeIf { it.isNotBlank() }).joinToString("  ")
+                    val reverse=reverseEnabled && (!p.flag("reverse_upper",false) || exclusive) && i==selected
+                    if(hints && !exclusive || reverse) {
+                        val hint=if(!hints || reverse) "" else if(frame!=null) listOfNotNull(labels.getOrNull(i),word.code.takeIf { it.isNotBlank() }).joinToString("  ")
                             else mark+word.code
                         val code=label(hint,10,4,"code_font")
-                        if(reverseEnabled && i==selected) {
-                            code.tag=hint
+                        if(reverse) {
                             reverseLabel=code
                         }
                         addView(code)

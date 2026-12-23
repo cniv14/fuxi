@@ -61,7 +61,7 @@ internal object FuxiLayout {
             Key("b", ",", "<", more = ",，、<《〈"), Key("n", ".", ">", more = ".。…>》〉"),
             Key("m", "/", "?", more = "/?？、¿"), Key("⌫", "Esc","Polish", width = 1.5f)
         ),
-        listOf(Key("123", "Tab", width = 1.5f, hold="t9"), Key("，", "符号", "language", more = "，,、；：…—"),
+        listOf(Key("123", "Tab", "Unicode", width = 1.5f, hold="t9"), Key("，", "符号", "language", more = "，,、；：…—"),
             Key(" ", "↑", "↓", 5f), Key("。", "Emoji", ".", more = "。.!！?？…"),
             Key("↵", width = 1.5f))
     )
@@ -71,13 +71,13 @@ internal object FuxiLayout {
         listOf(Key("分词"), Key("，","1","language",1.5f,"，,。.!?"),group("abc","2"),group("def","3"),Key("⌫","Esc","Polish")),
         listOf(Key("锁定"),group("ghi","4"),group("jkl","5"),group("mno","6"),Key("符号")),
         listOf(Key("⇧",down="Voice"),group("pqrs","7"),group("tuv","8"),group("wxyz","9"),Key("Emoji")),
-        listOf(Key("123"),Key("qwerty",width=1.5f),Key(" ","↑","↓",1.5f,caption="空格"),Key("。","0",".",1.5f),Key("↵"))
+        listOf(Key("123",down="Unicode"),Key("qwerty",width=1.5f),Key(" ","↑","↓",1.5f,caption="空格"),Key("。","0",".",1.5f),Key("↵"))
     )
 
     val classicNumbers = listOf("1234567890", "@#￥%&-+()", "*\"'：；！？").mapIndexed { i, row ->
         val symbols = row.map { Key(it.toString()) }
         if (i == 2) symbols + Key("⌫", "Esc", width = 1.5f) else symbols
-    } + listOf(rows.last().map { if (it.main == "123") it.copy(main = "ABC",hold="") else it })
+    } + listOf(rows.last().map { if (it.main == "123") it.copy(main = "ABC",down="",hold="") else it })
 
     private fun numberRow(left:Key,digits:String,right:Key)=
         listOf(left)+digits.map { Key(it.toString(),width=1.4f) }+right

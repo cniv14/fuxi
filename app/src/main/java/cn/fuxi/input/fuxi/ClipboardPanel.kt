@@ -273,7 +273,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             }
             else -> {
                 bar.icon(R.drawable.ic_clip_back,"返回键盘",click=exit)
-                bar.icon(R.drawable.ic_fx_search,if(searching) "收回" else "检索",searching) { search(!searching,phrases) }
+                bar.icon(R.drawable.ic_fx_search,if(searching) "收回" else "检索",searching,4) { search(!searching,phrases) }
                 bar.icon(R.drawable.ic_clipboard,"剪贴历史",!phrases && !pinnedOnly,0) { switchTab() }
                 bar.icon(R.drawable.ic_clip_pin,"置顶",!phrases && pinnedOnly,1) { switchTab(pins=true) }
                 bar.icon(R.drawable.ic_phrases,"常用语",phrases,2) { switchTab(toPhrases=true) }
@@ -284,10 +284,10 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                         if(text!=null && text.fitsClipboard()) { prefs.phrases=listOf(text)+saved; render() }
                     }
                 } else {
-                    bar.icon(R.drawable.ic_fx_shelf,"分类",category!=0) { showKinds=true; render() }
-                    bar.icon(R.drawable.ic_fx_squares,"系统粘贴",click=systemPaste)
+                    bar.icon(R.drawable.ic_fx_shelf,"分类",category!=0,3) { showKinds=true; render() }
+                    bar.icon(R.drawable.ic_fx_paste,"系统粘贴",tone=1,click=systemPaste)
                     val enabled=prefs.flag("auto_clips",false)
-                    if(mayRecord) bar.icon(R.drawable.ic_fx_book,"记录",enabled) {
+                    if(mayRecord) bar.icon(R.drawable.ic_fx_book,"记录",enabled,2) {
                         if(enabled) prefs.set("auto_clips",false) else enabling=true
                         render()
                     }

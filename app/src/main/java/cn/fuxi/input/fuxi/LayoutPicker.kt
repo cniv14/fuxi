@@ -50,8 +50,12 @@ internal class LayoutPicker(context:Context,prefs:FuxiPrefs,current:CustomLayout
             context.startActivity(Intent(context,KeyboardEditor::class.java)
                 .putExtra("new_layout",create).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        control("＋ 新建布局") { editor(true) }
+        control("＋ 新建") { editor(true) }
         control("编辑布局") { editor(false) }
+        control(if(prefs.flag("drag_spell",false)) "拼字 ✓" else "拼字") {
+            prefs.set("drag_spell",!prefs.flag("drag_spell",false))
+            exit()
+        }
         control("返回",exit)
         addView(bar,LayoutParams(-1,dp(44)))
         val grid=GridLayout(context).apply { columnCount=2 }

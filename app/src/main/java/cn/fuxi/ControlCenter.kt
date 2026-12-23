@@ -315,7 +315,7 @@ class ControlCenter : ComponentActivity() {
     }
     private fun findSetting() {
         val pages=titles.indices.map { i -> Triple(titles[i],notes[i],i) }+listOf(
-            Triple("候选栏设置","轮盘 滑行 纠错 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
+            Triple("候选栏设置","轮盘 滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
             Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
             Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
@@ -349,7 +349,7 @@ class ControlCenter : ComponentActivity() {
                 dialog.dismiss()
                 if(target==13) candidateTab=when {
                     terms.any { it.contains("轮盘") || it.contains("分词") } -> 3
-                    terms.any { it.contains("滑") || it.contains("手势") || it.contains("振动") || it.contains("纠错") } -> 2
+                    terms.any { it.contains("滑") || it.contains("拼字") || it.contains("拖键") || it.contains("手势") || it.contains("振动") || it.contains("纠错") } -> 2
                     terms.any { it.contains("高度") || it.contains("标点") || it.contains("动效") || it.contains("飞字") } -> 1
                     else -> 0
                 }
@@ -676,7 +676,7 @@ class ControlCenter : ComponentActivity() {
                 }
                 2 -> {
                     card("按键手势") {
-                        note("长按空格说话，下滑逗号切换中英，下滑句号输入半角点。有候选时点两侧箭头换词。Shift 横滑滚选，长按输入箭头或制表符。退格横滑连续删除。")
+                        note("长按空格说话，松开识别。下滑 123 打开 Unicode 与十六进制键盘。下滑逗号切换中英，下滑句号输入半角点。有候选时点两侧箭头换词。Shift 横滑滚选，长按输入箭头或制表符。退格横滑连续删除。")
                         note("数值越大，滑动越短就能触发。默认 5，空格移动光标的距离不变。")
                         slider("上滑灵敏度","swipe_up",1,9,5)
                         slider("下滑灵敏度","swipe_down",1,9,5)
@@ -702,6 +702,12 @@ class ControlCenter : ComponentActivity() {
                         }
                     }
                     card("滑行与纠错") {
+                        toggle("拖键拼字","drag_spell",false,true)
+                        if(p.flag("drag_spell",false)) {
+                            note("从字母键拖入下一个键的中心，短暂停留即可换键。每次松手组成一个词，越过的键不计入。开启后字母区优先拼字，暂停画手势和连续滑行。")
+                            toggle("按键抬起和回落动效","spell_motion")
+                            slider("换键停留时间（毫秒）","spell_dwell",20,160,65)
+                        }
                         toggle("连续滑行输入","glide_input",false,true)
                         if(p.flag("glide_input",false)) {
                             slider("启动距离（按键宽高 %）","glide_distance",80,250,135)
@@ -1049,6 +1055,8 @@ class ControlCenter : ComponentActivity() {
             item("模型推理","本地模型 · 云端候选") { go(6) }
             toggle("开启反查","reverse_code",false,true)
             if(p.flag("reverse_code",false)) {
+                toggle("仅大写输入时反查","reverse_upper",false,true)
+                if(p.flag("reverse_upper",false)) note("在中文方案下点 Shift 后输入，或右滑字母，即可用大写编码反查。连续输入到上屏为止，不转为英文，只显示查到的编码。英文直输不受影响。")
                 val names=listOf("自动互查","五笔 86","白霜全拼","自然码双拼")
                 val index=p.number("reverse_target",0).coerceIn(0,3)
                 item("反查方案",names[index]) {
@@ -1322,7 +1330,7 @@ class ControlCenter : ComponentActivity() {
                     "打字日志" to "需要调整候选时，在「数据导出」开启打字日志，试打后导出 JSONL。默认关闭。",
                     "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",
                     "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
-                    "移动光标" to "长按空格说话，下滑逗号切换中英文。按住空格向左、右、上、下滑动可以连续移动。",
+                    "移动光标" to "长按空格说话，松开识别。下滑 123 打开 Unicode 与十六进制键盘。下滑逗号切换中英文。按住空格向左、右、上、下滑动可以连续移动。",
                     "表情与符号" to "上滑句号打开 Emoji，上滑逗号打开符号。点 ABC 返回。",
                     "切换方案" to "点工具栏 ↻ 强制刷新，长按重新勾选。纯血 Rime 模式下由当前方案直接处理输入。"
                 )) {
@@ -1818,9 +1826,9 @@ class ControlCenter : ComponentActivity() {
                 put(this)
             }
         }
-        card("语音输入 · 下滑 Shift") {
+        card("语音输入 · 长按空格或下滑 Shift") {
             toggle("语音波形和 AI 润色动效","ai_motion")
-            note("画圈、长按空格或下滑 Shift 在键盘上方录音，停止后预览并点插入。密码框和隐私模式禁用。")
+            note("长按空格说话，松开自动识别。云端模式松开会发送本次录音。画圈或下滑 Shift 时手动停止。预览后点插入。密码框和隐私模式禁用。")
             if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0)
                 button("授权使用麦克风",true) { microphone.launch(android.Manifest.permission.RECORD_AUDIO) }
             item("画手势","配置圆形、三角形、方框的操作") { candidateTab=2;go(13) }

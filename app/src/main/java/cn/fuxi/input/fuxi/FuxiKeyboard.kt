@@ -74,6 +74,18 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var direct=false
     private var latin=false
     private val literalInput get()=direct || latin
+    private var upperQuery=false
+    private val uppercaseLookup get()=!literalInput && draft==null && searchPanel==null &&
+        prefs.flag("reverse_code",false) && prefs.flag("reverse_upper",false) &&
+        selection.any { it.scheme!=Scheme.English }
+    private fun queryUpper(value:String):Boolean {
+        if(!uppercaseLookup || value.isEmpty() || value.any { it !in 'A'..'Z' }) return false
+        if(englishRun) commit()
+        upperQuery=true
+        shifted=false
+        action("code:"+value.lowercase())
+        return true
+    }
     private var reloadJob:Job?=null
     private var privateField=false
     private val personal get() = searchPanel==null && !direct && !privateField && !prefs.flag("private",false)
@@ -393,6 +405,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun finish() {
+        upperQuery=false
         reverseJob?.cancel();reverseRequest=null
         closeFloat()
         previousOutput=""
@@ -478,16 +491,39 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     var glideEnabled=false
         private set
 
+    private fun spell(code:String) {
+        if(draft!=null) { code.forEach { draftKey(it.toString()) };return }
+        if(waiting || deferredInput.isNotEmpty()) { deferredInput.add { spell(code) };return }
+        if(code.any { Bindings.blocked(it,wubiOnly,literalInput) }) return
+        val upper=shifted
+        shifted=false
+        if(upper && !uppercaseLookup || literalInput) {
+            directEnglish(if(upper) code.replaceFirstChar { it.uppercase() } else code)
+            return
+        }
+        if(englishRun || pending.length+code.length>48 && !nativeInput) commit()
+        if(nativeInput && composing) { afterNativeCommit { shifted=upper;spell(code) };return }
+        if(upper) upperQuery=true
+        if(nativeInput) { action("code:"+code);return }
+        val from=groups.size
+        groups.addAll(code.map { it.toString() })
+        pending+=code
+        joins.add(Join(from,groups.size))
+        refresh()
+    }
+
     private fun glide(trace:List<TraceKey>) {
         if(draft!=null) return
         if(waiting || deferredInput.isNotEmpty()) { deferredInput.add { glide(trace) }; return }
         if(trace.size !in 2..48) return
         val upper=shifted
-        val english=latin || upper
+        val english=latin || upper && !uppercaseLookup
         if(!nativeInput && composing) commit()
+        if(upper && uppercaseLookup) { upperQuery=true;shifted=false }
         val mask=when {
             nativeInput -> 0
             english -> Scheme.English.bit
+            upperQuery -> selection.filterNot { it.scheme==Scheme.English }.sumOf { it.scheme?.bit ?: 0 }
             else -> selection.sumOf { it.scheme?.bit ?: 0 }
         }
         val ticket=++serial
@@ -545,13 +581,15 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val grid=KeyboardGrid(ime,page)
         neighbours=emptyMap()
         val letters=tab==KeyboardPage.Letters && screen==null && !privateField && !direct
-        glideEnabled=letters && prefs.flag("glide_input",false)
+        val spelling=letters && prefs.flag("drag_spell",false) && searchPanel==null
+        if(spelling) grid.spelling(prefs,::spell)
+        glideEnabled=letters && !spelling && prefs.flag("glide_input",false)
         if(glideEnabled) {
             grid.startDistance=prefs.number("glide_distance",135)
             grid.glide=::glide
             grid.trailColor(painter.skin.accent)
         }
-        if(letters && prefs.flag("draw_gestures") && searchPanel==null && !prefs.flag("private",false)) {
+        if(letters && !spelling && prefs.flag("draw_gestures") && searchPanel==null && !prefs.flag("private",false)) {
             grid.trailColor(painter.skin.accent)
             grid.minSize=prefs.number("draw_size",66).coerceIn(42,120)
             grid.canDraw={ !composing && !waiting && searchPanel==null && draft==null }
@@ -568,6 +606,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(letters && !nativeInput && prefs.flag("adjacent_keys",true)) grid.onNeighbours={ neighbours=it }
         for((r,row) in page.rows.withIndex()) for((c,key) in row.keys.withIndex()) {
             val bound=when {
+                key.main=="123" && key.down.isEmpty() && key.wheel.isEmpty() -> key.copy(down="Unicode")
                 key.main=="，" && key.wheel.isEmpty() && (key.down=="," || key.up=="1" && key.down=="。") -> key.copy(down="language")
                 key.main=="。" && key.wheel.isEmpty() && key.up=="0" && key.down=="?" -> key.copy(down=".")
                 key.down.isNotEmpty() || key.wheel.isNotEmpty() -> key
@@ -738,7 +777,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val learn=personal && prefs.flag("learn")
         lookupJob=ime.serviceScope.launch {
             reloadJob?.join()
-            val selected=selection
+            val selected=if(upperQuery) selection.filterNot { it.scheme==Scheme.English } else selection
             val encoders=selected.map { it.encoder(prefs.number("english_case",4)) }
             val result=try {
                 withContext(Dispatchers.IO) {
@@ -1082,12 +1121,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun nineSwipe(value:String) {
+        if(queryUpper(value)) return
         shifted=false
         if(value.singleOrNull()?.isDigit()==true) action(value)
         else action("code:"+value.lowercase())
     }
 
     fun englishSwipe(value:String) {
+        if(queryUpper(value)) return
         if(draft!=null) { draftKey(value); return }
         if(direct) { directEnglish(value); return }
         if(resolvingGlide || deferredInput.isNotEmpty() || waiting && !englishRun) {
@@ -1173,8 +1214,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         control("✓","↵","重新转换")
     }
 
-    // Long press and shifted taps still insert one ASCII character directly.
+    // Uppercase reverse lookup takes precedence over direct uppercase insertion.
     fun directEnglish(value:String) {
+        if(queryUpper(value)) return
         if(draft!=null) { draftKey(value); return }
         shifted=false
         keys.forEach { it.invalidate() }
@@ -1201,6 +1243,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var previousOutput=""
     private var floating:android.widget.PopupWindow?=null
     private fun closeFloat() {
+        spaceMic=null
         toolJob?.cancel()
         toolJob=null
         floating?.dismiss()
@@ -1244,17 +1287,32 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
         return true
     }
-    private fun startVoice() {
+    private var spaceMic:VoiceInput?=null
+    fun holdVoice():((Boolean)->Unit)? {
+        if(!personal || composing || waiting || draft!=null) {
+            toast(if(!personal) "当前输入框不允许语音输入" else "请先完成选词")
+            return null
+        }
+        val recording=VoiceInput()
+        startVoice(recording)
+        return { accept ->
+            if(spaceMic===recording) {
+                spaceMic=null
+                if(accept) recording.stopped=true else closeFloat()
+            }
+        }
+    }
+    private fun startVoice(held:VoiceInput?=null) {
         val tools=WritingTools(ime)
         val id=tools.provider
         if(ime.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) {
             toast("请先在伏羲设置 → 语音与 AI 润色中授权麦克风");return
         }
         if(id==0 && !ime.hasOfflineSpeech()) { toast("请安装伏羲离线语音插件 1.1");return }
-        val mic=VoiceInput()
+        val mic=held ?: VoiceInput()
         val box=LinearLayout(ime).apply { orientation=VERTICAL }
         val label=TextView(ime).apply {
-            text=SpeechProtocol.names[id]+" · 正在录音"
+            text=SpeechProtocol.names[id]+if(held==null) " · 正在录音" else if(id==0) " · 松开识别" else " · 松开发送识别"
             gravity=Gravity.CENTER
             setTextColor(prefs.color(2));textSize=16f
             setPadding(dp(10),0,dp(10),0)
@@ -1271,12 +1329,17 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
         fun cancel() { controls.removeAllViews();button("取消") { closeFloat() } }
         cancel()
-        button(if(id==0) "结束识别" else "停止并发送") { mic.stopped=true;cancel() }
+        if(held==null) button(if(id==0) "结束识别" else "停止并发送") { mic.stopped=true;cancel() }
         if(!showFloat(box,156)) return
+        spaceMic=held
         val connection=ime.currentInputConnection
         toolJob=ime.serviceScope.launch {
             try {
                 val data=mic.record(wave)
+                if(held!=null && !mic.stopped) {
+                    label.text="已录满 120 秒 · 松开识别"
+                    while(!mic.stopped) kotlinx.coroutines.delay(40)
+                }
                 if(id!=0 && !mic.stopped) {
                     label.text="已录满 120 秒，发送至 "+SpeechProtocol.names[id]+"？"
                     wave.visibility=GONE
@@ -1421,6 +1484,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(draft!=null) { draftKey(key); return }
         val groupKey=key.startsWith("letters:")
         val letter=key.length==1 && key[0] in 'a'..'z'
+        if(letter && shifted && queryUpper(key.uppercase())) return
         if(englishRun && letter) { englishSwipe(if(shifted) key.uppercase() else key); return }
         if(englishRun && key in listOf("锁定","分词","Tab")) { commit(); return }
         if((letter && shifted) || (key.length==1 && key[0] in 'A'..'Z')) {
@@ -1513,6 +1577,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             groupKey -> {
                 val letters=key.drop(8).filter { it in 'a'..'z' && !Bindings.blocked(it,wubiOnly,literalInput) }
                 if(letters.isEmpty()) return
+                if(shifted && uppercaseLookup) { upperQuery=true;shifted=false }
                 if(literalInput || shifted) {
                     showGroup(letters,true)
                     return
@@ -1590,7 +1655,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     "Cut" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.cut)
                     "Copy" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.copy)
                     "Paste" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.paste)
-                    "Edit","Clipboard","Phrases","Layouts","Emoji","符号" -> openPanel(key)
+                    "Edit","Clipboard","Phrases","Layouts","Emoji","符号","Unicode" -> openPanel(key)
                     else -> insertKey(key)
                 }
             }
@@ -1715,7 +1780,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             },1.12f,typing.chinese)
             "Voice" -> icon(R.drawable.ic_fx_mic,"语音输入") { action(item) }
             "Polish" -> icon(R.drawable.ic_fx_spark,"AI 润色") { action(item) }
-            "Paste" -> icon(R.drawable.ic_fx_squares,"粘贴") { action(item) }
+            "Paste" -> icon(R.drawable.ic_fx_paste,"粘贴") { action(item) }
             "Edit" -> icon(R.drawable.ic_clip_edit,"编辑") { action(item) }
             "Undo" -> icon(R.drawable.ic_fx_undo,"撤销") { action(item) }
             "Redo" -> icon(R.drawable.ic_fx_redo,"重做") { action(item) }
@@ -1860,6 +1925,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         else if(kind=="Clipboard" || kind=="Phrases") {
             clips(kind=="Phrases",false)
         }
+        else if(kind=="Unicode") HexPanel(ime,prefs,::literal,{ ime.handleBackspaceDirectly() },exit)
         else PalettePanel(ime,prefs,kind=="Emoji",personal,::literal,
             { typing.key(it) },
             { if(it=="⌫") ime.handleBackspaceDirectly() else ime.handleReturnKey() },exit)
@@ -1870,7 +1936,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var reverseRequest:Pair<String,Scheme>?=null
     private var reverseHint=""
     private fun showReverse() {
-        if(!prefs.flag("reverse_code",false)) return
+        if(!prefs.flag("reverse_code",false) || prefs.flag("reverse_upper",false) && !upperQuery) return
         val index=preview.rolling.takeIf { it>=0 } ?: preview.nativeFrame?.selected ?: 0
         val word=menuWords().getOrNull(index)
         if(word==null || word.text.none { it in '㐀'..'鿿' }) {
@@ -1897,7 +1963,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val code=withContext(Dispatchers.IO) {
                 try { files.reverse(word.text,target) } catch(_:java.io.IOException) { null }
             } ?: return@launch
-            reverseHint=(when(target) { Scheme.Wubi -> "五";Scheme.Natural -> "双";else -> "拼" })+"·"+code
+            reverseHint=code
             if(composing && request==reverseRequest) update()
         }
     }
@@ -1949,6 +2015,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         preview.visibility=if(composing) VISIBLE else GONE
         strip.visibility=if(composing) GONE else VISIBLE
         if(!composing) {
+            upperQuery=false
             reverseJob?.cancel();reverseRequest=null
             preview.rolling=-1
             preview.resetPosition()
@@ -1958,7 +2025,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
         // Retain the last complete frame until the current request wins.
         if(keepCandidates(waiting,preview.hasSnapshot)) return
-        preview.render(fixed,pending,choices,page,focus,::pick,::edit,::reset,cuts)
+        preview.render(fixed,pending,choices,page,focus,::pick,::edit,::reset,cuts,upperQuery)
         showReverse()
     }
 

@@ -16,6 +16,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private var orbit:Orbit?=null
     private var held = false
     private var languageHold=false
+    private var releaseVoice:((Boolean)->Unit)?=null
     private var matrix:ArrowMatrix?=null
     private var sliding=false
     private var steps=0
@@ -61,7 +62,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             if (key.holdAction.isNotEmpty()) {
                 held=true
                 if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                if(key.cursor && key.holdAction=="language") languageHold=true
+                if(key.main==" " && key.holdAction=="Voice") releaseVoice=board.holdVoice()
+                else if(key.cursor && key.holdAction=="language") languageHold=true
                 else board.holdAction(key.holdAction)
             } else if(key.main=="⇧" && !key.hasWheel) {
                 held=true
@@ -224,6 +226,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                     popup?.release()
                     return true
                 }
+                releaseVoice?.invoke(true)
+                releaseVoice=null
                 val switchOnRelease=languageHold
                 val english=directSwipe
                 val menu=orbit
@@ -255,6 +259,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 
     fun cancel() {
+        releaseVoice?.invoke(false)
+        releaseVoice=null
         if(sliding && key.main=="⇧") board.roll(0,true)
         sliding=false
         steps=0
@@ -289,13 +295,22 @@ internal class KeyPainter(context:android.content.Context) {
     private val gradients=mutableMapOf<Pair<Int,Int>,LinearGradient>()
     private val icons=mapOf("⌫" to R.drawable.ic_baseline_backspace_24,"↵" to R.drawable.ic_baseline_keyboard_return_24,
         "锁定" to R.drawable.ic_fx_lock,"Edit" to R.drawable.ic_clip_edit,"Home" to R.drawable.ic_fx_home,
-        "Cut" to R.drawable.ic_fx_cut,"Copy" to R.drawable.ic_fx_squares,"Paste" to R.drawable.ic_fx_squares,
+        "Cut" to R.drawable.ic_fx_cut,"Copy" to R.drawable.ic_fx_squares,"Paste" to R.drawable.ic_fx_paste,
         "Voice" to R.drawable.ic_fx_mic,"Polish" to R.drawable.ic_fx_spark,"Undo" to R.drawable.ic_fx_undo,
         "Redo" to R.drawable.ic_fx_redo,"End" to R.drawable.ic_fx_end,"Tab" to R.drawable.ic_fx_tab,
         "Sel" to R.drawable.ic_fx_select,"Del" to R.drawable.ic_fx_delete,"language" to R.drawable.ic_fx_lang,
         "Emoji" to R.drawable.ic_fx_emoji,"←" to R.drawable.ic_fx_prev,"→" to R.drawable.ic_fx_next,
         "⇧" to R.drawable.ic_shift,"Clipboard" to R.drawable.ic_clipboard,"Phrases" to R.drawable.ic_phrases,"Layouts" to R.drawable.ic_layout)
         .mapValues { context.getDrawable(it.value)?.mutate() }
+    private fun glyphTint(action:String)=when(action) {
+        "Voice","Paste","Redo" -> skin.colors[1]
+        "Polish","Undo","锁定","Emoji" -> skin.colors[2]
+        "Edit","Clipboard","Home","Tab" -> skin.colors[3]
+        "Cut","Del","⌫" -> skin.colors[5]
+        "Copy","End","Sel","←","→" -> skin.colors[0]
+        "language","Phrases","Layouts" -> skin.colors[6]
+        else -> skin.muted
+    }
     private fun picture(id:String):Bitmap? {
         if(id.length!=32 || id.any { it !in "0123456789abcdef" }) return null
         return assets.get(id) ?: BitmapFactory.decodeFile(java.io.File(imageRoot,"$id.png").path)?.also { assets.put(id,it) }
@@ -424,7 +439,7 @@ internal class KeyPainter(context:android.content.Context) {
             }
             icon!=null -> {
                 val r=minOf(main*.58f,w*.32f)
-                icon.setTint(fg)
+                icon.setTint(if(colored) skin.onPrimary else glyphTint(if(arrow) mainText else key.main))
                 icon.setBounds((cx-r).toInt(),(cy-r).toInt(),(cx+r).toInt(),(cy+r).toInt())
                 icon.draw(canvas)
             }
@@ -439,7 +454,7 @@ internal class KeyPainter(context:android.content.Context) {
             val active=swipe==action && isPressed
             if(glyph==null) { draw(caption ?: fallback,cx,y,hint,active);return }
             val r=minOf(h*.106f,8*d,w*.31f)
-            glyph.setTint(if(colored || active) skin.onPrimary else skin.muted)
+            glyph.setTint(if(colored || active) skin.onPrimary else glyphTint(action))
             glyph.setBounds((cx-r).toInt(),(y-r).toInt(),(cx+r).toInt(),(y+r).toInt())
             glyph.draw(canvas)
         }

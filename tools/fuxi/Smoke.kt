@@ -117,6 +117,15 @@ fun main(args: Array<String>) = runBlocking {
         check(keys.single { it.main=="。" }.lowerAction==".")
         check(keys.single { it.main==" " }.holdAction=="Voice")
     }
+    check(unicodeScalar("4F60")=="你" && unicodeScalar("1f600")=="😀")
+    check(listOf("","D800","DFFF","110000","-1","xyz").all { unicodeScalar(it)==null })
+    check(unicodeScalar("10ffff")?.length==2)
+    val spelling=SpellPath(60)
+    spelling.start(0,"n")
+    check(!spelling.move(1,"k",10) && !spelling.move(2,"i",20))
+    check(spelling.move(2,"i",80) && !spelling.move(2,"i",180))
+    check(spelling.move(3,"h",200,true) && spelling.code=="nih")
+    check(FuxiLayout.rows.last().first().down=="Unicode" && FuxiLayout.nine.last().first().down=="Unicode")
     val reverseWubi=ReverseCodes(File(raw,"fuxi_wubi86.tsv").readText())
     check(reverseWubi.find("你")=="wqiy" && reverseWubi.find("你好")=="wqvb" && reverseWubi.find("好")=="vbg")
     fun index(name:String)=java.nio.ByteBuffer.wrap(File(raw,"fuxi_$name.fxd").readBytes())
@@ -401,6 +410,10 @@ fun main(args: Array<String>) = runBlocking {
     val stock=letters.change(1,KeyRow(FuxiLayout.rows[1],.5f)).replace(Position(3,0),Key("123","Tab",width=1.5f))
     val legacy=org.json.JSONObject(layout.copy(letters=stock).encode()).put("version",2)
     check(CustomLayout.read(legacy.toString())==layout)
+    val beforeUnicode=layout.copy(letters=letters.replace(Position(3,0),Key("123","Tab",width=1.5f,hold="t9")))
+    check(CustomLayout.read(beforeUnicode.encode())==layout)
+    val mapped123=layout.copy(letters=letters.replace(Position(3,0),Key("123","Tab","Edit",1.5f,hold="t9")))
+    check(CustomLayout.read(mapped123.encode())==mapped123)
     val nine=CustomLayout.nine
     check(CustomLayout.read(nine.encode())==nine)
     check(nine.letters.rows.flatMap { it.keys }.filter { it.main.startsWith("letters:") }
