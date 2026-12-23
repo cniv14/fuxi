@@ -23,6 +23,14 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     var onNativePage:(Boolean)->Unit={}
     var onEditCode:(Int)->Unit={}
     var onCaret:(Int)->Unit={}
+    var rolling=-1
+    private val reverseEnabled=interactive && p.flag("reverse_code",false)
+    private var reverseLabel:TextView?=null
+    fun reverse(text:String) {
+        reverseLabel?.let {
+            it.text=listOf(it.tag as String,text).filter(String::isNotBlank).joinToString("  ")
+        }
+    }
     private var lastSelected=-1
     private var lastLabels=emptyList<String>()
     var touching=false
@@ -79,7 +87,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         (if(codes) lineHeight(codeSize,"code_font") else 0)+extra,
         lineHeight(codeSize.coerceAtLeast(14),"code_font")+extra)
     private val menuHeight=maxOf(dp(if(single) 48 else 32),lineHeight(menuSize,"menu_font")+
-        (if(hints) lineHeight(10,"code_font") else 0)+extra)
+        (if(hints || reverseEnabled) lineHeight(10,"code_font") else 0)+extra)
     val reservedHeight=menuHeight+if(single) 0 else sentenceHeight
 
     private val spellings=WordStrip(context).apply {
@@ -392,7 +400,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             else -> ""
         }
         val frame=nativeFrame
-        val selected=frame?.selected ?: 0
+        val selected=rolling.takeIf { it in words.indices } ?: frame?.selected ?: 0
         val labels=frame?.labels.orEmpty()
         val resetMenu=at!=previousFocus || target!=previousTarget || pending!=previousPending
         if(resetMenu || visible!=previousWords || tip!=previousTip || selected!=lastSelected ||
@@ -401,15 +409,21 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             wheel?.close()
             wheel=null
             cells.removeAllViews()
+            reverseLabel=null
             visible.forEachIndexed { i,word ->
                 cells.addView(cell().apply {
                     minimumWidth=dp(36)
                     if(i==selected) background=bg(3)
                     val mark=if(result?.alternatives?.contains(word)==true) "≈ " else when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
-                    if(hints) {
-                        val hint=if(frame!=null) listOfNotNull(labels.getOrNull(i),word.code.takeIf { it.isNotBlank() }).joinToString("  ")
+                    if(hints || reverseEnabled && i==selected) {
+                        val hint=if(!hints) "" else if(frame!=null) listOfNotNull(labels.getOrNull(i),word.code.takeIf { it.isNotBlank() }).joinToString("  ")
                             else mark+word.code
-                        addView(label(hint,10,4,"code_font"))
+                        val code=label(hint,10,4,"code_font")
+                        if(reverseEnabled && i==selected) {
+                            code.tag=hint
+                            reverseLabel=code
+                        }
+                        addView(code)
                     }
                     val title=if(word.scheme=="path") {
                         val path=result?.paths?.firstOrNull { it.pathWord()==word }.orEmpty()
@@ -427,7 +441,8 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             }
             if(tip.isNotEmpty()) cells.addView(label(tip,13,8),LayoutParams(-2,-1))
         }
-        if(frame!=null && (resetMenu || page!=previousPage || selected!=lastSelected))
+        if(rolling>=0 && selected!=lastSelected) lower.reveal(selected,false,selected==0)
+        else if(frame!=null && (resetMenu || page!=previousPage || selected!=lastSelected))
             lower.reveal(selected,false,selected==0)
         else if(resetMenu || page!=previousPage) lower.reveal(page*max,false,true)
         lastSelected=selected

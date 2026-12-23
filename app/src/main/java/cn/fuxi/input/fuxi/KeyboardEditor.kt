@@ -605,6 +605,7 @@ class KeyboardEditor : ComponentActivity() {
                 val title=listOf("轻点","上滑","下滑","长按")[index]
                 val value=when {
                     index==3 && key.holdAction=="disabled" -> "未绑定"
+                    index==3 && key.holdAction=="Voice" -> "语音输入"
                     index==3 && key.holdAction=="language" -> "切换中英"
                     index==3 && key.wheel.isNotEmpty() && key.hold.isEmpty() -> "自定义轮盘"
                     index==3 && key.more.isNotEmpty() -> (if(key.main.startsWith("letters:")) "选字母  " else "符号组  ")+key.more

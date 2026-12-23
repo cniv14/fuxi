@@ -28,7 +28,7 @@ class ControlCenter : ComponentActivity() {
     private val p by lazy { FuxiPrefs(this) }
     private val files by lazy { FuxiFiles(this) }
     private val db by lazy { Profile.get(this) }
-    private val titles=listOf("主题外观","字体与布局","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
+    private val titles=listOf("主题外观","自定义键盘","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
     private val notes=listOf("日夜配色 · 调色盘 · 渐变","编码、整句与候选","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
     private val ink get()=if(systemNight) 0xffe3eef2.toInt() else Color.rgb(21,48,55)
     private val hero get()=if(systemNight) 0xff1b393f.toInt() else ink
@@ -74,6 +74,7 @@ class ControlCenter : ComponentActivity() {
         super.onCreate(state)
         val start=if(!intent.hasExtra("page") && !p.flag("guide_v4",false)) 8
             else intent.getIntExtra("page",-1).coerceIn(-1,18)
+        candidateTab=state?.getInt("candidateTab",0) ?: 0
         history=SettingsHistory(start,state?.getIntArray("navigation"))
         action=state?.getString("action") ?: ""
         token=state?.getString("importId") ?: ""
@@ -128,6 +129,7 @@ class ControlCenter : ComponentActivity() {
     }
     override fun onSaveInstanceState(outState:Bundle) {
         val state=outState
+        state.putInt("candidateTab",candidateTab)
         state.putIntArray("navigation",history.save(position))
         state.putString("action",action)
         state.putString("importId",token)
@@ -276,7 +278,14 @@ class ControlCenter : ComponentActivity() {
             put(label("自动保存",12,muted))
         }
         when(page) {
-            0,1 -> appearance()
+            0 -> appearance()
+            1 -> {
+                card("键盘设计") {
+                    item("布局编辑器","按键、页面、工具栏、背景图与预设") { openEditor() }
+                    item("候选栏设置","单双列、字体、间距、键盘高度与手势") { go(13) }
+                    item("剪贴板布局","侧栏位置、按钮顺序与卡片样式") { go(15) }
+                }
+            }
             18 -> writingSettings()
             17 -> externalSettings()
             16 -> syncSettings()
@@ -288,7 +297,7 @@ class ControlCenter : ComponentActivity() {
             13 -> {
                 body.line(0) {
                     put(chip(" ‹ 返回 ") { back() })
-                    put(label("候选设置",22,ink,true),14,1f)
+                    put(label("候选栏设置",22,ink,true),14,1f)
                     put(label("自动保存",12,muted))
                 }
                 appearance()
@@ -306,10 +315,10 @@ class ControlCenter : ComponentActivity() {
     }
     private fun findSetting() {
         val pages=titles.indices.map { i -> Triple(titles[i],notes[i],i) }+listOf(
-            Triple("候选设置","轮盘 滑行 纠错 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
-            Triple("字体与布局","滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",1),
-            Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP",2),
-            Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",-2),
+            Triple("候选栏设置","轮盘 滑行 纠错 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
+            Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
+            Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
+            Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
             Triple("语音与 AI 润色","听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
             Triple("剪贴板与常用语","剪切板 复制 粘贴 置顶 历史",15),
             Triple("私有云同步","服务器 登录 密钥 连接检测 账号 密码 同步词库",16),
@@ -338,7 +347,13 @@ class ControlCenter : ComponentActivity() {
             fun open(index:Int) {
                 val target=matches.getOrNull(index)?.third ?: return
                 dialog.dismiss()
-                if(target == -2) openEditor() else go(target)
+                if(target==13) candidateTab=when {
+                    terms.any { it.contains("轮盘") || it.contains("分词") } -> 3
+                    terms.any { it.contains("滑") || it.contains("手势") || it.contains("振动") || it.contains("纠错") } -> 2
+                    terms.any { it.contains("高度") || it.contains("标点") || it.contains("动效") || it.contains("飞字") } -> 1
+                    else -> 0
+                }
+                go(target)
             }
             results.setOnItemClickListener { _,_,index,_ -> open(index) }
             query.setOnEditorActionListener { _,_,_ -> open(0); true }
@@ -370,22 +385,21 @@ class ControlCenter : ComponentActivity() {
                 button("切换到伏羲输入法",true) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
             }
         }
-        card {
-            item("候选设置","分词手势 · 候选轮盘 · 飞字与光波 · 单双列") { go(13) }
-            item("语音与 AI 润色","下滑 Shift 说话 · 下滑退格润色 · 风格学习") { go(18) }
-            item("配置导入导出 · 外部数据目录",ExternalData(this@ControlCenter).status.ifEmpty { "选择目录 · 自动备份 · 重装恢复" }) { go(17) }
-            item("私有云同步",if(PrivateSync(this@ControlCenter).account.isEmpty()) "登录服务器 · 词库、方案和加密剪贴板" else "已登录 · 合并词库、传输方案和剪贴板") { go(16) }
-            item("剪贴板与常用语","自动记录 · 当前上限 ${p.clipLimit} 条 · 编辑常用语") { go(15) }
-            item("自定义键盘","自定义页面 · 工具栏 · 背景图 · 布局预设") { openEditor() }
-            item("使用引导","启用、选方案、试打、手势和键盘预设") { go(8) }
-            put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
-            note("上滑或下滑输入键帽上的符号，长按选同类标点。按住空格向四个方向滑动可移动光标。")
+        card("键盘与输入") {
+            item("输入方案","方案管理 · 编码反查 · 模型推理") { go(2) }
+            item("自定义键盘","布局编辑器 · 候选栏设置 · 按键手势") { go(1) }
+            item("主题外观","日夜配色 · 背景与渐变") { go(0) }
+            item("语音与 AI 润色","语音输入 · 润色模型 · 风格学习") { go(18) }
+            item("剪贴板与常用语","侧栏布局 · 历史上限 ${p.clipLimit} 条") { go(15) }
         }
-        for((section,ids) in listOf("键盘与输入" to listOf(0,1,2),"本机数据" to listOf(3,4,5,6))) {
-            card {
-                put(label(section,13,accent,true))
-                ids.forEach { i -> item(titles[i],notes[i]) { go(i) } }
-            }
+        card("本机数据") {
+            item("词频与学习",notes[3]) { go(3) }
+            item("打字统计",notes[4]) { go(4) }
+            item("数据导出","私有云同步 · 导入导出 · 每日备份 · 日志") { go(5) }
+        }
+        card("快速上手") {
+            item("使用引导","启用、选方案、试打和手势") { go(8) }
+            put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
         }
         val network=if(p.pure) "纯血 Rime" else if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
         body.put(label("伏羲输入法   ${packageManager.getPackageInfo(packageName,0).versionName}   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
@@ -578,6 +592,7 @@ class ControlCenter : ComponentActivity() {
         }
         menu()
     }
+    private var candidateTab=0
     private fun appearance() {
         card {
             line(0) {
@@ -596,81 +611,133 @@ class ControlCenter : ComponentActivity() {
             },12)
         }
         if(page==13) {
-            card("画手势") {
-                toggle("在键盘上画图触发操作","draw_gestures",true,true)
-                if(p.flag("draw_gestures")) {
-                    note("没有待选编码时，从全键盘任一字母起笔，画出闭合图形后松手。顺时针、逆时针都可以。")
-                    for(shape in DrawGesture.entries) {
-                        val actions=DrawGesture.actions
-                        val current=p.string(shape.pref,shape.default)
-                        item(shape.title,actions[current] ?: "不绑定") {
-                            AlertDialog.Builder(this@ControlCenter).setTitle(shape.title)
-                                .setSingleChoiceItems(actions.values.toTypedArray(),actions.keys.indexOf(current)) { dialog,index ->
-                                    p.set(shape.pref,actions.keys.elementAt(index))
-                                    dialog.dismiss()
-                                    show()
-                                }.show()
+            body.line(10) {
+                listOf("候选","键盘","手势","轮盘").forEachIndexed { index,name ->
+                    button(name,candidateTab==index) { candidateTab=index; show(0) }
+                }
+            }
+            when(candidateTab) {
+                0 -> {
+                    card("候选栏布局") {
+                        val single=p.flag("candidate_single",false)
+                        line {
+                            button("单列",single) { p.set("candidate_single",true); show() }
+                            button("双列",!single) { p.set("candidate_single",false); show() }
+                        }
+                        note(if(single) "一行横排候选，首选项可提交整句。点上方的蓝色编码切换选词位置。"
+                            else "上排整句，下排选词。空闲时保留两行高度。")
+                        toggle("显示整句编码","show_code",true,true)
+                        if(!single) {
+                            toggle("在键盘上方悬浮显示分段编码","floating_code",true,true)
+                            toggle("显示候选编码提示","show_tips",true,true)
+                        }
+                        slider("自定义翻页键步长","menu_rows",3,12,7)
+                        slider("上边距（dp）","candidate_top",0,16,p.number("candidate_inset",2))
+                        slider("下边距（dp）","candidate_bottom",0,16,p.number("candidate_inset",2))
+                        toggle("按输入方案着色","color_text",true,true)
+                        slider("词组间距","gap",0,60,4)
+                    }
+                    card("文字") {
+                        listOf("编码","整句","候选").forEachIndexed { i,title ->
+                            val key=listOf("code","text","menu")[i]
+                            val font=key+"_font"
+                            item(title+"字体",FuxiPrefs.fonts[p.number(font,0)]) {
+                                AlertDialog.Builder(this@ControlCenter).setTitle(title+"字体")
+                                    .setItems(FuxiPrefs.fonts.toTypedArray()) { _,n -> p.set(font,n); show() }.show()
+                            }
+                            slider(title+"字号",key+"_size",if(i==0) 8 else 10,if(i==1) 60 else 40,listOf(11,18,18)[i])
                         }
                     }
-                    slider("图形最小宽高（dp）","draw_size",42,120,66)
                 }
-            }
-            card("滑行与纠错") {
-                toggle("连续滑行输入","glide_input",false,true)
-                if(p.flag("glide_input",false)) {
-                    slider("启动距离（按键宽高 %）","glide_distance",80,250,135)
-                    note("默认滑出约 1.35 个键位。容易误触时可调高，想更快启动可调低。")
+                1 -> {
+                    card("布局") {
+                        slider("键盘上边距（dp）","keyboard_top",0,40,2)
+                        slider("键盘下边距（dp）","keyboard_bottom",0,60,3)
+                        slider("圆角","radius",0,40,9)
+                        slider("键区高度","height",180,340,236)
+                    }
+                    card("全半角与标点") {
+                        val mode=p.typingMode
+                        line {
+                            button("半角  Ab 123",!mode.wide) { p.typingMode=TypingMode(); show() }
+                            button("全角  Ａｂ１２３",mode.wide) { p.typingMode=TypingMode(true); show() }
+                        }
+                        line {
+                            button("英符  , . ! ?",!mode.chinese) { p.typingMode=mode.copy(chinese=false); show() }
+                            button("中符  ，。！？",mode.chinese) { p.typingMode=mode.copy(chinese=true); show() }
+                        }
+                        note("选择宽度会同步切换标点。也可以单独切换中英符号。数字页的小数点跟随数字宽度。")
+                    }
+                    card("键盘动效") {
+                        toggle("飞字 · 字母飞向候选栏","flight",false)
+                        toggle("光波 · 触点星芒与轮盘展开","glow",false)
+                        note("两个效果独立开关。隐私输入时停用按键特效。")
+                    }
                 }
-                note("在全键盘连划至少三个字母键后松手。短滑左侧以小写、右侧以大写进入英语候选，后续轻点继续拼词。长按仍可打开轮盘。")
-                toggle("邻键纠错候选","adjacent_keys",true,true)
-                if(p.flag("adjacent_keys",true)) slider("最多显示几条纠错候选","adjacent_limit",1,8,4)
-                note("按当前布局尝试相邻字母，标有 ≈ 的备选需手动点选。纯血 Rime 使用方案自己的候选。")
-            }
-            card("分词和轮盘") {
-                toggle("滑动编码拆合","code_swipe")
-                note("点编码可向后找长词。上滑在手指所在位置切开，下滑与下一词合并。最后一词下滑与前一词合并。点 ↶ 预览另一种末尾切法，按空格确认。")
-                toggle("下拉滑选 · 横向划过候选后松手选中","glide_pick",false)
-                note("开启后，先从候选向下拖一小段，再左右移动。滑回候选栏上方可取消。")
-                toggle("长按候选显示轮盘","candidate_wheel")
-                item("候选轮盘选项",p.wordWheel.joinToString(" · ") { it.title }) { editCandidateWheel() }
-                toggle("滑动或长按打开按键轮盘","symbol_wheel")
-                note("上下滑选快捷功能，字母左滑小写、右滑大写，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
-                fun adjust(title:String,key:String,range:IntRange,initial:Int) =
-                    slider(title,key,range.first,range.last,initial)
-                slider("轮盘动作距离（%）","wheel_travel",20,100,100)
-                note("设为 30% 时，手指滑过三成距离即可选中对应项。贴近边缘时会自动展开扇形。")
-                adjust("轮盘大小（%）","wheel_scale",WheelSettings.scale,100)
-                adjust("水平偏移（dp）","wheel_dx",WheelSettings.horizontal,0)
-                adjust("垂直偏移（dp）","wheel_dy",WheelSettings.vertical,0)
-                note("负值向左或向上，正值向右或向下。长按上方预览中的候选可试用轮盘，不改变词频。")
-                button("恢复轮盘默认设置") {
-                    p.store.edit().remove("wheel_travel").remove("wheel_scale").remove("wheel_dx").remove("wheel_dy").apply()
-                    show()
+                2 -> {
+                    card("按键手势") {
+                        note("长按空格说话，下滑逗号切换中英，下滑句号输入半角点。有候选时点两侧箭头换词。Shift 横滑滚选，长按输入箭头或制表符。退格横滑连续删除。")
+                        note("数值越大，滑动越短就能触发。默认 5，空格移动光标的距离不变。")
+                        slider("上滑灵敏度","swipe_up",1,9,5)
+                        slider("下滑灵敏度","swipe_down",1,9,5)
+                        toggle("按键与选词振动","haptics")
+                    }
+                    card("画手势") {
+                        toggle("在键盘上画图触发操作","draw_gestures",true,true)
+                        if(p.flag("draw_gestures")) {
+                            note("没有待选编码时，从全键盘任一字母起笔，画出闭合图形后松手。顺时针、逆时针都可以。")
+                            for(shape in DrawGesture.entries) {
+                                val actions=DrawGesture.actions
+                                val current=p.string(shape.pref,shape.default)
+                                item(shape.title,actions[current] ?: "不绑定") {
+                                    AlertDialog.Builder(this@ControlCenter).setTitle(shape.title)
+                                        .setSingleChoiceItems(actions.values.toTypedArray(),actions.keys.indexOf(current)) { dialog,index ->
+                                            p.set(shape.pref,actions.keys.elementAt(index))
+                                            dialog.dismiss()
+                                            show()
+                                        }.show()
+                                }
+                            }
+                            slider("图形最小宽高（dp）","draw_size",42,120,66)
+                        }
+                    }
+                    card("滑行与纠错") {
+                        toggle("连续滑行输入","glide_input",false,true)
+                        if(p.flag("glide_input",false)) {
+                            slider("启动距离（按键宽高 %）","glide_distance",80,250,135)
+                            note("默认滑出约 1.35 个键位。容易误触时可调高，想更快启动可调低。")
+                        }
+                        note("在全键盘连划至少三个字母键后松手。短滑左侧以小写、右侧以大写进入英语候选，后续轻点继续拼词。长按仍可打开轮盘。")
+                        toggle("邻键纠错候选","adjacent_keys",true,true)
+                        if(p.flag("adjacent_keys",true)) slider("最多显示几条纠错候选","adjacent_limit",1,8,4)
+                        note("按当前布局尝试相邻字母，标有 ≈ 的备选需手动点选。纯血 Rime 使用方案自己的候选。")
+                    }
                 }
-                note("沿圆环拖到目标后松开，移回中心取消。忘记会清除本地学习和优先级，内置词仍可出现。")
-            }
-            card("键盘动效") {
-                toggle("飞字 · 字母飞向候选栏","flight",false)
-                toggle("光波 · 触点星芒与轮盘展开","glow",false)
-                note("两个效果独立开关。隐私输入时停用按键特效。")
-            }
-            card("候选栏布局") {
-                val single=p.flag("candidate_single",false)
-                line {
-                    button("单列",single) { p.set("candidate_single",true); show() }
-                    button("双列",!single) { p.set("candidate_single",false); show() }
+                3 -> {
+                    card("分词和轮盘") {
+                        toggle("滑动编码拆合","code_swipe")
+                        note("点编码可向后找长词。上滑在手指所在位置切开，下滑与下一词合并。最后一词下滑与前一词合并。点 ↶ 预览另一种末尾切法，按空格确认。")
+                        toggle("下拉滑选 · 横向划过候选后松手选中","glide_pick",false)
+                        note("开启后，先从候选向下拖一小段，再左右移动。滑回候选栏上方可取消。")
+                        toggle("长按候选显示轮盘","candidate_wheel")
+                        item("候选轮盘选项",p.wordWheel.joinToString(" · ") { it.title }) { editCandidateWheel() }
+                        toggle("滑动或长按打开按键轮盘","symbol_wheel")
+                        note("上下滑选快捷功能，字母左滑小写、右滑大写，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
+                        fun adjust(title:String,key:String,range:IntRange,initial:Int) =
+                            slider(title,key,range.first,range.last,initial)
+                        slider("轮盘动作距离（%）","wheel_travel",20,100,100)
+                        note("设为 30% 时，手指滑过三成距离即可选中对应项。贴近边缘时会自动展开扇形。")
+                        adjust("轮盘大小（%）","wheel_scale",WheelSettings.scale,100)
+                        adjust("水平偏移（dp）","wheel_dx",WheelSettings.horizontal,0)
+                        adjust("垂直偏移（dp）","wheel_dy",WheelSettings.vertical,0)
+                        note("负值向左或向上，正值向右或向下。长按上方预览中的候选可试用轮盘，不改变词频。")
+                        button("恢复轮盘默认设置") {
+                            p.store.edit().remove("wheel_travel").remove("wheel_scale").remove("wheel_dx").remove("wheel_dy").apply()
+                            show()
+                        }
+                        note("沿圆环拖到目标后松开，移回中心取消。忘记会清除本地学习和优先级，内置词仍可出现。")
+                    }
                 }
-                note(if(single) "一行横排候选，首选项可提交整句。点上方的蓝色编码切换选词位置。"
-                    else "上排整句，下排选词。空闲时保留两行高度。")
-                toggle("显示整句编码","show_code",true,true)
-                if(!single) {
-                    toggle("在键盘上方悬浮显示分段编码","floating_code",true,true)
-                    toggle("显示候选编码提示","show_tips",true,true)
-                }
-                slider("自定义翻页键步长","menu_rows",3,12,7)
-                slider("上边距（dp）","candidate_top",0,16,p.number("candidate_inset",2))
-                slider("下边距（dp）","candidate_bottom",0,16,p.number("candidate_inset",2))
-                slider("词组间距","gap",0,60,4)
             }
         } else if(page==0) {
             card("日夜切换") {
@@ -706,52 +773,8 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
-            card("显示内容") {
-                toggle("显示整句编码","show_code",true,true)
-                toggle("显示候选编码提示","show_tips",true,true)
-                toggle("按输入方案着色","color_text",true,true)
-            }
-        } else {
-            card("文字") {
-                listOf("编码","整句","候选").forEachIndexed { i,title ->
-                    val key=listOf("code","text","menu")[i]
-                    val font=key+"_font"
-                    item(title+"字体",FuxiPrefs.fonts[p.number(font,0)]) {
-                        AlertDialog.Builder(this@ControlCenter).setTitle(title+"字体")
-                            .setItems(FuxiPrefs.fonts.toTypedArray()) { _,n -> p.set(font,n); show() }.show()
-                    }
-                    slider(title+"字号",key+"_size",if(i==0) 8 else 10,if(i==1) 60 else 40,listOf(11,18,18)[i])
-                }
-            }
-            card("布局") {
-                slider("自定义翻页键步长","menu_rows",3,12,7)
-                item("候选设置","切换单双列和调整候选边距") { go(13) }
-                slider("键盘上边距（dp）","keyboard_top",0,40,2)
-                slider("键盘下边距（dp）","keyboard_bottom",0,60,3)
-                slider("词组间距","gap",0,60,4)
-                slider("圆角","radius",0,40,9)
-                slider("键区高度","height",180,340,236)
-            }
-            card("全半角与标点") {
-                val mode=p.typingMode
-                line {
-                    button("半角  Ab 123",!mode.wide) { p.typingMode=TypingMode(); show() }
-                    button("全角  Ａｂ１２３",mode.wide) { p.typingMode=TypingMode(true); show() }
-                }
-                line {
-                    button("英符  , . ! ?",!mode.chinese) { p.typingMode=mode.copy(chinese=false); show() }
-                    button("中符  ，。！？",mode.chinese) { p.typingMode=mode.copy(chinese=true); show() }
-                }
-                note("选择宽度会同步切换标点。也可以单独切换中英符号。数字页的小数点跟随数字宽度。")
-            }
-            card("按键手势") {
-                note("数值越大，滑动越短就能触发。默认 5，空格移动光标的距离不变。")
-                slider("上滑灵敏度","swipe_up",1,9,5)
-                slider("下滑灵敏度","swipe_down",1,9,5)
-                toggle("按键与选词振动","haptics")
-            }
         }
-        card("调色盘 · 点色块调整") {
+        if(page==0) card("调色盘 · 点色块调整") {
             FuxiPrefs.colors.forEachIndexed { i,title ->
                 val hex="#%06X".format(p.color(i) and 0xffffff)
                 line(8) {
@@ -1022,6 +1045,20 @@ class ControlCenter : ComponentActivity() {
 
     private fun schemes() {
         val modes=files.modes()
+        card("辅助输入") {
+            item("模型推理","本地模型 · 云端候选") { go(6) }
+            toggle("开启反查","reverse_code",false,true)
+            if(p.flag("reverse_code",false)) {
+                val names=listOf("自动互查","五笔 86","白霜全拼","自然码双拼")
+                val index=p.number("reverse_target",0).coerceIn(0,3)
+                item("反查方案",names[index]) {
+                    AlertDialog.Builder(this@ControlCenter).setItems(names.toTypedArray()) { _,n ->
+                        p.set("reverse_target",n);show()
+                    }.show()
+                }
+                note("高亮候选显示另一方案的编码，优先完整词码。自动模式下五笔查全拼，拼音和双拼查五笔。")
+            }
+        }
         card("输入引擎") {
             put(Switch(this@ControlCenter).apply {
                 text="纯血 Rime 模式"
@@ -1071,6 +1108,38 @@ class ControlCenter : ComponentActivity() {
         body.line(0) {
             put(chip(" ‹ 返回 ") { back() })
             put(label("剪贴板与常用语",21,ink,true),12,1f)
+        }
+        card("剪贴板布局") {
+            line {
+                button("左侧栏",!p.flag("clip_right",false)) { p.set("clip_right",false);show() }
+                button("右侧栏",p.flag("clip_right",false)) { p.set("clip_right",true);show() }
+            }
+            slider("侧栏宽度（dp）","clip_width",42,82,54)
+            toggle("显示设备、时间和分类","clip_metadata")
+            toggle("编辑侧栏按钮","clip_configure",false,true)
+            if(p.flag("clip_configure",false)) {
+                val order=ClipRail.order(p).toMutableList()
+                val hidden=ClipRail.hidden(p).toMutableSet()
+                order.forEachIndexed { i,name ->
+                    line(3) {
+                        put(label(name,14,if(name in hidden) muted else ink),0,1f)
+                        put(chip(if(name in hidden) "显示" else "隐藏") {
+                            if(!hidden.add(name)) hidden.remove(name)
+                            p.set("clip_hidden",hidden.joinToString("|"));show()
+                        })
+                        for(step in listOf(-1,1)) put(chip(if(step<0) "↑" else "↓") {
+                            if(i+step in order.indices) {
+                                Collections.swap(order,i,i+step)
+                                p.set("clip_order",order.joinToString("|"));show()
+                            }
+                        }.apply { isEnabled=i+step in order.indices },4)
+                    }
+                }
+                button("恢复默认侧栏") {
+                    p.store.edit().remove("clip_order").remove("clip_hidden").remove("clip_width").remove("clip_right").apply()
+                    show()
+                }
+            }
         }
         card("剪贴板历史") {
             toggle("工具栏提示新复制内容与验证码","clip_suggest")
@@ -1225,7 +1294,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「候选设置」切换单双列和动效。")
+                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「自定义键盘 → 候选栏设置」切换单双列和动效。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -1253,7 +1322,7 @@ class ControlCenter : ComponentActivity() {
                     "打字日志" to "需要调整候选时，在「数据导出」开启打字日志，试打后导出 JSONL。默认关闭。",
                     "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",
                     "上滑和下滑" to "在字母键输入上标或下标，长按展开同类符号。",
-                    "移动光标" to "长按空格切换中英文，标点跟随切换。按住空格向左、右、上、下滑动可以连续移动。",
+                    "移动光标" to "长按空格说话，下滑逗号切换中英文。按住空格向左、右、上、下滑动可以连续移动。",
                     "表情与符号" to "上滑句号打开 Emoji，上滑逗号打开符号。点 ABC 返回。",
                     "切换方案" to "点工具栏 ↻ 强制刷新，长按重新勾选。纯血 Rime 模式下由当前方案直接处理输入。"
                 )) {
@@ -1308,7 +1377,7 @@ class ControlCenter : ComponentActivity() {
         card("卸载后保留数据") {
             note("选一个独立的本地文件夹，例如 Documents/伏羲。不要选 Android/data 或共享词库目录。重装后重新选择该文件夹，再输入备份密码。")
             note("设置、键盘预设、背景、图标、词库、统计、已采集的日志、剪贴板历史、常用语、方案和模型会加密保存。登录凭据、云端 API 密钥和剪贴板密钥不随备份迁移。")
-            note("数据库仍在应用内运行。退出设置、收起键盘或剪贴板变化后自动备份，频繁变更时约每分钟合并一次。卸载前请点立即备份并确认校验时间。")
+            note("数据库仍在应用内运行。每 24 小时自动备份一次，系统省电可能延后执行。也可以随时手动备份。卸载前请点立即备份并确认校验时间。")
             if(store.path.isNotEmpty()) {
                 put(label(Uri.parse(store.path).lastPathSegment.orEmpty(),15,accent,true),12)
                 note(store.status)
@@ -1668,6 +1737,10 @@ class ControlCenter : ComponentActivity() {
     }
 
     private fun samples() {
+        card("备份与迁移") {
+            item("私有云同步","登录 · 词库、方案和加密剪贴板") { go(16) }
+            item("配置导入导出 · 外部数据目录",ExternalData(this@ControlCenter).status.ifEmpty { "配置 ZIP · 每日备份 · 手动恢复" }) { go(17) }
+        }
         card("本机收集") {
             note("三类记录默认关闭，分别设置上限。文件含输入原文，请在分享前检查。不限量会持续占用存储空间。")
             note("每类默认按 16 MiB 自动清理，超出后保留最近约 90%。按条数和按大小同时设置时，先达到的上限生效。")
@@ -1747,10 +1820,10 @@ class ControlCenter : ComponentActivity() {
         }
         card("语音输入 · 下滑 Shift") {
             toggle("语音波形和 AI 润色动效","ai_motion")
-            note("画圈或下滑 Shift 在键盘上方录音，停止后预览并点插入。密码框和隐私模式禁用。")
+            note("画圈、长按空格或下滑 Shift 在键盘上方录音，停止后预览并点插入。密码框和隐私模式禁用。")
             if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0)
                 button("授权使用麦克风",true) { microphone.launch(android.Manifest.permission.RECORD_AUDIO) }
-            item("画手势","配置圆形、三角形、方框的操作") { go(13) }
+            item("画手势","配置圆形、三角形、方框的操作") { candidateTab=2;go(13) }
             val choice=Spinner(this@ControlCenter)
             choice.adapter=ArrayAdapter(this@ControlCenter,android.R.layout.simple_spinner_dropdown_item,SpeechProtocol.names)
             choice.setSelection(ai.provider)

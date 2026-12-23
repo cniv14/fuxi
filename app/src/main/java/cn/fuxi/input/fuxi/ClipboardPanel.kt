@@ -28,6 +28,12 @@ internal fun ClipboardManager.incomingTexts():List<String> = try {
     if(clip?.description?.label?.toString()==MIRROR_LABEL) emptyList() else clip.textItems()
 } catch(_:SecurityException) { emptyList() }
 
+internal object ClipRail {
+    val tools=listOf("检索","剪贴历史","置顶","常用语","分类","系统粘贴","记录","收录","清理未置顶历史","文本编辑","剪贴板设置")
+    fun order(p:FuxiPrefs)=(p.string("clip_order").split("|")+tools).filter { it in tools }.distinct()
+    fun hidden(p:FuxiPrefs)=p.string("clip_hidden").split("|").filter { it in tools }.toSet()
+}
+
 internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,private var personal:Boolean,
     startPhrases:Boolean,private val paste:(String)->Unit,private val systemPaste:()->Unit,
     private val edit:()->Unit,private val manage:()->Unit,private val newPhrase:()->Unit,private val searching:Boolean,private val search:(Boolean,Boolean)->Unit,private val exit:()->Unit):LinearLayout(context) {
@@ -148,7 +154,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             lines.addView(label(prefix+value.take(180),font,if(selected || item.pinned) accent else ink).apply {
                 maxLines=if(compact) 1 else 2
             })
-            if(item.at>0) {
+            if(item.at>0 && prefs.flag("clip_metadata")) {
                 val date=java.text.SimpleDateFormat("MM-dd HH:mm",java.util.Locale.getDefault()).format(java.util.Date(item.at))
                 lines.addView(label(item.device+" · "+date+" · "+ClipKinds.names[ClipKinds.kind(value)],11,accent).apply { maxLines=1 })
                 row.layoutParams=AbsListView.LayoutParams(-1,dp(if(compact) maxOf(48,font*2+12) else maxOf(66,font*3+16)))
@@ -267,7 +273,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             }
             else -> {
                 bar.icon(R.drawable.ic_clip_back,"返回键盘",click=exit)
-                rail(if(searching) "收回" else "检索",searching) { search(!searching,phrases) }
+                bar.icon(R.drawable.ic_fx_search,if(searching) "收回" else "检索",searching) { search(!searching,phrases) }
                 bar.icon(R.drawable.ic_clipboard,"剪贴历史",!phrases && !pinnedOnly,0) { switchTab() }
                 bar.icon(R.drawable.ic_clip_pin,"置顶",!phrases && pinnedOnly,1) { switchTab(pins=true) }
                 bar.icon(R.drawable.ic_phrases,"常用语",phrases,2) { switchTab(toPhrases=true) }
@@ -278,14 +284,14 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                         if(text!=null && text.fitsClipboard()) { prefs.phrases=listOf(text)+saved; render() }
                     }
                 } else {
-                    rail(if(category==0) "分类" else ClipKinds.names[category],category!=0) { showKinds=true; render() }
-                    rail("系统粘贴",click=systemPaste)
+                    bar.icon(R.drawable.ic_fx_shelf,"分类",category!=0) { showKinds=true; render() }
+                    bar.icon(R.drawable.ic_fx_squares,"系统粘贴",click=systemPaste)
                     val enabled=prefs.flag("auto_clips",false)
-                    if(mayRecord) rail("记录",enabled) {
+                    if(mayRecord) bar.icon(R.drawable.ic_fx_book,"记录",enabled) {
                         if(enabled) prefs.set("auto_clips",false) else enabling=true
                         render()
                     }
-                    if(!enabled) rail("收录") {
+                    if(!enabled) bar.icon(R.drawable.ic_clip_add,"收录") {
                         val incoming=manager.incomingTexts().filter { it.fitsClipboard() }
                         if(incoming.isNotEmpty()) { prefs.history.put(incoming,fromSystem=true); switchTab() }
                     }
@@ -293,6 +299,13 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 }
                 if(!searching) bar.icon(R.drawable.ic_clip_edit,"文本编辑",tone=3,click=edit)
                 bar.icon(R.drawable.ic_baseline_settings_24,"剪贴板设置",click=manage)
+                val order=ClipRail.order(prefs)
+                val hidden=ClipRail.hidden(prefs)
+                val tools=(0 until bar.childCount).map { bar.getChildAt(it) }
+                bar.removeAllViews()
+                tools.sortedBy { order.indexOf(it.contentDescription?.toString()) }.forEach {
+                    if(it.contentDescription?.toString() !in hidden) bar.addView(it)
+                }
             }
         }
         if(!phrases && count>ClipboardStore.PAGE) {
@@ -324,9 +337,10 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         background=skin.backdrop()
         setPadding(dp(3),0,dp(3),dp(2))
         bar.orientation=VERTICAL
-        addView(ScrollView(context).apply { addView(bar) },LayoutParams(dp(61),-1))
+        val side=ScrollView(context).apply { addView(bar) }
         val content=LinearLayout(context).apply { orientation=VERTICAL }
         addView(content,LayoutParams(0,-1,1f).apply { marginStart=dp(5) })
+        addView(side,if(prefs.flag("clip_right",false)) 1 else 0,LayoutParams(dp(prefs.number("clip_width",54).coerceIn(42,82)),-1))
         list.adapter=adapter
         list.divider=null
         list.dividerHeight=dp(3)

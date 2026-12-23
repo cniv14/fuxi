@@ -27,7 +27,7 @@ internal data class Key(
     val upperAction get()=wheel.getOrNull(0) ?: up
     val lowerAction get()=wheel.getOrNull(2) ?: down
     val hasWheel get()=more.isNotEmpty() || wheel.isNotEmpty()
-    val holdAction get()=if(main==" " && hold.isEmpty() && more.isEmpty()) "language" else hold
+    val holdAction get()=if(main==" " && hold.isEmpty() && more.isEmpty()) "Voice" else hold
     val cursor get()=main==" " && up=="↑" && down=="↓"
     fun withTap(action:String)=when {
         action==" " -> copy(main=action,up="↑",down="↓")
@@ -61,17 +61,17 @@ internal object FuxiLayout {
             Key("b", ",", "<", more = ",，、<《〈"), Key("n", ".", ">", more = ".。…>》〉"),
             Key("m", "/", "?", more = "/?？、¿"), Key("⌫", "Esc","Polish", width = 1.5f)
         ),
-        listOf(Key("123", "Tab", width = 1.5f, hold="t9"), Key("，", "符号", ",", more = "，,、；：…—"),
+        listOf(Key("123", "Tab", width = 1.5f, hold="t9"), Key("，", "符号", "language", more = "，,、；：…—"),
             Key(" ", "↑", "↓", 5f), Key("。", "Emoji", ".", more = "。.!！?？…"),
             Key("↵", width = 1.5f))
     )
 
     fun group(letters:String,digit:String="")=Key("letters:"+letters,digit,width=1.5f,more=letters)
     val nine=listOf(
-        listOf(Key("分词"), Key("，","1","。",1.5f,"，,。.!?"),group("abc","2"),group("def","3"),Key("⌫","Esc","Polish")),
+        listOf(Key("分词"), Key("，","1","language",1.5f,"，,。.!?"),group("abc","2"),group("def","3"),Key("⌫","Esc","Polish")),
         listOf(Key("锁定"),group("ghi","4"),group("jkl","5"),group("mno","6"),Key("符号")),
         listOf(Key("⇧",down="Voice"),group("pqrs","7"),group("tuv","8"),group("wxyz","9"),Key("Emoji")),
-        listOf(Key("123"),Key("qwerty",width=1.5f),Key(" ","↑","↓",1.5f,caption="空格"),Key("。","0","?",1.5f),Key("↵"))
+        listOf(Key("123"),Key("qwerty",width=1.5f),Key(" ","↑","↓",1.5f,caption="空格"),Key("。","0",".",1.5f),Key("↵"))
     )
 
     val classicNumbers = listOf("1234567890", "@#￥%&-+()", "*\"'：；！？").mapIndexed { i, row ->

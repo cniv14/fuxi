@@ -16,6 +16,13 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private var orbit:Orbit?=null
     private var held = false
     private var languageHold=false
+    private var matrix:ArrowMatrix?=null
+    private var sliding=false
+    private var steps=0
+    private var deleteX=0f
+    private val punctuation=key.main=="，" || key.main=="。"
+    private val shortcut=key.wheel.isEmpty() && (key.main=="，" && key.down in listOf("language",",") ||
+        key.main=="。" && key.down==".")
     private var stickX=0f
     private var stickY=0f
     private var steering:Direction?=null
@@ -56,6 +63,10 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 if(key.cursor && key.holdAction=="language") languageHold=true
                 else board.holdAction(key.holdAction)
+            } else if(key.main=="⇧" && !key.hasWheel) {
+                held=true
+                matrix=ArrowMatrix(this@FuxiKeyView,board::matrixInput).also { it.open() }
+                if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             } else if (key.main == "⌫" && !key.hasWheel) {
                 held = true
                 board.action("⌫")
@@ -79,14 +90,16 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     init {
         isFocusable = true
         contentDescription = listOf(key.caption.ifEmpty { board.label(key.main) },board.hint(key.upperAction),board.hint(key.lowerAction)).joinToString(" ")
-        if(key.main !in listOf("Spacer","Stick","Trackpad")) setOnClickListener { board.action(key.main) }
+        if(key.main !in listOf("Spacer","Stick","Trackpad")) setOnClickListener { if(punctuation) board.punctuationTap(key.main) else board.action(key.main) }
         if(key.main=="Spacer") importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     override fun onDraw(canvas:Canvas) {
         val title=directSwipe.ifEmpty { if(key.main==" " && key.caption=="空格" && board.label(" ")=="EN") "EN" else key.caption.ifEmpty { board.label(key.main) } }
-        board.painter.drawKey(canvas,key,title,
-            board.hint(key.upperAction),board.hint(key.lowerAction),width,height,isPressed || android.os.SystemClock.uptimeMillis()<flashUntil,board.shifted,swipe,stickX,stickY,digit!=null)
+        val moving=punctuation && board.movingWords
+        val down=if(!shortcut) board.hint(key.lowerAction) else if(key.main=="。") "." else "中英"
+        board.painter.drawKey(canvas,key,if(moving) (if(key.main=="，") "←" else "→") else title,
+            board.hint(key.upperAction),down,width,height,isPressed || android.os.SystemClock.uptimeMillis()<flashUntil,board.shifted,swipe,stickX,stickY,digit!=null)
     }
 
     private fun track(event: MotionEvent) {
@@ -97,16 +110,45 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             held=false
         }
         if (held) {
-            if(orbit!=null) orbit?.move(event)
+            if(matrix!=null) matrix?.move(event)
+            else if(orbit!=null) orbit?.move(event)
             else if (key.hasWheel) board.trackGroup(this, event.x, event.y)
             return
         }
         if(key.main=="Stick") { steer(dx,dy); return }
+        if(!key.hasWheel && (key.main=="⇧" || key.main=="⌫") &&
+            (sliding || abs(dx)>15*d && abs(dx)>abs(dy)*1.3f && swipe.isEmpty())) {
+            removeCallbacks(hold)
+            sliding=true
+            if(key.main=="⇧") {
+                val count=if(abs(dx)<12*d) 0 else ((abs(dx)-12*d)/(28*d)).toInt()+1
+                val n=if(dx<0) -count else count
+                if(steps!=n) {
+                    steps=n
+                    board.roll(n)
+                    if(board.haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                }
+            } else {
+                if(steps==0) { deleteX=if(dx>0) -5*d else 5*d; steps=1 }
+                while(abs(dx-deleteX)>=20*d) {
+                    val forward=dx>deleteX
+                    deleteX+=if(forward) 20*d else -20*d
+                    board.slideDelete(forward)
+                }
+            }
+            return
+        }
         if (key.cursor || key.main=="Trackpad") {
             drag.move(dx, dy, event.eventTime, board::cursor)
             if (drag.moved || maxOf(abs(dx),abs(dy))>8*d) removeCallbacks(hold)
         } else {
             val direction=swipeDirection(dx,dy,d,board.upLevel,board.downLevel)
+            if(shortcut && direction==2) {
+                removeCallbacks(hold)
+                swipe=key.lowerAction
+                invalidate()
+                return
+            }
             val direct=key.directSwipe(direction,board.shifted)
             if(direct.isNotEmpty() || directSwipe.isNotEmpty()) {
                 removeCallbacks(hold)
@@ -144,6 +186,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         if(key.main=="Spacer") return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                matrix?.close();matrix=null
                 board.keyDown(usage)
                 board.effect(this,"",false)
                 startX = event.x
@@ -166,6 +209,21 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             MotionEvent.ACTION_UP -> {
                 if (!isPressed) return true
                 track(event)
+                if(sliding) {
+                    val n=steps
+                    sliding=false
+                    cancel()
+                    if(key.main=="⇧") board.roll(n,true)
+                    return true
+                }
+                if(matrix!=null) {
+                    val popup=matrix
+                    matrix=null
+                    cancel()
+                    matrix=popup
+                    popup?.release()
+                    return true
+                }
                 val switchOnRelease=languageHold
                 val english=directSwipe
                 val menu=orbit
@@ -179,6 +237,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                     drag.moved -> Unit
                     english.isNotEmpty() && key.nineDirections.isNotEmpty() -> board.nineSwipe(english)
                     english.isNotEmpty() -> board.englishSwipe(english)
+                    shortcut && swipe==key.lowerAction -> if(key.main=="。") board.halfStop() else board.action("language")
                     swipe.isNotEmpty() -> board.gestureAction(swipe,swipe==key.lowerAction)
                     abs(event.x - startX) < width && abs(event.y - startY) < height -> {
                         board.effect(this,key.main,true)
@@ -196,6 +255,11 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 
     fun cancel() {
+        if(sliding && key.main=="⇧") board.roll(0,true)
+        sliding=false
+        steps=0
+        matrix?.close()
+        matrix=null
         directSwipe=""
         orbit?.close()
         orbit=null
@@ -224,6 +288,12 @@ internal class KeyPainter(context:android.content.Context) {
     private val assets=android.util.LruCache<String,Bitmap>(64)
     private val gradients=mutableMapOf<Pair<Int,Int>,LinearGradient>()
     private val icons=mapOf("⌫" to R.drawable.ic_baseline_backspace_24,"↵" to R.drawable.ic_baseline_keyboard_return_24,
+        "锁定" to R.drawable.ic_fx_lock,"Edit" to R.drawable.ic_clip_edit,"Home" to R.drawable.ic_fx_home,
+        "Cut" to R.drawable.ic_fx_cut,"Copy" to R.drawable.ic_fx_squares,"Paste" to R.drawable.ic_fx_squares,
+        "Voice" to R.drawable.ic_fx_mic,"Polish" to R.drawable.ic_fx_spark,"Undo" to R.drawable.ic_fx_undo,
+        "Redo" to R.drawable.ic_fx_redo,"End" to R.drawable.ic_fx_end,"Tab" to R.drawable.ic_fx_tab,
+        "Sel" to R.drawable.ic_fx_select,"Del" to R.drawable.ic_fx_delete,"language" to R.drawable.ic_fx_lang,
+        "Emoji" to R.drawable.ic_fx_emoji,"←" to R.drawable.ic_fx_prev,"→" to R.drawable.ic_fx_next,
         "⇧" to R.drawable.ic_shift,"Clipboard" to R.drawable.ic_clipboard,"Phrases" to R.drawable.ic_phrases,"Layouts" to R.drawable.ic_layout)
         .mapValues { context.getDrawable(it.value)?.mutate() }
     private fun picture(id:String):Bitmap? {
@@ -320,7 +390,12 @@ internal class KeyPainter(context:android.content.Context) {
         val hint=minOf(10f*d,h*.148f)
         val main=if(special && mainText.length>1) minOf(17f*d,h*.34f) else minOf(24f*d,h*.405f)
         val bitmap=picture(key.image)
-        val icon=if(key.caption.isEmpty()) icons[key.main] else null
+        val arrow=mainText in listOf("←","→") && key.main in listOf("，","。")
+        val icon=when {
+            arrow -> icons[mainText]
+            key.caption.isEmpty() || key.caption==Bindings.names[key.main] || key.caption=="向后删" -> icons[key.main]
+            else -> null
+        }
         val directions=key.nineDirections
         when {
             directions.isNotEmpty() && bitmap==null && key.caption.isEmpty() &&
@@ -339,7 +414,7 @@ internal class KeyPainter(context:android.content.Context) {
                 }
                 return
             }
-            bitmap!=null -> {
+            bitmap!=null && !arrow -> {
                 val halfH=h*if(upText.isEmpty() && downText.isEmpty() && key.upperCaption.isNullOrEmpty() && key.lowerCaption.isNullOrEmpty()) .37f else .225f
                 val ratio=minOf((cx-gap-1*d).coerceAtLeast(1f)/bitmap.width,halfH/bitmap.height)
                 val x=bitmap.width*ratio
@@ -359,8 +434,17 @@ internal class KeyPainter(context:android.content.Context) {
             }
             else -> draw(mainText,cx,cy,main)
         }
-        draw(key.upperCaption ?: upText,cx,.19f*h,hint,swipe==key.upperAction && isPressed)
-        draw(key.lowerCaption ?: downText,cx,.81f*h,hint,swipe==key.lowerAction && isPressed)
+        fun legend(action:String,caption:String?,fallback:String,y:Float) {
+            val glyph=if(caption==null) icons[action] else null
+            val active=swipe==action && isPressed
+            if(glyph==null) { draw(caption ?: fallback,cx,y,hint,active);return }
+            val r=minOf(h*.106f,8*d,w*.31f)
+            glyph.setTint(if(colored || active) skin.onPrimary else skin.muted)
+            glyph.setBounds((cx-r).toInt(),(y-r).toInt(),(cx+r).toInt(),(y+r).toInt())
+            glyph.draw(canvas)
+        }
+        legend(key.upperAction,key.upperCaption,upText,.185f*h)
+        legend(key.lowerAction,key.lowerCaption,downText,.815f*h)
         if(key.cursor && key.caption.isEmpty() && w>52*d) {
             draw("←",gap+11*d,cy,hint*1.4f)
             draw("→",w-gap-11*d,cy,hint*1.4f)

@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="cn.fuxi.voice.TRANSCRIBE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <queries><package android:name="cn.fuxi.voice"/></queries>
     <application android:label="@string/fuxi_name" android:icon="@mipmap/fuxi_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Fuxi">
@@ -16,6 +17,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
+        <service android:name=".input.fuxi.DailyBackup" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <service android:name=".input.FuxiInputMethodService" android:exported="true"
             android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>

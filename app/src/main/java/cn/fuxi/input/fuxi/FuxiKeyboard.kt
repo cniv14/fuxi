@@ -393,6 +393,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun finish() {
+        reverseJob?.cancel();reverseRequest=null
         closeFloat()
         previousOutput=""
         undoPolish=null
@@ -567,6 +568,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(letters && !nativeInput && prefs.flag("adjacent_keys",true)) grid.onNeighbours={ neighbours=it }
         for((r,row) in page.rows.withIndex()) for((c,key) in row.keys.withIndex()) {
             val bound=when {
+                key.main=="，" && key.wheel.isEmpty() && (key.down=="," || key.up=="1" && key.down=="。") -> key.copy(down="language")
+                key.main=="。" && key.wheel.isEmpty() && key.up=="0" && key.down=="?" -> key.copy(down=".")
                 key.down.isNotEmpty() || key.wheel.isNotEmpty() -> key
                 key.main=="⇧" && key.up=="Redo" -> key.copy(down="Voice")
                 key.main=="⌫" && key.up=="Esc" -> key.copy(down="Polish")
@@ -1710,6 +1713,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             "punct" -> tool(textButton(if(typing.chinese) "中符" else "英符",13f) { setWidth(true) }.apply {
                 contentDescription=if(typing.chinese) "中文标点，切换为英文标点" else "英文标点，切换为中文标点"
             },1.12f,typing.chinese)
+            "Voice" -> icon(R.drawable.ic_fx_mic,"语音输入") { action(item) }
+            "Polish" -> icon(R.drawable.ic_fx_spark,"AI 润色") { action(item) }
+            "Paste" -> icon(R.drawable.ic_fx_squares,"粘贴") { action(item) }
+            "Edit" -> icon(R.drawable.ic_clip_edit,"编辑") { action(item) }
+            "Undo" -> icon(R.drawable.ic_fx_undo,"撤销") { action(item) }
+            "Redo" -> icon(R.drawable.ic_fx_redo,"重做") { action(item) }
             "hide" -> icon(R.drawable.ic_baseline_keyboard_arrow_down_24,"收起键盘") { ime.requestHideSelf(0) }
             else -> tool(textButton(ToolbarItems.labels[item] ?: item.drop(5)) { action(item) },
                 active=item=="page:$screen" || item=="language" && latin || item=="Edit" && editing || item=="123" && numbers)
@@ -1857,13 +1866,91 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         rows.addView(view,LayoutParams(-1,-1))
     }
 
+    private var reverseJob:Job?=null
+    private var reverseRequest:Pair<String,Scheme>?=null
+    private var reverseHint=""
+    private fun showReverse() {
+        if(!prefs.flag("reverse_code",false)) return
+        val index=preview.rolling.takeIf { it>=0 } ?: preview.nativeFrame?.selected ?: 0
+        val word=menuWords().getOrNull(index)
+        if(word==null || word.text.none { it in '㐀'..'鿿' }) {
+            reverseJob?.cancel()
+            reverseRequest=null
+            return
+        }
+        val source=when(word.scheme) {
+            "wubi86" -> Scheme.Wubi
+            "natural" -> Scheme.Natural
+            "pinyin" -> Scheme.Pinyin
+            else -> selection.singleOrNull()?.scheme
+        }
+        val requested=listOf(null,Scheme.Wubi,Scheme.Pinyin,Scheme.Natural).getOrNull(prefs.number("reverse_target",0))
+        val target=requested?.takeIf { it!=source } ?: if(source==Scheme.Wubi) Scheme.Pinyin else Scheme.Wubi
+        val request=word.text to target
+        fun update()=preview.reverse(reverseHint)
+        if(request==reverseRequest) { update();return }
+        reverseJob?.cancel()
+        reverseRequest=request
+        reverseHint=""
+        reverseJob=ime.serviceScope.launch {
+            kotlinx.coroutines.delay(65)
+            val code=withContext(Dispatchers.IO) {
+                try { files.reverse(word.text,target) } catch(_:java.io.IOException) { null }
+            } ?: return@launch
+            reverseHint=(when(target) { Scheme.Wubi -> "五";Scheme.Natural -> "双";else -> "拼" })+"·"+code
+            if(composing && request==reverseRequest) update()
+        }
+    }
+
+    val movingWords get()=composing && draft==null && !panel
+    fun punctuationTap(value:String) {
+        if(!movingWords) { action(value);return }
+        val delta=if(value=="，") -1 else 1
+        if(waiting) { deferredInput.add { if(movingWords) punctuationTap(value) };return }
+        if(nativeInput) {
+            val caret=preview.nativeFrame?.caret ?: pending.length
+            nativeSend(if(delta<0) 0xff51 else 0xff53,4) {
+                nativeSend(RimeSession.CARET+(caret+delta).coerceIn(0,pending.length))
+            }
+            return
+        }
+        val count=fixed.size+choices?.sentence.orEmpty().size
+        if(count>1 && !englishRun) {
+            val to=(focus+delta).coerceIn(0,count-1)
+            if(to!=focus) edit(to)
+        }
+    }
+    fun roll(steps:Int,finish:Boolean=false) {
+        if(!::preview.isInitialized) return
+        val words=menuWords()
+        if(finish) {
+            val word=words.getOrNull(preview.rolling)
+            preview.rolling=-1
+            if(steps!=0 && word!=null && !waiting) pick(word) else if(movingWords) render()
+            return
+        }
+        if(waiting || words.isEmpty()) return
+        val start=preview.nativeFrame?.selected ?: 0
+        preview.rolling=((start+steps)%words.size+words.size)%words.size
+        render()
+    }
+    fun halfStop()=literal(".")
+    fun matrixInput(value:String)=literal(value)
+    fun slideDelete(forward:Boolean) {
+        if(forward && !composing && searchPanel==null && draft==null)
+            ime.sendDownUpKeyEvents(KeyEvent.KEYCODE_FORWARD_DEL)
+        else action("⌫")
+    }
     private fun render() {
         syncBack()
         if(group) return
         draft?.let { drawDraft(it); return }
+        keys.forEach { it.invalidate() }
         preview.visibility=if(composing) VISIBLE else GONE
         strip.visibility=if(composing) GONE else VISIBLE
         if(!composing) {
+            reverseJob?.cancel();reverseRequest=null
+            preview.rolling=-1
             preview.resetPosition()
             strip.removeAllViews()
             toolbar()
@@ -1872,6 +1959,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         // Retain the last complete frame until the current request wins.
         if(keepCandidates(waiting,preview.hasSnapshot)) return
         preview.render(fixed,pending,choices,page,focus,::pick,::edit,::reset,cuts)
+        showReverse()
     }
 
     private fun literal(value: String) {

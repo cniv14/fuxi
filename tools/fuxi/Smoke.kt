@@ -111,6 +111,18 @@ fun main(args: Array<String>) = runBlocking {
     File("app/src/main/assets/builtin").copyRecursively(File(root,"source"))
     File(root,"user").mkdirs()
     val raw = File("app/src/main/res/raw")
+    for(rows in listOf(FuxiLayout.rows,FuxiLayout.nine)) {
+        val keys=rows.flatten()
+        check(keys.single { it.main=="，" }.lowerAction=="language")
+        check(keys.single { it.main=="。" }.lowerAction==".")
+        check(keys.single { it.main==" " }.holdAction=="Voice")
+    }
+    val reverseWubi=ReverseCodes(File(raw,"fuxi_wubi86.tsv").readText())
+    check(reverseWubi.find("你")=="wqiy" && reverseWubi.find("你好")=="wqvb" && reverseWubi.find("好")=="vbg")
+    fun index(name:String)=java.nio.ByteBuffer.wrap(File(raw,"fuxi_$name.fxd").readBytes())
+    val phonetics=index("pinyin")
+    check(ReverseCodes("",phonetics).find("你好")?.replace(" ","")=="nihao")
+    check(ReverseCodes("",phonetics,index("natural")).find("你好")=="nihk")
     val model = File(raw, "fuxi_student.bin").readBytes()
     val actual = Student(model).score(listOf(
         PathScore("你好Python", 1.45f, 2, 0, 1, 1),
@@ -625,7 +637,7 @@ fun main(args: Array<String>) = runBlocking {
     check(halfMode.forLanguage(false)==TypingMode(false,true))
     for(page in listOf(layout.letters,nine.letters,layout.edit,layout.numbers)) {
         val space=page.rows.flatMap { it.keys }.first { it.main==" " }
-        check(space.holdAction=="language" && space.cursor)
+        check(space.holdAction=="Voice" && space.cursor)
         check(space.copy(hold="Clipboard").holdAction=="Clipboard")
     }
     check(heatScale.size==256 && heatScale.distinct().size==256 && heatScale.all { it ushr 24 == 255 })
@@ -638,7 +650,7 @@ fun main(args: Array<String>) = runBlocking {
     check(letters.usageKind(KeyboardPage.Letters)!=nine.letters.usageKind(KeyboardPage.Letters))
     check(letters.usageKind(KeyboardPage.Letters)==CustomLayout.read(layout.encode()).letters.usageKind(KeyboardPage.Letters))
     println("Width and punctuation matrix, edit page, clipboard history and JSONL OK")
-    println("Space language switch, cursor bindings, heat scale and layout IDs OK")
+    println("Space voice input, cursor bindings, heat scale and layout IDs OK")
     val numeric=layout.numbers
     check(numeric.rows.map { row -> row.keys.map { it.main }.filter { it.singleOrNull()?.isDigit()==true }.joinToString("") }
         ==listOf("123","456","789","0"))

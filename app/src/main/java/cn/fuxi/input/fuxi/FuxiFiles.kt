@@ -44,6 +44,19 @@ internal class FuxiFiles(private val context: Context) {
         file.inputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY,0,it.size()) }
     }
     private companion object { val indexLock=Any() }
+    private val reverse=mutableMapOf<Scheme,ReverseCodes>()
+    @Synchronized fun reverse(text:String,scheme:Scheme):String? {
+        fun read(id:Int)=resources.openRawResource(id).bufferedReader().use { it.readText() }
+        val index=reverse.getOrPut(scheme) {
+            when(scheme) {
+                Scheme.Wubi -> ReverseCodes(read(R.raw.fuxi_wubi86)+"\n"+read(R.raw.extra_wubi))
+                Scheme.Natural -> ReverseCodes(read(R.raw.extra_natural),mapped(),mapped(R.raw.fuxi_natural))
+                Scheme.Pinyin -> ReverseCodes(read(R.raw.extra_pinyin),mapped())
+                else -> return null
+            }
+        }
+        return index.find(text)
+    }
     suspend fun prepare() = FuxiEngine.prepare {
         val root = File(context.filesDir,"builtin_2")
         val source = File(root,"source").apply { mkdirs() }

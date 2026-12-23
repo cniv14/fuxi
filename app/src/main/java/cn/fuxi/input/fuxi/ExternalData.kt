@@ -1,6 +1,8 @@
 package cn.fuxi.input.fuxi
 
 import android.content.Context
+import android.app.job.*
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -23,20 +25,22 @@ internal class ExternalData(context:Context) {
     private val flags=Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     companion object {
         private val lock=Any()
-        private val worker=CoroutineScope(SupervisorJob()+Dispatchers.IO.limitedParallelism(1))
-        private var pending:Job?=null
-        @Synchronized fun schedule(context:Context) {
+        private const val ID=12402
+        private const val DAY=86400000L
+        @Synchronized fun schedule(context:Context,replace:Boolean=false) {
             val store=ExternalData(context)
-            if(store.path.isEmpty() || pending?.isActive==true) return
-            pending=worker.launch {
-                val since=System.currentTimeMillis()-store.state.getLong("last",0)
-                delay(if(since in 0..59999) maxOf(3000L,60000L-since) else 3000L)
-                synchronized(this@Companion) { pending=null }
-                synchronized(lock) {
-                    if(store.path.isNotEmpty()) try { store.backup(automatic=true) }
-                    catch(_:Exception) { store.state.edit().putString("status","自动备份失败，请检查目录权限和空间后重试").apply() }
-                }
-            }
+            if(store.path.isEmpty()) return
+            val jobs=context.getSystemService(JobScheduler::class.java)
+            if(!replace && jobs.allPendingJobs.any { it.id==ID }) return
+            val delay=(store.state.getLong("last",0)+DAY-System.currentTimeMillis()).coerceIn(0L,DAY)
+            jobs.schedule(JobInfo.Builder(ID,ComponentName(context,DailyBackup::class.java))
+                .setPersisted(true).setMinimumLatency(delay).setOverrideDeadline(delay+3600000L).build())
+        }
+    }
+    fun automatic()=synchronized(lock) {
+        if(path.isNotEmpty()) try { backup(true) } catch(e:Exception) {
+            state.edit().putString("status","自动备份失败，请检查目录权限和空间后重试").apply()
+            throw e
         }
     }
     fun list(tree:Uri):List<Pair<String,Uri>> {
@@ -152,33 +156,18 @@ internal class ExternalData(context:Context) {
             throw e
         }
         if(previous!=path) release(previous)
-    }
-    // A manual snapshot always runs. Skip automatic writes when the underlying
-    // files, WALs and settings have not changed since the previous snapshot.
-    private fun fingerprint():String {
-        val hash=MessageDigest.getInstance("SHA-256")
-        fun add(value:Any) { hash.update(value.toString().toByteArray()); hash.update(0.toByte()) }
-        fun file(f:File) { add(f.path); add(f.lastModified()); add(f.length()) }
-        for(name in listOf("local.db","clipboard.db")) {
-            file(app.getDatabasePath(name))
-            file(app.getDatabasePath(name+"-wal"))
-        }
-        for(name in listOf("fuxi","keyboard_presets")) add(app.getSharedPreferences(name,0).all.hashCode())
-        for(name in BackupArchive.folders) File(app.filesDir,name).walkTopDown()
-            .onEnter { it.canonicalFile==it.absoluteFile }.forEach { file(it) }
-        return Base64.encodeToString(hash.digest(),Base64.NO_WRAP)
+        schedule(app)
     }
     fun backup(automatic:Boolean=false)=synchronized(lock) {
         check(path.isNotEmpty()) { "请先选择外部目录" }
         val now=System.currentTimeMillis()
-        val fingerprint=fingerprint()
-        if(automatic && fingerprint==state.getString("fingerprint",null)) return@synchronized
+        if(automatic && now-state.getLong("last",0) in 0 until DAY) return@synchronized
         val raw=SyncCipher.crypt(vault(),Base64.decode(state.getString("secret",""),Base64.NO_WRAP),false)
         stage { dir ->
             val latest=save(Uri.parse(path),raw.copyOfRange(0,16),raw.copyOfRange(16,48),dir)
             val older=state.getString("previous","").orEmpty()
             check(state.edit().putString("previous",state.getString("latest","")).putString("latest",latest)
-                .putString("fingerprint",fingerprint).putLong("last",now).putString("status",stamp()).commit())
+                .putLong("last",now).putString("status",stamp()).commit())
             if(older.isNotEmpty()) runCatching { DocumentsContract.deleteDocument(resolver,Uri.parse(older)) }
         }
     }
@@ -191,5 +180,22 @@ internal class ExternalData(context:Context) {
         val old=path
         check(state.edit().clear().commit())
         release(old)
+        app.getSystemService(JobScheduler::class.java).cancel(ID)
+    }
+}
+
+class DailyBackup:JobService() {
+    private var task:Job?=null
+    override fun onStartJob(params:JobParameters):Boolean {
+        task=CoroutineScope(Dispatchers.Main).launch {
+            val ok=withContext(Dispatchers.IO) { runCatching { ExternalData(this@DailyBackup).automatic() }.isSuccess }
+            jobFinished(params,!ok)
+            if(ok) ExternalData.schedule(this@DailyBackup,true)
+        }
+        return true
+    }
+    override fun onStopJob(params:JobParameters):Boolean {
+        task?.cancel()
+        return true
     }
 }
