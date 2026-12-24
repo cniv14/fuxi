@@ -221,10 +221,16 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         val r=fan.radius
         canvas.translate(originX,originY)
         val depth=skin.depth
-        val base=skin.mix(skin.base,skin.surface,.35f)
-        val face=skin.mix(skin.surface,skin.accent,.075f)
+        val base=prefs.number("wheel_bg",skin.mix(skin.base,skin.surface,.35f))
+        val face=prefs.number("wheel_bg",skin.mix(skin.surface,skin.accent,.075f))
+        val selectedBg=prefs.number("wheel_highlight",skin.primary)
+        val normalInk=prefs.number("wheel_fg",skin.ink)
+        val opacity=prefs.number("wheel_alpha",96).coerceIn(40,100)*255/100
+        val spacing=prefs.number("wheel_gap",1).coerceIn(0,8)
+        val line=prefs.number("wheel_line",1).coerceIn(0,4)
         val rim=RectF(-r,-r,r,r)
-        paint.color=skin.alpha(base,248)
+        paint.style=Paint.Style.FILL
+        paint.color=skin.alpha(base,opacity)
         canvas.drawArc(rim,fan.start-90f,fan.sweep,true,paint)
         paint.style=Paint.Style.STROKE
         paint.strokeWidth=d
@@ -240,23 +246,24 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             paint.style=Paint.Style.STROKE
             paint.strokeWidth=(s.outer-s.inner)*r
             paint.color=Color.WHITE
-            val activeColor=if(title=="忘记") skin.mix(skin.primary,0xffbe2948.toInt(),.84f) else skin.primary
+            val activeColor=if(title=="忘记") skin.mix(selectedBg,0xffbe2948.toInt(),.84f) else selectedBg
+            paint.alpha=if(selected) 255 else opacity
             paint.shader=when {
                 selected -> LinearGradient(0f,-r,0f,r,skin.mix(activeColor,Color.WHITE,.08f*depth),
                     skin.mix(activeColor,Color.BLACK,.12f*depth),Shader.TileMode.CLAMP)
                 s.inner>=1f || numbers.isNotEmpty() && s.inner>.54f -> secondary
                 else -> normal
             }
-            val gap=min(1.2f,s.width*.065f)
+            val gap=min(spacing*1.2f,s.width*.23f)
             canvas.drawArc(RectF(-offset,-offset,offset,offset),s.start-90f+gap,s.width-2*gap,false,paint)
             paint.shader=null
-            paint.strokeWidth=if(selected) 2*d else .8f*d
-            paint.color=skin.alpha(if(selected) skin.accent else skin.ink,if(selected) 225 else 46)
+            paint.strokeWidth=(if(selected) 2*d else .8f*d)*line
+            paint.color=skin.alpha(if(selected) selectedBg else normalInk,if(line==0)0 else if(selected) 225 else 46)
             val edge=s.outer*r-d
             canvas.drawArc(RectF(-edge,-edge,edge,edge),s.start-90f+gap,s.width-2*gap,false,paint)
             paint.style=Paint.Style.FILL
             paint.typeface=if(selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            paint.color=if(!selected) skin.ink else if(title=="忘记") Color.WHITE else skin.onPrimary
+            paint.color=if(!selected) normalInk else if(androidx.core.graphics.ColorUtils.calculateLuminance(activeColor)>.18) Color.BLACK else Color.WHITE
             val a=(s.angle-90f)*PI/180
             paint.textSize=r*when {
                 numbers.isNotEmpty() -> if(s.inner>.54f) .17f else .108f

@@ -43,6 +43,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private val prefs = FuxiPrefs(ime)
+    val scene=LiquidScene(ime)
+    private val shelf=PetShelf(this) { ::preview.isInitialized && preview.visibility==VISIBLE }
+    private var canAnimate=false
     private val d = resources.displayMetrics.density
     private fun dp(value: Int) = (value * d + .5f).toInt()
     private val strip = LinearLayout(ime)
@@ -369,6 +372,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         titles=modes.associate { it.key to it.label }
         layout=CustomLayout.read(prefs.string("key_layout"))
         painter=KeyPainter(ime)
+        canAnimate=supports(info)&&!prefs.flag("private",false)
+        if(canAnimate)shelf.begin(prefs)
         typing=if(direct) TypingMode() else prefs.typingMode
         nextDoubleClose=false
         nextSingleClose=false
@@ -400,13 +405,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun updateBackground() {
-        (background as? LiveWallpaper)?.stop()
-        val wallpaper=layout.picture(ime.filesDir)
-        background=LiveWallpaper.create(this,painter.skin,layout.wallpaper) ?: wallpaper?.let(painter.skin::wallpaper) ?: painter.skin.backdrop()
+        if(canAnimate)scene.begin(prefs,layout,ime.serviceScope)
+        else scene.background=painter.skin.backdrop()
     }
 
     fun finish() {
-        (background as? LiveWallpaper)?.let { it.stop(); background=null }
+        shelf.end()
+        scene.end()
+        canAnimate=false
         upperQuery=false
         reverseJob?.cancel();reverseRequest=null
         closeFloat()
@@ -1836,7 +1842,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var edgeDirection=0
     private var returning=false
     override fun dispatchTouchEvent(e:android.view.MotionEvent):Boolean {
-        (background as? LiveWallpaper)?.touch(e)
+        if(canAnimate)scene.touch(e)
         when(e.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
                 returning=false

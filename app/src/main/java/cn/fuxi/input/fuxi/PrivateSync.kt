@@ -79,10 +79,16 @@ internal class PrivateSync(private val context:Context) {
         store.edit().remove("needs_login").remove("status").apply()
         LiveSync.trigger(context)
     }
-    fun key(value:String) {
+    val keyCheck get()=if(configured) ClipKey.check(Base64.decode(load().key,Base64.NO_WRAP)) else ""
+    fun key(input:String)=synchronized(networkLock) {
         val a=load()
-        require(value!=a.password && value.length==44 && Base64.decode(value,Base64.NO_WRAP).size==32)
-            { "密钥应是独立的 32 字节 Base64 随机值" }
+        val raw=input.trim()
+        require(raw!=a.password.trim()) { "请使用不同于登录密码的口令" }
+        val value=if(Regex("[A-Za-z0-9+/]{43}=").matches(raw)) raw else {
+            require(android.os.Build.VERSION.SDK_INT>=26) { "Android 8 以下请使用生成密钥" }
+            encode(ClipKey.derive(raw,a.user))
+        }
+        if(value==a.key) return@synchronized
         LiveSync.reset()
         autoClip=false
         store.edit().remove("clip_rev").remove("clip_tag").apply()
@@ -209,7 +215,10 @@ internal class PrivateSync(private val context:Context) {
         val (packet,rev)=request(a,"clip",revision=prior,metadata={ stamp=it })
         require(rev.toLongOrNull()!=null) { "无效的剪贴板版本" }
         val remote=if(packet.isEmpty()) null else try { crypt(secret,packet,false) }
-            catch(e:IllegalStateException) { if(automatic || text==null) throw e else null }
+            catch(e:IllegalStateException) {
+                if(automatic || text==null) error("无法解密。请核对两端校验码，换口令后手动发送一条新文本替换旧密文。")
+                null
+            }
         val bytes=text?.toByteArray() ?: remote
         if(bytes==null) {
             check(automatic) { "暂无云剪贴板" }

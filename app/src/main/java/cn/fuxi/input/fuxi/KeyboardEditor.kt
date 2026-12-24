@@ -122,6 +122,7 @@ class KeyboardEditor : ComponentActivity() {
             cell(label("自定义键盘",19).apply { typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.CENTER },2.6f)
             button("保存",true) {
                 fun saveLayout() {
+                    if(draft.wallpaper!=saved.wallpaper)prefs.set("scene",0)
                     useLayout(prefs,draft,layoutChoices(this@KeyboardEditor,prefs))
                     message("已保存，下次打开键盘时生效")
                     finish()
@@ -444,7 +445,7 @@ class KeyboardEditor : ComponentActivity() {
                 button("工具栏") { toolbarMenu() }
                 button("背景图") {
                     val styles=LiveWallpaper.styles
-                    choose("键盘背景",listOf("跟随主题渐变","静态图片","全景图片 · 陀螺仪","Wallpaper Engine · 导入场景")+styles.values) {
+                    choose("键盘背景",listOf("跟随主题渐变","静态图片","全景图片 · 陀螺仪","Wallpaper Engine · 导入场景","超立方体")+styles.values) {
                         when(it) {
                             0 -> modify(draft.copy(wallpaper=""))
                             1,2 -> { panoramic=it==2; chooseBackground.launch("image/*") }
@@ -452,7 +453,10 @@ class KeyboardEditor : ComponentActivity() {
                                 .setMessage("选择 ZIP 或 scene.pkg（最多 128 MB）。读取最多八层图片并添加触摸视差，忽略脚本、着色器和不支持的纹理。建议在主题配色里降低键帽不透明度。")
                                 .setPositiveButton("选择文件") { _,_ -> chooseScene.launch("*/*") }
                                 .setNegativeButton("取消",null).show()
-                            else -> modify(draft.copy(wallpaper=styles.keys.elementAt(it-4)))
+                            4 -> choose("超立方体 · 选择形状",SolidMesh.choices.values.toList()){
+                                modify(draft.copy(wallpaper=SolidMesh.choices.keys.elementAt(it)))
+                            }
+                            else -> modify(draft.copy(wallpaper=styles.keys.elementAt(it-5)))
                         }
                     }
                 }

@@ -65,7 +65,23 @@ class FuxiInputMethodService : InputMethodService() {
         return super.onKeyUp(keyCode,event)
     }
     override fun onEvaluateFullscreenMode() = false
-    override fun onCreateInputView(): View = FuxiKeyboard(this).also { board = it }
+    override fun onCreateInputView(): View {
+        val keyboard=FuxiKeyboard(this)
+        board=keyboard
+        return object:android.widget.FrameLayout(this) {
+            override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
+                // The decorative surface follows the keyboard, never the available screen height.
+                measureChild(keyboard,widthMeasureSpec,heightMeasureSpec)
+                val w=keyboard.measuredWidth
+                val h=keyboard.measuredHeight
+                keyboard.scene.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY))
+                setMeasuredDimension(w,h)
+            }
+        }.apply {
+            addView(keyboard.scene,android.widget.FrameLayout.LayoutParams(-1,-1))
+            addView(keyboard,android.widget.FrameLayout.LayoutParams(-1,-2))
+        }
+    }
     override fun onStartInputView(info: EditorInfo, restarting:Boolean) {
         super.onStartInputView(info,restarting)
         unload?.cancel()

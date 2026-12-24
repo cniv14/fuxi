@@ -66,6 +66,7 @@ class ControlCenter : ComponentActivity() {
             kind=="extra" -> chooseImport()
             uri!=null && kind=="config_in" -> confirm("用此 ZIP 替换当前设置、方案、词库、模型和常用语？仅导入你信任的伏羲配置包。建议先导出当前配置。") { process(kind,uri) }
             uri!=null && kind=="sync_in" -> confirm("合并自己的同步文件？文件中的忘记操作也会应用到本机。") { process(kind,uri) }
+            uri!=null && kind=="skin_in" -> confirm("替换当前外观、布局、按键动作、轮盘和动态资源？仅导入可信皮肤，建议先导出当前皮肤。"){ process(kind,uri) }
             uri!=null -> process(kind,uri)
         }
     }
@@ -281,6 +282,7 @@ class ControlCenter : ComponentActivity() {
             0 -> appearance()
             1 -> {
                 card("键盘设计") {
+                    item("动态皮肤","液态玻璃、Live2D 伙伴、轮盘与皮肤包") { go(0) }
                     item("布局编辑器","按键、页面、工具栏、背景图与预设") { openEditor() }
                     item("候选栏设置","单双列、字体、间距、键盘高度与手势") { go(13) }
                     item("剪贴板布局","侧栏位置、按钮顺序与卡片样式") { go(15) }
@@ -483,6 +485,7 @@ class ControlCenter : ComponentActivity() {
         })
     }
     private fun process(kind:String,uri:Uri)=work(when(kind) {
+        "skin_in","wall_in","wall_folder","pet_in" -> "正在校验动态资源…"
         "config_in" -> "正在校验并恢复配置…"
         "import" -> "正在识别 ZIP 中的方案…"
         "model" -> "正在验证模型…"
@@ -491,6 +494,8 @@ class ControlCenter : ComponentActivity() {
         else -> "正在导出…"
     },kind!="import") {
         when(kind) {
+            "skin_out" -> SkinPack.export(this,uri)
+            "skin_in","wall_in","wall_folder","pet_in" -> SkinPack.load(this,uri,kind)
             "config_in","config_out" -> ExternalData(this).config(uri,kind=="config_out")
             "scheme_send","scheme_get" -> PrivateSync(this).scheme(uri,kind=="scheme_send")
             "sync_dir" -> ProfileSync.connect(this,uri)
@@ -746,6 +751,7 @@ class ControlCenter : ComponentActivity() {
                 }
             }
         } else if(page==0) {
+            dynamicSkin()
             card("日夜切换") {
                 toggle("键盘跟随系统深色模式","auto_dark",true,true)
                 note(if(!p.flag("auto_dark")) "使用常规配色。设置界面仍跟随系统。"
@@ -796,6 +802,104 @@ class ControlCenter : ComponentActivity() {
                         setTextColor(if(androidx.core.graphics.ColorUtils.calculateLuminance(p.color(i))>.35f) Color.BLACK else Color.WHITE)
                     })
                 }
+            }
+        }
+    }
+    private fun dynamicSkin(){
+        card("液态玻璃"){
+            val scene=SkinPack.mode(p)
+            val preview=FrameLayout(this@ControlCenter).apply {
+                background=tile(p.color(0),16)
+                clipToOutline=true
+                val wall=LiquidScene(context)
+                addView(wall,FrameLayout.LayoutParams(-1,-1))
+                addView(KeySample(context).apply { background=null },FrameLayout.LayoutParams(-1,dp(64),Gravity.CENTER))
+                setOnTouchListener { _,e -> wall.touch(e);true }
+                wall.begin(p,CustomLayout.read(p.string("key_layout")),lifecycleScope)
+            }
+            addView(preview,LinearLayout.LayoutParams(-1,dp(122)).apply { topMargin=dp(12) })
+            toggle("玻璃键帽","liquid",false,true)
+            if(p.flag("liquid",false))slider("玻璃不透明度（%）","glass",15,85,36)
+            line {
+                for((i,title) in SkinPack.scenes)button(title,scene==i){
+                    if(i==2){
+                        val options=SolidMesh.choices
+                        val selected=options.keys.indexOf(p.string("solid_id","cube4"))
+                        AlertDialog.Builder(this@ControlCenter).setTitle("超立方体 · 选择形状")
+                            .setSingleChoiceItems(options.values.toTypedArray(),selected){ dialog,index->
+                                p.store.edit().putString("solid_id",options.keys.elementAt(index)).putInt("scene",2).putBoolean("liquid",true).apply()
+                                dialog.dismiss();show()
+                            }.show()
+                    }else{
+                        p.set("scene",i);if(i!=0)p.set("liquid",true);show()
+                    }
+                }
+            }
+            if(scene==2)note((SolidMesh.choices[p.string("solid_id","cube4")] ?: "四维超立方体")+"    ·    滑动改变视角，点超立方体切换形状")
+            if(scene in 1..3)slider("动画帧率上限","scene_rate",12,48,30)
+            line {
+                button("导入壁纸"){pick("wall_in")}
+                button("项目文件夹"){
+                    action="wall_folder"
+                    picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
+                }
+                if(SkinPack.asset(this@ControlCenter,p,"wall_file")!=null)
+                    button("使用壁纸",scene==4){p.set("scene",4);show()}
+            }
+            if(scene==4){
+                toggle("完整显示壁纸，保留留白","wall_fit",false,true)
+                slider("壁纸遮罩（%）","wall_shade",0,80,26)
+            }
+            val current=CustomLayout.read(p.string("key_layout")).wallpaper
+            if(scene==0&&current.isNotBlank()&&current!="legacy"){
+                val label=when(current.substringBefore(':')){"pano"->"全景图";"scene"->"分层场景";"orbit3"->"三体";else->"布局图片"}
+                button("移除$label"){
+                    p.set("key_layout",CustomLayout.read(p.string("key_layout")).copy(wallpaper="").encode());show()
+                }
+            }
+            note("可直接导入图片、GIF、动态 WebP、静音循环视频、Wallpaper Engine ZIP 或 scene.pkg。解压后请选择单个项目目录。限 128 MiB，场景取最多 8 层做触摸视差，不执行脚本。")
+        }
+        card("Live2D 伙伴"){
+            val has=SkinPack.asset(this@ControlCenter,p,"pet_file")!=null
+            if(has){
+                toggle("趴在键盘上沿","pet_enable",false,true)
+                toggle("沿顶边走动","pet_roam")
+                slider("浮窗最大高度（dp）","pet_height",44,124,56)
+                val groups=org.json.JSONArray(p.string("pet_groups","[]"))
+                val titles=listOf("自动打招呼")+List(groups.length()){groups.getString(it)}
+                item("点按伙伴时的动作",p.string("pet_motion").ifEmpty{titles[0]}){
+                    AlertDialog.Builder(this@ControlCenter).setTitle("选择模型动作组").setItems(titles.toTypedArray()){_,i->
+                        p.set("pet_motion",if(i==0)"" else titles[i]);show()
+                    }.show()
+                }
+            }
+            button(if(has)"更换模型 ZIP" else "导入模型 ZIP",true){pick("pet_in")}
+            note("使用有权使用的模型，ZIP 内保留一个 model3.json、MOC3、PNG 贴图与动作目录。轻点打招呼，闲置时探头。由 PurismCore 独立渲染。")
+        }
+        card("轮盘皮肤"){
+            val skin=KeyboardSkin(p)
+            for((key,title,default) in listOf(Triple("wheel_bg","扇面",skin.surface),Triple("wheel_fg","文字",skin.ink),Triple("wheel_highlight","选中",skin.primary))){
+                val color=p.number(key,default)
+                line {
+                    put(label(title),0,1f)
+                    put(chip("#%06X".format(color and 0xffffff)){
+                        chooseColor(this@ControlCenter,title,color){p.set(key,it);show()}
+                    }.apply {background=tile(color);setTextColor(if(ColorUtils.calculateLuminance(color)>.18) Color.BLACK else Color.WHITE)})
+                }
+            }
+            slider("不透明度（%）","wheel_alpha",40,100,96)
+            slider("扇区间隙","wheel_gap",0,8,1)
+            slider("描边粗细","wheel_line",0,4,1)
+            line {
+                button("轮盘动作与位置"){go(13)}
+                button("恢复配色"){p.store.edit().remove("wheel_bg").remove("wheel_fg").remove("wheel_highlight").apply();show()}
+            }
+        }
+        card("皮肤包"){
+            note("包含日夜配色、当前布局与自定义按键、图标、轮盘设置和已导入的壁纸及模型。分享前请确认资源许可和按键内容。")
+            line {
+                button("导入 ZIP"){pick("skin_in")}
+                button("导出 ZIP",true){pick("skin_out","Fuxi-Skin.zip")}
             }
         }
     }
@@ -1599,7 +1703,9 @@ class ControlCenter : ComponentActivity() {
                     button("下载方案") { pick("scheme_get","Fuxi-Rime.zip") }
                 }
                 note("发送系统当前文本，接收后加入伏羲历史，置顶优先。单条限 64 KiB。两端分别填入同一密钥，本机用 Android Keystore 加密保存。密钥丢失无法恢复。")
-                val key=field(if(cloud.configured) "已保存 · 输入新密钥可替换" else "独立密钥 · 32 字节 Base64",true)
+                note("两端使用同一账号和相同口令，至少 8 个字符，建议用多个不相关的词。也支持旧版随机密钥。")
+                if(cloud.configured) note("校验码  "+runCatching { cloud.keyCheck }.getOrDefault("请重新登录")+"  ·  两端一致后分别开启剪贴板同步。换密钥后请先手动发送一条新文本。")
+                val key=field(if(cloud.configured) "已保存 · 输入新口令可替换" else "自定义口令或随机密钥",true)
                 line {
                     button("生成密钥") {
                         val value=cloud.generate()
@@ -1617,7 +1723,7 @@ class ControlCenter : ComponentActivity() {
                 val clipboard=getSystemService(android.content.ClipboardManager::class.java)!!
                 if(cloud.configured) line {
                     button("发送文本") {
-                        confirm("加密发送系统剪贴板当前文本？") {
+                        confirm("加密发送当前文本并替换云端剪贴板？旧密文会被覆盖。") {
                             val value=clipboard.safeTextItems().firstOrNull().orEmpty()
                             work("正在加密发送…") { cloud.clip(value) }
                         }

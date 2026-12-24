@@ -26,6 +26,12 @@ private fun backgrounds() {
         check(SceneTexture.decode(tex).colors!!.all { it==0xffff0000.toInt() })
         check(runCatching { SceneTexture.decode(tex.copyOf(tex.size-1)) }.isFailure)
     }
+    for((id,v,e) in listOf(Triple("solid6",8,12),Triple("solid8",6,12),Triple("solid12",20,30),Triple("solid20",12,30),Triple("cube4",16,32))){
+        val shape=SolidMesh(id)
+        check(shape.vertices.size==v && shape.edges.size==e)
+        shape.project(2.0,.5f,-.2f,720f)
+        check(shape.projected.all { point->point.all { it.isFinite() } })
+    }
     val dir=java.nio.file.Files.createTempDirectory("scene").toFile()
     try {
         val data=linkedMapOf(
@@ -131,6 +137,8 @@ fun main(args: Array<String>) = runBlocking {
     val packet=("00".repeat(12)+"cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
         .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     val zeroKey=javax.crypto.spec.SecretKeySpec(ByteArray(32),"AES")
+    check(ClipKey.check(ClipKey.derive("  ClipKey unit test 你好🎨  ","test"))=="970F7416")
+    check(runCatching { ClipKey.derive("short","test") }.isFailure)
     check(SyncCipher.crypt(zeroKey,packet,false).contentEquals(ByteArray(16)))
     val sampleText="伏羲 · 🐧".toByteArray()
     val encrypted=SyncCipher.crypt(zeroKey,sampleText,true)

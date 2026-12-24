@@ -24,8 +24,14 @@ internal object SceneImport {
                     }
                 }
             }
+            return convert(context,temp,pack).scene ?: error("视频或图片请从主题外观导入")
+        } finally { temp.deleteRecursively() }
+    }
+    data class Result(val scene:String?,val videoOrImage:File?)
+    fun convert(context:Context,temp:File,pack:File):Result {
             val scene=ScenePack(temp)
             val layers=scene.read(pack)
+            scene.media?.let { return Result(null,it) }
             val w=minOf(1024,(768*scene.aspect).toInt())
             val h=(w/scene.aspect).toInt()
             val id=UUID.randomUUID().toString().replace("-","")
@@ -36,17 +42,21 @@ internal object SceneImport {
                 val image=try { decode(layer.image) } catch(_:Exception) { null } ?: continue
                 val out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
                 try {
-                    val target=RectF((layer.x-layer.w/2)*w,(layer.y-layer.h/2)*h,
-                        (layer.x+layer.w/2)*w,(layer.y+layer.h/2)*h)
-                    Canvas(out).drawBitmap(image,null,target,Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha=(layer.alpha*255).toInt() })
+                    val halfW=kotlin.math.abs(layer.w)*w*.5f
+                    val halfH=kotlin.math.abs(layer.h)*h*.5f
+                    val target=RectF(-halfW,-halfH,halfW,halfH)
+                    val canvas=Canvas(out)
+                    canvas.translate(layer.x*w,layer.y*h)
+                    canvas.rotate(layer.rotation)
+                    canvas.scale(kotlin.math.sign(layer.w),kotlin.math.sign(layer.h))
+                    canvas.drawBitmap(image,null,target,Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha=(layer.alpha*255).toInt() })
                     File(folder,"${index++}.png").outputStream().use { check(out.compress(Bitmap.CompressFormat.PNG,100,it)) }
                 } finally { image.recycle(); out.recycle() }
             }
-            check(index>0)
+            check(index>0) { "没有可显示的图层。请检查素材路径、纹理格式，或将壁纸导出为视频。" }
             val root=File(context.filesDir,"backgrounds").apply { mkdirs() }
             check(folder.renameTo(File(root,id)))
-            return "scene:$id"
-        } finally { temp.deleteRecursively() }
+            return Result("scene:$id",null)
     }
     private fun decode(file:File):Bitmap? {
         val header=file.inputStream().use { it.read() }

@@ -1,4 +1,17 @@
 partial class Center {
+    static string ClipKey(string raw,string user){
+        raw=raw.Trim().Normalize(NormalizationForm.FormC);
+        if(Regex.IsMatch(raw,@"\A[A-Za-z0-9+/]{43}=\z"))return raw;
+        int count=raw.Count(c=>!char.IsLowSurrogate(c));
+        if(count<8||count>128||raw.Any(char.IsControl))throw new InvalidDataException("自定义口令需 8–128 个字符");
+        var hex=BitConverter.ToString(Strict.GetBytes(raw)).Replace("-","").ToLowerInvariant();
+        using(var kdf=new System.Security.Cryptography.Rfc2898DeriveBytes(hex,Strict.GetBytes("Fuxi/clip/v1/"+user),600000,System.Security.Cryptography.HashAlgorithmName.SHA256))
+            return Convert.ToBase64String(kdf.GetBytes(32));
+    }
+    static string ClipCheck(string key){
+        using(var hash=System.Security.Cryptography.SHA256.Create())
+            return BitConverter.ToString(hash.ComputeHash(Convert.FromBase64String(key)),0,4).Replace("-","");
+    }
     [DllImport("FuxiSync.dll",CallingConvention=CallingConvention.Cdecl)]
     static extern int ClipGcm(int seal,byte[] key,byte[] nonce,byte[] input,int length,[Out] byte[] output,[In,Out] byte[] tag);
     static byte[] RandomBytes(int n){
@@ -14,7 +27,7 @@ partial class Center {
         if(input.Length<1 || input.Length>65536)throw new InvalidDataException("剪贴板限 64 KiB 文本");
         var output=new byte[input.Length];
         if(ClipGcm(seal?1:0,key,nonce,input,input.Length,output,tag)!=1)
-            throw new InvalidDataException("密钥不匹配或密文损坏，未修改剪贴板");
+            throw new InvalidDataException("无法解密，未修改剪贴板。核对两端校验码，换口令后手动发送新文本替换旧密文。");
         return seal?nonce.Concat(output).Concat(tag).ToArray():output;
     }
     static string SyncRoot(string input){
@@ -59,6 +72,7 @@ partial class Center {
     }
     void CheckCloudCrypto(){
 #if UI_TEST
+        if(ClipCheck(ClipKey("  ClipKey unit test 你好🎨  ","test"))!="970F7416")throw new Exception("Cross-platform clipboard key");
         const string loginRoot="https://192.0.2.41:8788";
         var old=new[]{loginRoot,"user","old","key","1","1"};
         var login=LoginFields(old,"１９２。０。２。４１：８７８８\u200b"," ｕｓｅｒ "," 测试:Secret#22 ");
@@ -359,6 +373,8 @@ partial class Center {
     }
     void StartCloud(){
         // Raw csc builds can inherit the pre-4.7 .NET Framework TLS defaults.
+        AppContext.SetSwitch("Switch.System.Net.DontEnableSystemDefaultTlsVersions",false);
+        AppContext.SetSwitch("Switch.System.Net.DontEnableSchUseStrongCrypto",false);
         System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.SystemDefault;
         SourceInitialized+=(s,e)=>((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this)).AddHook(SyncFocus);
         try{SetAuto(LoadAccount());}catch{autoWords=autoClip=false;}
@@ -494,17 +510,22 @@ partial class Center {
                 File.WriteAllBytes(d.FileName,zip);return "";
             });
         }));
-        Add(box,Text("剪贴板    ·    只发送当前文本。两端填写相同的 32 字节 Base64 密钥，独立于密码。",13,Muted),14);
+        Add(box,Text("剪贴板    ·    同一账号的两端填相同口令，至少 8 个字符，建议用多个不相关的词。也支持旧版随机密钥。",13,Muted),14);
+        if(account[3]!="")Add(box,Text("校验码  "+ClipCheck(account[3])+"    ·    两端一致后分别开启同步。换密钥后先手动发送新文本。",13,Jade),8);
         var key=Add(box,new PasswordBox{Padding=new Thickness(6)},8);
         row=Add(box,Stack(true),8);
         Add(row,Btn("保存密钥",()=>{
             if(CloudBusy())return;
             var value=key.Password.Trim();
-            if(value==account[2]||Convert.FromBase64String(value).Length!=32)throw new InvalidDataException("请输入独立密钥");
+            if(value==account[2].Trim())throw new InvalidDataException("请使用不同于登录密码的口令");
             if(account[3]!=""&&!Confirm("替换本机密钥？旧密文仍需要原密钥。"))return;
-            var updated=new[]{account[0],account[1],account[2],value,autoWords?"1":"0","0"};
-            SaveAccount(updated);SetAuto(updated);ShowPage(5);
-            status.Text="密钥已保存，请确认另一端密钥一致后开启剪贴板同步";
+            CloudRun(()=>ClipKey(value,account[1]),derived=>{
+                if(derived==account[3])return;
+                var updated=new[]{account[0],account[1],account[2],derived,autoWords?"1":"0","0"};
+                SaveAccount(updated);SetAuto(updated);key.Clear();
+                if(current==5)ShowPage(5);
+            });
+            status.Text="正在生成本机密钥…";
         }),0,8);
         Add(row,Btn("生成密钥",()=>{
             var value=Convert.ToBase64String(RandomBytes(32));
@@ -513,7 +534,7 @@ partial class Center {
         }),0,8);
         if(account[3]=="")return;
         Add(row,Btn("发送文本",()=>{
-            if(!Confirm("加密发送系统剪贴板当前文本？"))return;
+            if(!Confirm("加密发送当前文本并替换云端剪贴板？旧密文会被覆盖。"))return;
             var text=Clipboard.GetText();
             CloudRun(()=>TransferClip(account,text,true));
         }),0,8);

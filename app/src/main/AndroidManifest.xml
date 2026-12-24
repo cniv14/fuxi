@@ -6,6 +6,7 @@
     <queries><package android:name="cn.fuxi.voice"/></queries>
     <application android:label="@string/fuxi_name" android:icon="@mipmap/fuxi_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Fuxi">
+        <service android:name=".input.fuxi.PetRenderer" android:process=":pet" android:isolatedProcess="true" android:exported="false"/>
         <activity android:name=".input.fuxi.KeyboardEditor" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".ControlCenter" android:exported="true" android:launchMode="singleTop">
             <intent-filter>

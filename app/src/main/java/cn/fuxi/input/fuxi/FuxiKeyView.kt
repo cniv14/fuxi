@@ -288,6 +288,8 @@ internal class KeyPainter(context:android.content.Context) {
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
     val skin=KeyboardSkin(prefs)
+    private val liquid=prefs.flag("liquid",false)
+    private val glass=prefs.number("glass",36).coerceIn(15,85)*255/100
     private val corner=prefs.number("radius",9)*d
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val inverse=prefs.flag("inverse_keys",false)
@@ -338,18 +340,29 @@ internal class KeyPainter(context:android.content.Context) {
         }
         val face=if(isPressed && (key.main=="↵" || key.main=="⇧" && shifted))
             skin.mix(skin.primary,skin.onPrimary,.28f) else if(colored) skin.primary else skin.mix(skin.surface,if(special) color else skin.accent,if(special) .09f else .025f)
-        val alpha=if(colored) 255 else skin.opacity
+        val alpha=if(colored) 255 else if(liquid)glass else skin.opacity
         val top=skin.alpha(skin.mix(face,Color.WHITE,(if(skin.dark) .18f else .38f)*skin.depth),alpha)
         val bottom=skin.alpha(skin.mix(face,if(colored) Color.BLACK else if(special) color else skin.accent,
             (if(colored) .20f else .08f)*skin.depth),alpha)
         paint.style=Paint.Style.FILL
-        paint.color=skin.alpha(if(skin.dark) Color.BLACK else 0xff1f3851.toInt(),minOf(alpha/2,if(skin.dark) 80 else 37))
+        paint.color=if(liquid)0x16000000 else skin.alpha(if(skin.dark) Color.BLACK else 0xff1f3851.toInt(),minOf(alpha/2,if(skin.dark) 80 else 37))
         canvas.drawRoundRect(gap,gap+1.25f*d,w-gap,h-gap+1.25f*d,radius,radius,paint)
         paint.color=Color.WHITE
         paint.shader=gradients.getOrPut(top to height) { LinearGradient(0f,gap,0f,h-gap,intArrayOf(top,skin.alpha(face,alpha),bottom),floatArrayOf(0f,.65f,1f),Shader.TileMode.CLAMP) }
         canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
         paint.shader=null
         paint.style=Paint.Style.STROKE
+        if(liquid){
+            paint.strokeWidth=1.45f*d
+            paint.shader=LinearGradient(0f,gap,w,h,intArrayOf(0xceffffff.toInt(),0x28ffffff,skin.alpha(color,85),0x90ffffff.toInt()),null,Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
+            paint.shader=null
+            paint.style=Paint.Style.FILL
+            paint.shader=LinearGradient(0f,gap,0f,h-gap,intArrayOf(0x48ffffff,0x04ffffff,0x00ffffff,skin.alpha(color,43)),floatArrayOf(0f,.29f,.7f,1f),Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
+            paint.shader=null
+            paint.style=Paint.Style.STROKE
+        }
         paint.color=if(digitMenu) skin.alpha(skin.accent,65) else skin.edge
         paint.strokeWidth=.65f*d
         canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
