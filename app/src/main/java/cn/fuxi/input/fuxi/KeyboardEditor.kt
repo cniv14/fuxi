@@ -105,6 +105,7 @@ class KeyboardEditor : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)
+        panoramic=state?.getBoolean("panoramic") ?: false
         creating=state?.getBoolean("creating") ?: false
         draft=state?.getString("draft")?.let(CustomLayout::read) ?: saved
         tab=KeyboardPage.entries.getOrElse(state?.getInt("tab") ?: 0) { KeyboardPage.Letters }
@@ -159,8 +160,22 @@ class KeyboardEditor : ComponentActivity() {
         render()
         scroll.scrollTo(0,0)
     }
+    private val chooseScene=registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if(uri==null) return@registerForActivityResult
+        lifecycleScope.launch {
+            try {
+                message("正在读取场景图层…")
+                val name=withContext(Dispatchers.IO) { SceneImport.load(this@KeyboardEditor,uri) }
+                modify(draft.copy(wallpaper=name))
+                message("已导入可读取的图层，保存布局后生效")
+            } catch(e:CancellationException) { throw e }
+              catch(_:Exception) { message("未能导入，请检查场景、纹理格式或文件大小。原背景已保留") }
+        }
+    }
+    private var panoramic=false
     private val chooseBackground=registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if(uri==null) return@registerForActivityResult
+        val pano=panoramic
         lifecycleScope.launch {
             try {
                 val name=withContext(Dispatchers.IO) {
@@ -169,7 +184,7 @@ class KeyboardEditor : ComponentActivity() {
                     require(opts.outWidth>0 && opts.outHeight>0)
                     opts.inJustDecodeBounds=false
                     opts.inSampleSize=1
-                    while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>1800) opts.inSampleSize*=2
+                    while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>(if(pano) 3000 else 1800)) opts.inSampleSize*=2
                     val bmp=contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,opts) }
                         ?: error("图片格式不支持")
                     val name=UUID.randomUUID().toString().replace("-","")
@@ -178,7 +193,7 @@ class KeyboardEditor : ComponentActivity() {
                     finally { bmp.recycle() }
                     name
                 }
-                modify(draft.copy(wallpaper=name))
+                modify(draft.copy(wallpaper=if(pano) "pano:$name" else name))
             } catch(e:CancellationException) { throw e }
               catch(_:Exception) { message("无法读取背景图") }
         }
@@ -260,6 +275,7 @@ class KeyboardEditor : ComponentActivity() {
         }
     }
     override fun onSaveInstanceState(outState:Bundle) {
+        outState.putBoolean("panoramic",panoramic)
         outState.putBoolean("creating",creating)
         outState.putString("draft",draft.encode())
         outState.putInt("tab",tab.ordinal)
@@ -427,8 +443,17 @@ class KeyboardEditor : ComponentActivity() {
                 button(screen ?: "＋ 页面",screen!=null) { screenMenu() }
                 button("工具栏") { toolbarMenu() }
                 button("背景图") {
-                    choose("键盘背景",listOf("选择图片","跟随主题渐变")) {
-                        if(it==0) chooseBackground.launch("image/*") else modify(draft.copy(wallpaper=""))
+                    val styles=LiveWallpaper.styles
+                    choose("键盘背景",listOf("跟随主题渐变","静态图片","全景图片 · 陀螺仪","Wallpaper Engine · 导入场景")+styles.values) {
+                        when(it) {
+                            0 -> modify(draft.copy(wallpaper=""))
+                            1,2 -> { panoramic=it==2; chooseBackground.launch("image/*") }
+                            3 -> AlertDialog.Builder(this@KeyboardEditor).setTitle("导入场景图层")
+                                .setMessage("选择 ZIP 或 scene.pkg（最多 128 MB）。读取最多八层图片并添加触摸视差，忽略脚本、着色器和不支持的纹理。建议在主题配色里降低键帽不透明度。")
+                                .setPositiveButton("选择文件") { _,_ -> chooseScene.launch("*/*") }
+                                .setNegativeButton("取消",null).show()
+                            else -> modify(draft.copy(wallpaper=styles.keys.elementAt(it-4)))
+                        }
                     }
                 }
             }
@@ -842,7 +867,9 @@ class KeyboardEditor : ComponentActivity() {
         fun refreshBackground() {
             if(lastImage==draft.wallpaper) return
             lastImage=draft.wallpaper
-            background=draft.picture(filesDir)?.let(painter.skin::wallpaper)
+            (background as? LiveWallpaper)?.stop()
+            background=LiveWallpaper.create(this,painter.skin,draft.wallpaper)
+                ?: draft.picture(filesDir)?.let(painter.skin::wallpaper)
                 ?: painter.skin.backdrop().apply { cornerRadius=dp(14).toFloat() }
         }
         private fun candidate():Pair<KeyPage,Position> {
@@ -893,6 +920,7 @@ class KeyboardEditor : ComponentActivity() {
             }
         }
         override fun onTouchEvent(event:MotionEvent):Boolean {
+            (background as? LiveWallpaper)?.touch(event)
             val x=event.x
             val y=event.y
             when(event.actionMasked) {

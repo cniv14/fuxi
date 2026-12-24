@@ -290,6 +290,7 @@ internal class KeyPainter(context:android.content.Context) {
     val skin=KeyboardSkin(prefs)
     private val corner=prefs.number("radius",9)*d
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val inverse=prefs.flag("inverse_keys",false)
     private val imageRoot=java.io.File(context.filesDir,"key_icons")
     private val assets=android.util.LruCache<String,Bitmap>(64)
     private val gradients=mutableMapOf<Pair<Int,Int>,LinearGradient>()
@@ -342,7 +343,7 @@ internal class KeyPainter(context:android.content.Context) {
         val bottom=skin.alpha(skin.mix(face,if(colored) Color.BLACK else if(special) color else skin.accent,
             (if(colored) .20f else .08f)*skin.depth),alpha)
         paint.style=Paint.Style.FILL
-        paint.color=if(skin.dark) 0x50000000 else 0x251f3851
+        paint.color=skin.alpha(if(skin.dark) Color.BLACK else 0xff1f3851.toInt(),minOf(alpha/2,if(skin.dark) 80 else 37))
         canvas.drawRoundRect(gap,gap+1.25f*d,w-gap,h-gap+1.25f*d,radius,radius,paint)
         paint.color=Color.WHITE
         paint.shader=gradients.getOrPut(top to height) { LinearGradient(0f,gap,0f,h-gap,intArrayOf(top,skin.alpha(face,alpha),bottom),floatArrayOf(0f,.65f,1f),Shader.TileMode.CLAMP) }
@@ -400,7 +401,13 @@ internal class KeyPainter(context:android.content.Context) {
             val tw=paint.measureText(text)
             val available=(w-2*gap-if(key.cursor && key.caption.isEmpty() && w>52*d && x==cx) 32*d else 2*d).coerceAtLeast(d)
             if(tw>available) paint.textSize*=available/tw
+            // Difference with white inverts each destination pixel, including animated layers.
+            if(inverse && android.os.Build.VERSION.SDK_INT>=29) {
+                paint.color=Color.WHITE
+                paint.blendMode=BlendMode.DIFFERENCE
+            }
             canvas.drawText(text,x,y-(paint.ascent()+paint.descent())/2,paint)
+            if(inverse && android.os.Build.VERSION.SDK_INT>=29) paint.blendMode=BlendMode.SRC_OVER
         }
         val hint=minOf(10f*d,h*.148f)
         val main=if(special && mainText.length>1) minOf(17f*d,h*.34f) else minOf(24f*d,h*.405f)

@@ -400,11 +400,13 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun updateBackground() {
+        (background as? LiveWallpaper)?.stop()
         val wallpaper=layout.picture(ime.filesDir)
-        background=wallpaper?.let(painter.skin::wallpaper) ?: painter.skin.backdrop()
+        background=LiveWallpaper.create(this,painter.skin,layout.wallpaper) ?: wallpaper?.let(painter.skin::wallpaper) ?: painter.skin.backdrop()
     }
 
     fun finish() {
+        (background as? LiveWallpaper)?.let { it.stop(); background=null }
         upperQuery=false
         reverseJob?.cancel();reverseRequest=null
         closeFloat()
@@ -1689,18 +1691,18 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun tool(view:View,weight:Float=1f,active:Boolean=false) {
         val skin=painter.skin
         val n=strip.childCount
-        val color=skin.colors[n.coerceIn(skin.colors.indices)]
+        val color=if(active) skin.accent else skin.colors[n.coerceIn(skin.colors.indices)]
         if(view is TextView) {
             view.setTextColor(color)
             view.includeFontPadding=false
-            view.setSingleLine()
+            if(view.maxLines!=2) view.setSingleLine()
             androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
                 view,8,if(view.compoundDrawables[1]!=null) 11 else 13,
                 1,android.util.TypedValue.COMPLEX_UNIT_SP)
         }
         if(view is ImageView) view.setColorFilter(color)
         view.background=android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(skin.alpha(color,55)),skin.toolbar(n,d,active),null)
+            android.content.res.ColorStateList.valueOf(skin.alpha(color,55)),null,android.graphics.drawable.ColorDrawable(Color.WHITE))
         strip.addView(view,LayoutParams(0,-1,weight).apply { setMargins(dp(2),dp(3),dp(2),dp(3)) })
     }
 
@@ -1740,13 +1742,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 ime.currentInputConnection?.commitText(value,1)
                 render()
             }
+            icon(R.drawable.ic_quick_insert,"粘贴新消息") { insert(tip.text) }
             val time=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date(tip.at))
             if(code!=null) tool(textButton(code,19f) { insert(code) },2.4f,true)
             val title=if(code==tip.text) "验证码" else tip.text.take(24).replace('\n',' ')
             tool(textButton(title+"\n"+tip.device.take(14)+" · "+time,12f) { insert(tip.text) }.apply {
                 maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
             },4f)
-            icon(R.drawable.ic_clipboard,"剪贴板") { RecentClip.clear();action("Clipboard") }
+            icon(R.drawable.ic_fx_squares,"剪贴板") { RecentClip.clear();action("Clipboard") }
             icon(R.drawable.ic_clip_close,"关闭复制提示") { RecentClip.clear();render() }
             removeCallbacks(expireTip)
             postDelayed(expireTip,(tip.at+120001-System.currentTimeMillis()).coerceAtLeast(100))
@@ -1833,6 +1836,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var edgeDirection=0
     private var returning=false
     override fun dispatchTouchEvent(e:android.view.MotionEvent):Boolean {
+        (background as? LiveWallpaper)?.touch(e)
         when(e.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
                 returning=false

@@ -754,7 +754,8 @@ class ControlCenter : ComponentActivity() {
             card("主题配色") {
                 addView(KeySample(this@ControlCenter),LinearLayout.LayoutParams(-1,dp(64)).apply { topMargin=dp(10) })
                 slider("渐变强度（%）",p.themeKey("gradient"),0,100,65)
-                slider("键帽不透明度（%）",p.themeKey("key_opacity"),55,100,89)
+                slider("键帽不透明度（%）",p.themeKey("key_opacity"),0,100,89)
+                if(android.os.Build.VERSION.SDK_INT>=29) toggle("键盘文字随背景实时反色","inverse_keys",false,true)
                 line {
                     button("导入配色",true) { pick("theme_in") }
                     button("导出配色") { pick("theme_out","fuxi-theme.json") }

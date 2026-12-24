@@ -5,7 +5,60 @@ import java.nio.channels.FileChannel
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
+private fun backgrounds() {
+    val orbit=ThreeBody()
+    val initial=orbit.xy.clone()
+    repeat(3036) { orbit.step() }
+    check(initial.indices.all { abs(initial[it]-orbit.xy[it])<.003 })
+    fun texture(format:Int,data:ByteArray,packed:Boolean=false):ByteArray {
+        val b=java.nio.ByteBuffer.allocate(256).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put("TEXV0005\u0000TEXI0001\u0000".toByteArray())
+        listOf(format,0,4,4,4,4,0).forEach { b.putInt(it) }
+        b.put("TEXB0002\u0000".toByteArray())
+        listOf(1,1,4,4,if(packed) 1 else 0,8,data.size).forEach { b.putInt(it) }
+        b.put(data)
+        return b.array().copyOf(b.position())
+    }
+    val red=byteArrayOf(0,-8,0,0,0,0,0,0)
+    for(tex in listOf(texture(4,red),texture(4,byteArrayOf(-128)+red,true),
+        texture(5,ByteArray(8){ -1 }+red),texture(6,ByteArray(8){ -1 }+red),
+        texture(0,ByteArray(64){ if(it%4==0 || it%4==3) -1 else 0 }))) {
+        check(SceneTexture.decode(tex).colors!!.all { it==0xffff0000.toInt() })
+        check(runCatching { SceneTexture.decode(tex.copyOf(tex.size-1)) }.isFailure)
+    }
+    val dir=java.nio.file.Files.createTempDirectory("scene").toFile()
+    try {
+        val data=linkedMapOf(
+            "scene.json" to """{"objects":[{"image":"models/a.json","origin":"960 540 0","size":"1920 1080"}]}""",
+            "models/a.json" to """{"material":"materials/a.json"}""",
+            "materials/a.json" to """{"passes":[{"textures":["a"]}]}""",
+            "materials/a.png" to "pixels"
+        )
+        val file=File(dir,"scene.pkg")
+        val b=java.nio.ByteBuffer.allocate(4096).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun string(v:String) { b.putInt(v.length); b.put(v.toByteArray()) }
+        string("PKGV0001")
+        b.putInt(data.size)
+        var offset=0
+        for((key,v) in data) { string(key); b.putInt(offset); b.putInt(v.length); offset+=v.length }
+        data.values.forEach { b.put(it.toByteArray()) }
+        file.writeBytes(b.array().copyOf(b.position()))
+        val zip=File(dir,"pack.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use {
+            it.putNextEntry(java.util.zip.ZipEntry("wall/scene.pkg"))
+            it.write(file.readBytes())
+        }
+        for(input in listOf(file,zip)) {
+            val layer=ScenePack(dir).read(input).single()
+            check(layer.image.readText()=="pixels" && layer.x==.5f && layer.y==.5f && layer.w==1f)
+        }
+        file.writeBytes(file.readBytes().dropLast(2).toByteArray())
+        check(runCatching { ScenePack(dir).read(file) }.isFailure)
+    } finally { dir.deleteRecursively() }
+}
+
 fun main(args: Array<String>) = runBlocking {
+    backgrounds()
     check(CloudProtocol.syncUser(" ｕｓｅｒ\u200b ")=="user")
     check(CloudProtocol.syncRoot("１９２。０。２。４１：８７８８/v1/account/")=="https://192.0.2.41:8788")
     check(CloudProtocol.syncRoot("sync.example.org/v1")=="https://sync.example.org")

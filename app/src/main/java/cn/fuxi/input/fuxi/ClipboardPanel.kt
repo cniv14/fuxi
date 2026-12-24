@@ -141,6 +141,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 layoutParams=AbsListView.LayoutParams(-1,dp(if(compact) maxOf(42,font*2) else maxOf(56,font*3)))
             }
             row.removeAllViews()
+            row.descendantFocusability=ViewGroup.FOCUS_BLOCK_DESCENDANTS
             val order=selection.position(value)
             val selected=order>0
             row.background=skin.toolbar(if(selected) 3 else if(item.pinned) 1 else 8,density,selected || item.pinned)
@@ -148,8 +149,6 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             val lines=LinearLayout(context).apply {
                 orientation=VERTICAL
                 gravity=Gravity.CENTER_VERTICAL
-                setOnClickListener { if(selection.size>0) select(value) else insertText(value) }
-                setOnLongClickListener { select(value); true }
             }
             lines.addView(label(prefix+value.take(180),font,if(selected || item.pinned) accent else ink).apply {
                 maxLines=if(compact) 1 else 2
@@ -191,7 +190,30 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
             return row
         }
     }
+    // A sync notification between DOWN and UP must not replace the row under the finger.
+    private var interacting=false
+    private var pendingRefresh=false
+    private val delayedRefresh=Runnable {
+        if(!interacting && pendingRefresh && isAttachedToWindow) {
+            pendingRefresh=false
+            refresh(false)
+        }
+    }
+    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
+        when(event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                interacting=true
+                removeCallbacks(delayedRefresh)
+            }
+            android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL -> {
+                interacting=false
+                postDelayed(delayedRefresh,160)
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
     fun refresh(record:Boolean=true) {
+        if(!record && interacting) { pendingRefresh=true; return }
         if(record && mayRecord && (prefs.flag("auto_clips",false) || prefs.flag("remember_clips",false)))
             prefs.capture(manager.incomingTexts())
         confirming=false
@@ -202,6 +224,8 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     }
     override fun onDetachedFromWindow() {
         selection.clear()
+        interacting=false
+        removeCallbacks(delayedRefresh)
         removeCallbacks(lookup)
         generation++
         super.onDetachedFromWindow()
@@ -342,6 +366,14 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         addView(content,LayoutParams(0,-1,1f).apply { marginStart=dp(5) })
         addView(side,if(prefs.flag("clip_right",false)) 1 else 0,LayoutParams(dp(prefs.number("clip_width",54).coerceIn(42,82)),-1))
         list.adapter=adapter
+        list.setOnItemClickListener { _,_,position,_ ->
+            val value=entries.getOrNull(position)?.text ?: return@setOnItemClickListener
+            if(selection.size>0) select(value) else insertText(value)
+        }
+        list.setOnItemLongClickListener { _,_,position,_ ->
+            entries.getOrNull(position)?.let { select(it.text) }
+            true
+        }
         list.divider=null
         list.dividerHeight=dp(3)
         content.addView(empty,LayoutParams(-1,0,1f))
