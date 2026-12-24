@@ -87,9 +87,21 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val sentenceHeight=maxOf(dp(32),lineHeight(textSize,"text_font")+
         (if(codes) lineHeight(codeSize,"code_font") else 0)+extra,
         lineHeight(codeSize.coerceAtLeast(14),"code_font")+extra)
-    private val menuHeight=maxOf(dp(if(single) 48 else 32),lineHeight(menuSize,"menu_font")+
+    private val menuHeight=maxOf(dp(if(single) 40 else 36),lineHeight(menuSize,"menu_font")+
         (if(hints || reverseEnabled) lineHeight(10,"code_font") else 0)+extra)
-    val reservedHeight=menuHeight+if(single) 0 else sentenceHeight
+    val reservedHeight=menuHeight+if(single || interactive) 0 else sentenceHeight
+    private val sentence=if(interactive && !single) PopupWindow(upper,-2,sentenceHeight,false).apply {
+        upper.background=GradientDrawable().apply {
+            setColor(p.color(0))
+            cornerRadius=dp(12).toFloat()
+        }
+        upper.clipToOutline=true
+        upper.setPadding(dp(5),0,dp(5),0)
+        isClippingEnabled=false
+        inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
+        elevation=dp(5).toFloat()
+        animationStyle=0
+    } else null
 
     private val spellings=WordStrip(context).apply {
         background=GradientDrawable().apply {
@@ -137,6 +149,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         wheel?.close()
         wheel=null
         touching=false
+        sentence?.dismiss()
         bubble?.dismiss()
     }
 
@@ -149,14 +162,30 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     // to the application, even for a composition wider than the screen.
     override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
         super.onLayout(changed,l,t,r,b)
+        if(!isShown || !isAttachedToWindow || !hasSnapshot || width<=0) return
+        var above=0
+        sentence?.let { win ->
+            if(upper.line.childCount==0)win.dismiss() else {
+                upper.line.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.makeMeasureSpec(sentenceHeight,MeasureSpec.EXACTLY))
+                val span=minOf(width,upper.line.measuredWidth+dp(12))
+                above=sentenceHeight+dp(4)
+                val left=(width-span)/2
+                if(win.isShowing)win.update(this,left,-height-above,span,sentenceHeight)
+                else {
+                    win.width=span
+                    try { win.showAsDropDown(this,left,-height-above,Gravity.START) }
+                    catch(_:android.view.WindowManager.BadTokenException){win.dismiss()}
+                }
+            }
+        }
         val window=bubble ?: return
-        if(exclusive || !isShown || !isAttachedToWindow || !hasSnapshot || width<=0) return
+        if(exclusive){window.dismiss();return}
         spellings.line.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.makeMeasureSpec(bubbleHeight,MeasureSpec.EXACTLY))
         val w=minOf(width,spellings.line.measuredWidth+dp(14))
         val x=(width-w)/2
-        val y=-height-bubbleHeight-dp(4)
+        val y=-height-above-bubbleHeight-dp(4)
         if(window.isShowing) {
-            if(window.width!=w || changed) window.update(this,x,y,w,bubbleHeight)
+            window.update(this,x,y,w,bubbleHeight)
         } else {
             window.width=w
             try { window.showAsDropDown(this,x,y,Gravity.START) }
@@ -199,7 +228,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             gravity=Gravity.CENTER_HORIZONTAL
             bottomMargin=dp(5)
         })
-        if(!single) addView(LinearLayout(context).apply {
+        if(!single && !interactive) addView(LinearLayout(context).apply {
             background=bg(0)
             addView(upper,LayoutParams(0,-1,1f))
             addView(close,LayoutParams(dp(38),-1))
@@ -207,7 +236,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         addView(LinearLayout(context).apply {
             background=bg(1)
             addView(lower,LayoutParams(0,-1,1f))
-            if(single) addView(close,LayoutParams(dp(32),-1))
+            if(single || interactive) addView(close,LayoutParams(dp(32),-1))
         },LayoutParams(-1,menuHeight))
     }
     private fun View.tap(action:()->Unit) {
@@ -391,6 +420,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             if(!exclusive && tail.isNotEmpty()) line.addView(label(tail+"│",codeSize.coerceAtLeast(14),4,"code_font"),
                 LayoutParams(-2,-1))
             val follow=at==parts.lastIndex
+            requestLayout()
             upper.reveal(if(follow) line.childCount-1 else at,follow)
         }
         close.tap(cancel)

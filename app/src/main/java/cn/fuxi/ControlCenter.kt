@@ -630,7 +630,7 @@ class ControlCenter : ComponentActivity() {
                             button("双列",!single) { p.set("candidate_single",false); show() }
                         }
                         note(if(single) "一行横排候选，首选项可提交整句。点上方的蓝色编码切换选词位置。"
-                            else "上排整句，下排选词。空闲时保留两行高度。")
+                            else "整句悬浮在候选上方，空闲时只保留一行工具栏。")
                         toggle("显示整句编码","show_code",true,true)
                         if(!single) {
                             toggle("在键盘上方悬浮显示分段编码","floating_code",true,true)

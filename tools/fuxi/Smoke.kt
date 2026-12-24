@@ -29,7 +29,7 @@ private fun backgrounds() {
     for((id,v,e) in listOf(Triple("solid6",8,12),Triple("solid8",6,12),Triple("solid12",20,30),Triple("solid20",12,30),Triple("cube4",16,32))){
         val shape=SolidMesh(id)
         check(shape.vertices.size==v && shape.edges.size==e)
-        shape.project(2.0,.5f,-.2f,720f)
+        shape.project(2.0,720f)
         check(shape.projected.all { point->point.all { it.isFinite() } })
     }
     val dir=java.nio.file.Files.createTempDirectory("scene").toFile()

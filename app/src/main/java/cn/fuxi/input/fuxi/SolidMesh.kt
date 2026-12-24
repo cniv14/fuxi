@@ -39,22 +39,19 @@ internal class SolidMesh(val id:String){
             if(abs(distance(i,j)-nearest)<1e-7) edges+=i to j
         projected=Array(vertices.size){FloatArray(3)}
     }
-    fun project(time:Double,dx:Float,dy:Float,size:Float){
-        val a=time*.38+dx+.47;val b=time*.23+dy+.38
-        val ca=cos(a);val sa=sin(a);val cb=cos(b);val sb=sin(b)
-        val cw=if(id=="cube4")cos(time*.61) else 1.0
-        val sw=if(id=="cube4")sin(time*.61) else 0.0
+    fun project(time:Double,size:Float){
+        val t=time*.42
+        val ca=cos(t);val sa=sin(t);val cb=cos(t*.71);val sb=sin(t*.71)
         for(i in vertices.indices){
-            val v=vertices[i]
-            val x=v[0]*cw-v[3]*sw
-            val w=v[0]*sw+v[3]*cw
-            val z=sa*x+ca*v[2]
-            val depth=z*cb+v[1]*sb
-            val scale=size*(if(id=="cube4").365 else .41)/(1-w*.48-depth*.19)
-            val point=projected[i]
-            point[0]=((ca*x-sa*v[2])*scale).toFloat()
-            point[1]=((v[1]*cb-z*sb)*scale).toFloat()
-            point[2]=depth.toFloat()
+            val (x,y,z,w)=vertices[i]
+            val u=x*ca-w*sa
+            val v=y*cb-z*sb
+            val q=y*sb+z*cb
+            val scale=size*.34*1.75/(1.75-x*sa-w*ca)*2/(2-q)
+            val out=projected[i]
+            out[0]=((u*cb-q*sb)*scale).toFloat()
+            out[1]=(v*scale).toFloat()
+            out[2]=(scale*.5).toFloat()
         }
     }
 }

@@ -225,18 +225,21 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         val face=prefs.number("wheel_bg",skin.mix(skin.surface,skin.accent,.075f))
         val selectedBg=prefs.number("wheel_highlight",skin.primary)
         val normalInk=prefs.number("wheel_fg",skin.ink)
-        val opacity=prefs.number("wheel_alpha",96).coerceIn(40,100)*255/100
+        val glass=prefs.flag("liquid",false)
+        val opacity=if(glass)prefs.number("glass",36).coerceIn(15,85)*255/100 else prefs.number("wheel_alpha",96).coerceIn(40,100)*255/100
         val spacing=prefs.number("wheel_gap",1).coerceIn(0,8)
         val line=prefs.number("wheel_line",1).coerceIn(0,4)
         val rim=RectF(-r,-r,r,r)
         paint.style=Paint.Style.FILL
-        paint.color=skin.alpha(base,opacity)
+        paint.color=skin.alpha(base,if(glass)opacity/2 else opacity)
         canvas.drawArc(rim,fan.start-90f,fan.sweep,true,paint)
         paint.style=Paint.Style.STROKE
         paint.strokeWidth=d
         paint.color=skin.alpha(skin.accent,104)
         canvas.drawArc(rim,fan.start-90f,fan.sweep,false,paint)
-        val normal=LinearGradient(0f,-r,0f,r,
+        val normal=if(glass)LinearGradient(0f,-r,0f,r,
+            intArrayOf(Color.WHITE,face,skin.mix(face,skin.accent,.25f),Color.WHITE),
+            floatArrayOf(0f,.27f,.79f,1f),Shader.TileMode.CLAMP) else LinearGradient(0f,-r,0f,r,
             skin.mix(face,Color.WHITE,depth*if(skin.dark) .14f else .58f),
             skin.mix(face,skin.accent,.12f*depth),Shader.TileMode.CLAMP)
         val accent=if(category>=0) skin.colors[category] else skin.accent
@@ -247,10 +250,11 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             paint.strokeWidth=(s.outer-s.inner)*r
             paint.color=Color.WHITE
             val activeColor=if(title=="忘记") skin.mix(selectedBg,0xffbe2948.toInt(),.84f) else selectedBg
-            paint.alpha=if(selected) 255 else opacity
+            paint.alpha=if(selected) (if(glass)220 else 255) else opacity
             paint.shader=when {
                 selected -> LinearGradient(0f,-r,0f,r,skin.mix(activeColor,Color.WHITE,.08f*depth),
                     skin.mix(activeColor,Color.BLACK,.12f*depth),Shader.TileMode.CLAMP)
+                glass -> normal
                 s.inner>=1f || numbers.isNotEmpty() && s.inner>.54f -> secondary
                 else -> normal
             }
@@ -258,7 +262,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             canvas.drawArc(RectF(-offset,-offset,offset,offset),s.start-90f+gap,s.width-2*gap,false,paint)
             paint.shader=null
             paint.strokeWidth=(if(selected) 2*d else .8f*d)*line
-            paint.color=skin.alpha(if(selected) selectedBg else normalInk,if(line==0)0 else if(selected) 225 else 46)
+            paint.color=if(glass && line>0)0x88ffffff.toInt() else skin.alpha(if(selected) selectedBg else normalInk,if(line==0)0 else if(selected) 225 else 46)
             val edge=s.outer*r-d
             canvas.drawArc(RectF(-edge,-edge,edge,edge),s.start-90f+gap,s.width-2*gap,false,paint)
             paint.style=Paint.Style.FILL

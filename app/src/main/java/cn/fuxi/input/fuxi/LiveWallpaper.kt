@@ -109,6 +109,7 @@ internal class LiveWallpaper private constructor(
         invalidateSelf()
     }
     fun touch(e:MotionEvent) {
+        if(mesh!=null)return
         if(e.actionMasked==MotionEvent.ACTION_UP || e.actionMasked==MotionEvent.ACTION_CANCEL) {
             tx=0f; ty=0f
         } else {
@@ -158,21 +159,23 @@ internal class LiveWallpaper private constructor(
         paint.color=0xbaffffff.toInt(); c.drawCircle(x-r*.23f,y-r*.25f,r*.32f,paint)
     }
     private fun solid(canvas:Canvas,size:Float,shape:SolidMesh){
-        shape.project(elapsed,dx,dy,size)
+        shape.project(elapsed,size)
         val points=shape.projected
-        paint.strokeCap=Paint.Cap.ROUND
-        for((i,j) in shape.edges){
-            val a=points[i];val b=points[j]
-            val light=((a[2]+b[2]+2)*.25f).coerceIn(0f,1f)
-            val color=skin.mix(skin.colors[2],skin.accent,light)
-            paint.strokeWidth=d*(3+3*light)
-            paint.color=skin.alpha(color,25)
-            canvas.drawLine(a[0],a[1],b[0],b[1],paint)
-            paint.strokeWidth=d*(.55f+1.4f*light)
-            paint.color=skin.alpha(color,(55+195*light).toInt())
-            canvas.drawLine(a[0],a[1],b[0],b[1],paint)
+        val h=bounds.height().toFloat()
+        for(copy in -1..1){
+            canvas.save()
+            canvas.translate(bounds.width()*.47f*copy,h*.03f)
+            if(copy!=0) canvas.scale(.55f,.55f)
+            paint.color=skin.alpha(skin.accent,if(copy==0)150 else 74)
+            for((i,j) in shape.edges){
+                val a=points[i];val b=points[j]
+                paint.strokeWidth=d*(.55f+2*a[2]/h)
+                canvas.drawLine(a[0],a[1],b[0],b[1],paint)
+            }
+            paint.color=Color.WHITE
+            for(a in points)canvas.drawCircle(a[0],a[1],d*(1+5*a[2]/h),paint)
+            canvas.restore()
         }
-        for(v in points)dot(canvas,v[0],v[1],d*(2.1f+v[2]),skin.accent)
     }
     private fun orbit(c:Canvas,size:Float,dt:Double) {
         steps+=dt*480
