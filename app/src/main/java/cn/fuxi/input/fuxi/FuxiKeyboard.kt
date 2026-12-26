@@ -168,7 +168,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 if(ticket!=serial) return@launch
                 waiting=false
                 live=session
-                if(result.committed.isNotEmpty()) ime.commitText(result.committed)
+                if(result.committed.isNotEmpty() && ime.commitText(result.committed))nextAfter(result.committed)
                 pending=result.input
                 choices=result.preview
                 focus=if(composing) 0 else -1
@@ -409,6 +409,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun finish() {
+        forgetNext()
         scene.end()
         canAnimate=false
         upperQuery=false
@@ -1063,6 +1064,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val text=parts.joinToString("") { it.text }
         val output=if(raw || englishRun) text else typing.text(text)
         if(ime.commitText(output)) {
+            nextAfter(output)
             logOutput(output,if(raw) "raw" else "conversion",parts)
             if(!raw || englishRun) record(parts)
         }
@@ -1085,6 +1087,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun cursor(direction: Direction) {
+        forgetNext()
         if(searchPanel!=null) return
         if(draft!=null) { draftKey(direction.name); return }
         if (waiting || deferredInput.isNotEmpty()) {
@@ -1463,6 +1466,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         preview(null)
     }
     fun action(key: String) {
+        if(key in listOf("⌫","↵","Del","Home","End","Paste","Cut","Undo","Redo","Clipboard","Edit","Phrases","Voice","Polish"))forgetNext()
         if(searchPanel!=null) {
             when {
                 key=="⌫" && !composing -> { searchInput(key); return }
@@ -1728,6 +1732,42 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         })
     }
 
+    private var nextModel:NextTransformer?=null
+    private var nextJob:Job?=null
+    private var nextContext=""
+    private var nextWords=emptyList<String>()
+    private var nextStamp=0L
+    private val expireNext=Runnable {
+        forgetNext()
+        if(!composing && !group && isShown)render()
+    }
+    private fun forgetNext(){
+        removeCallbacks(expireNext)
+        nextJob?.cancel()
+        nextWords=emptyList()
+        nextContext=""
+    }
+    private fun nextAfter(value:String){
+        val now=SystemClock.elapsedRealtime()
+        val recent=if(now-nextStamp<10000)nextContext else ""
+        forgetNext()
+        if(!personal || !prefs.flag("next_enabled") || value.isEmpty() || value.last() !in '一'..'鿿')return
+        nextStamp=now
+        val context=(recent+value).takeLast(10).takeLastWhile{it in '一'..'鿿'}
+        nextContext=context
+        nextJob=ime.serviceScope.launch {
+            val model=nextModel
+            val result=withContext(Dispatchers.Default){
+                val loaded=model ?: NextTransformer(resources.openRawResource(R.raw.fuxi_next).use{it.readBytes()})
+                loaded to loaded.suggest(context)
+            }
+            nextModel=result.first
+            if(!personal || composing || context!=nextContext || !isShown)return@launch
+            nextWords=result.second
+            postDelayed(expireNext,8000)
+            render()
+        }
+    }
     private fun toolbar() {
         if(searchPanel!=null) {
             tool(textButton("剪贴板检索 · 输入关键词",14f) {},4f)
@@ -1761,6 +1801,17 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             icon(R.drawable.ic_clip_close,"关闭复制提示") { RecentClip.clear();render() }
             removeCallbacks(expireTip)
             postDelayed(expireTip,(tip.at+120001-System.currentTimeMillis()).coerceAtLeast(100))
+            return
+        }
+        if(nextWords.isNotEmpty() && personal && !editing && !panel && !waiting && prefs.flag("next_enabled")){
+            tool(textButton("预测",12f){forgetNext();render()},1.15f,true)
+            for(word in nextWords)tool(textButton(word,17f){
+                if(!composing && personal && ime.commitText(word)){
+                    nextAfter(word)
+                    render()
+                }
+            },if(word.length==1)1f else 1.5f)
+            icon(R.drawable.ic_clip_close,"收起预测"){forgetNext();render()}
             return
         }
         val items=layout.toolbar

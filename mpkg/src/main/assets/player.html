@@ -15,7 +15,7 @@ button{border:0;border-radius:12px;padding:12px;margin:3px 2px;color:#e6fffb;bac
 <button id="play">运行脚本和模型</button><button id="pause">暂停</button><button id="reset">复位</button>
 <script>
 const el=id=>document.getElementById(id),c=el('canvas'),ctx=c.getContext('2d'),sky=new Image(),statusText=el('state')
-let scene,worker,frame=[],paused=false,x=0,y=0,stamp=0,ready=false
+let aspect=2,scene,worker,frame=[],paused=false,x=0,y=0,stamp=0,ready=false
 const layer=document.createElement('canvas');layer.width=c.width;layer.height=c.height
 const gl=layer.getContext('webgl',{alpha:true,antialias:true,preserveDrawingBuffer:true})
 function shader(type,src){
@@ -101,7 +101,7 @@ function start(){
 }
 function render(){
  if(!ready)return
- const k=+el('zoom').value/100,h=768*k,w=h*2
+ const k=+el('zoom').value/100,h=Math.max(768,960/aspect)*k,w=h*aspect
  const left=((480-w/2+x)%w+w)%w-w,top=Math.min(0,Math.max(768-h,384-h/2+y))
  for(let i=left;i<960;i+=w)ctx.drawImage(sky,i,top,w,h)
  if(!frame.length)return
@@ -118,14 +118,14 @@ function render(){
  ctx.drawImage(layer,0,0)
 }
 function loop(t){
- if(worker&&!paused&&!pending&&t-stamp>=33){
+ if(worker&&!paused&&!pending&&t-stamp>=40){
   pending=true;worker.postMessage({dt:Math.min(.065,(t-stamp)/1000)});stamp=t
  }
  requestAnimationFrame(loop)
 }
 function loadScene(data){
  scene=data
- sky.onload=()=>{ready=true;render();statusText.textContent='可预览 '+scene.models.length+' 个模型　·　脚本默认关闭'}
+ sky.onload=()=>{aspect=sky.naturalWidth/sky.naturalHeight;ready=true;render();statusText.textContent='可预览 '+scene.models.length+' 个模型　·　脚本默认关闭'}
  sky.src='data:image/jpeg;base64,'+scene.sky;delete scene.sky
 }
 let point

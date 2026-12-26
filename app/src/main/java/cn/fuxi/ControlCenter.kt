@@ -329,7 +329,7 @@ class ControlCenter : ComponentActivity() {
             Triple("剪贴板与常用语","剪切板 复制 粘贴 置顶 历史",15),
             Triple("私有云同步","服务器 登录 密钥 连接检测 账号 密码 同步词库",16),
             Triple("外部数据目录","配置 ZIP 导入 导出 备份 迁移 恢复",17),
-            Triple("模型推理","云端候选 API 大模型 千问 DeepSeek",6),
+            Triple("模型推理","预测 Transformer 本地模型 云端候选 API 大模型 千问 DeepSeek",6),
             Triple("词频与学习","个人词库 隐私 自造词",3),
             Triple("打字统计","按键 热力图 频率",4),
             Triple("数据导出","清理 清空 日志 上限",5),
@@ -893,7 +893,7 @@ class ControlCenter : ComponentActivity() {
                 if(packageManager.checkSignatures(packageName,pkg)!=android.content.pm.PackageManager.SIGNATURE_MATCH){
                     AlertDialog.Builder(this@ControlCenter).setTitle("需要伏羲 MPKG 插件")
                         .setMessage("请安装同签名的 Fuxi-MPKG 插件，再从这里选择 .mpkg 文件。")
-                        .setPositiveButton("下载插件"){_,_->startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/cniv14/fuxi/releases/tag/v0.2.0-alpha.30-glass")))}
+                        .setPositiveButton("下载插件"){_,_->startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/cniv14/fuxi/releases/tag/v0.2.0-alpha.31-glass")))}
                         .setNegativeButton("取消",null).show()
                 }else {
                     action="mpkg"
@@ -2145,6 +2145,10 @@ class ControlCenter : ComponentActivity() {
 
     private var expandCloud=false
     private fun models() {
+        card("上屏后预测"){
+            toggle("本地 Transformer 预测","next_enabled",true,true)
+            note("根据本次连续上屏的最近 10 个汉字预测后续内容。点词继续输入，点 × 收起。不会读取输入框旧文本，隐私输入时关闭。")
+        }
         card {
             button((if(expandCloud) "收起" else "展开")+"云端候选 · "+if(p.flag("cloud_on",false)) "已开启" else "已关闭") {
                 expandCloud=!expandCloud;show()

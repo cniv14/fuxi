@@ -64,13 +64,15 @@ final class MobilePack {
             if(video==null){
                 String preferred=Scene.skyName(f,entries,base);
                 Entry sky=null;
+                int best=0;
                 for(Entry e:entries){
                     if(e.size<91 || e.size>16777216 || !e.name.toLowerCase(Locale.ROOT).endsWith(".tex"))continue;
                     f.seek(base+e.offset);
                     f.readFully(buffer,0,91);
-                    if(!MobileSky.accepts(buffer))continue;
+                    int area=MobileSky.area(buffer);
+                    if(area<65536)continue;
                     if(e.name.equalsIgnoreCase(preferred)){sky=e;break;}
-                    if(sky==null || e.size>sky.size)sky=e;
+                    if(area>best || area==best && e.size>sky.size){sky=e;best=area;}
                 }
                 if(sky!=null){
                     f.seek(base+sky.offset);

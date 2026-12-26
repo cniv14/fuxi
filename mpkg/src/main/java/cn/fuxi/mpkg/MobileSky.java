@@ -7,12 +7,25 @@ import static android.opengl.EGL14.*;
 import static android.opengl.GLES30.*;
 
 final class MobileSky {
-    static boolean accepts(byte[] src){
-        ByteBuffer b=ByteBuffer.wrap(src).order(ByteOrder.LITTLE_ENDIAN);
-        int w=b.getInt(71),h=b.getInt(75);
-        return new String(src,0,8).equals("TEXV0005") && new String(src,46,8).equals("TEXB0004")
-            && b.getInt(18)==5 && b.getInt(59)==-1 && b.getInt(63)==0
-            && w>=1024 && w<=4096 && h==w/2 && w%8==0 && b.getInt(83)==w*h;
+    static int area(byte[] header){
+        if(header.length<91 || !new String(header,0,8).equals("TEXV0005"))return 0;
+        String version=new String(header,46,8);
+        if(!version.equals("TEXB0004") && !version.equals("TEXB0003"))return 0;
+        int off=version.endsWith("3")?67:71;
+        ByteBuffer b=ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+        int w=b.getInt(off),h=b.getInt(off+4);
+        if(w<4 || w>4096 || h<4 || h>4096 || w%4!=0 || h%4!=0 || w*h>8388608)return 0;
+        return b.getInt(18)==5 && b.getInt(59)==-1 && (off==67 || b.getInt(63)==0)
+            && b.getInt(off+12)==w*h ? w*h:0;
+    }
+    static byte[] normalize(byte[] src)throws IOException{
+        check(area(src)>0);
+        if(src[53]=='4')return src;
+        byte[] out=new byte[src.length+4];
+        System.arraycopy(src,0,out,0,63);
+        System.arraycopy(src,63,out,67,src.length-63);
+        out[53]='4';
+        return out;
     }
     static void check(boolean ok) throws IOException {
         if(!ok)throw new IOException("全景纹理无效或设备不支持 ETC2");
@@ -68,20 +81,22 @@ final class MobileSky {
         return shader;
     }
     static void render(byte[] data,File output)throws IOException{
+        data=normalize(data);
         try { renderGL(data,output); }
         catch(IOException unsupported){
             // ES 2 devices can still decode the ETC1-compatible RGB subset.
             int w=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(71);
-            ByteBuffer all=blocks(data),rgb=ByteBuffer.allocateDirect(w*w/4);
+            int h=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(75);
+            ByteBuffer all=blocks(data),rgb=ByteBuffer.allocateDirect(w*h/2);
             while(all.hasRemaining()){all.getLong();rgb.putLong(all.getLong());}
             rgb.flip();
-            ByteBuffer pixels=ByteBuffer.allocateDirect(w*w).order(ByteOrder.nativeOrder());
-            ETC1.decodeImage(rgb,pixels,w,w/2,2,w*2);
+            ByteBuffer pixels=ByteBuffer.allocateDirect(w*h*2).order(ByteOrder.nativeOrder());
+            ETC1.decodeImage(rgb,pixels,w,h,2,w*2);
             pixels.rewind();
-            Bitmap original=Bitmap.createBitmap(w,w/2,Bitmap.Config.RGB_565);
+            Bitmap original=Bitmap.createBitmap(w,h,Bitmap.Config.RGB_565);
             original.copyPixelsFromBuffer(pixels);
-            int width=Math.min(2048,w);
-            Bitmap bitmap=Bitmap.createScaledBitmap(original,width,width/2,true);
+            int width=Math.max(1,w*2048/Math.max(2048,Math.max(w,h)));
+            Bitmap bitmap=Bitmap.createScaledBitmap(original,width,Math.max(1,h*width/w),true);
             try(FileOutputStream out=new FileOutputStream(output)){
                 check(bitmap.compress(Bitmap.CompressFormat.JPEG,94,out));
             }finally{bitmap.recycle();original.recycle();}
@@ -89,7 +104,8 @@ final class MobileSky {
     }
     private static void renderGL(byte[] data,File output)throws IOException{
         int w=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(71);
-        int width=Math.min(w,2048),height=width/2;
+        int h=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(75);
+        int width=Math.max(1,w*2048/Math.max(2048,Math.max(w,h))),height=Math.max(1,h*width/w);
         ByteBuffer texture=blocks(data);
         EGLDisplay display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
         int[] v=new int[2];
@@ -105,7 +121,7 @@ final class MobileSky {
             check(eglMakeCurrent(display,surface,surface,context));
             glGenTextures(1,v,0);glBindTexture(GL_TEXTURE_2D,v[0]);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-            glCompressedTexImage2D(GL_TEXTURE_2D,0,GL_COMPRESSED_RGBA8_ETC2_EAC,w,w/2,0,texture.remaining(),texture);
+            glCompressedTexImage2D(GL_TEXTURE_2D,0,GL_COMPRESSED_RGBA8_ETC2_EAC,w,h,0,texture.remaining(),texture);
             check(glGetError()==GL_NO_ERROR);
             int program=glCreateProgram();
             glAttachShader(program,shader(GL_VERTEX_SHADER,"out vec2 uv;void main(){uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(2.0*uv-1.0,0.,1.);}"));
