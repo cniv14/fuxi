@@ -111,7 +111,7 @@ internal class BackupData(private val app:Context) {
         }
     }
 
-    fun snapshot(stage:File,config:Boolean=false) {
+    fun snapshot(stage:File,config:Boolean=false,cloud:Boolean=false) {
         if(config) {
             NativeRime.run("","","",false)
             FuxiEngine.release()
@@ -127,7 +127,8 @@ internal class BackupData(private val app:Context) {
                 while(it.moveToNext()) info.put(it.getString(0),JSONArray(listOf(it.getInt(1),it.getInt(2))))
             }
             File(stage,"config.json").writeText(info.toString())
-        } else dump(clips,listOf("clips"),File(stage,"clipboard"))
+        }
+        if(!config || cloud)dump(clips,listOf("clips"),File(stage,"clipboard"))
         BackupArchive.pack(app.filesDir,stage,File(stage,"archive.zip"),config)
     }
 
@@ -155,13 +156,15 @@ internal class BackupData(private val app:Context) {
             clips.beginTransaction()
             try {
                 load(db,if(config) portable else tables,File(stage,"profile"))
-                if(!config) {
+                if(!config || File(stage,"clipboard").isFile) {
+                    clips.delete("origins",null,null)
                     load(clips,listOf("clips"),File(stage,"clipboard"))
                     clips.rawQuery("SELECT id,value FROM clips",null).use {
                         while(it.moveToNext()) clips.execSQL("INSERT OR REPLACE INTO origins VALUES(?, '',0,?)",
                             arrayOf<Any>(it.getLong(0),ClipKinds.kind(it.getString(1))))
                     }
-                } else {
+                }
+                if(config) {
                     for(kind in listOf("typing","trials","sentences")) {
                         val limits=info!!.getJSONArray(kind)
                         val cap=limits.getInt(0)

@@ -444,8 +444,7 @@ class KeyboardEditor : ComponentActivity() {
                 button(screen ?: "＋ 页面",screen!=null) { screenMenu() }
                 button("工具栏") { toolbarMenu() }
                 button("背景图") {
-                    val styles=LiveWallpaper.styles
-                    choose("键盘背景",listOf("跟随主题渐变","静态图片","全景图片 · 陀螺仪","Wallpaper Engine · 导入场景","超立方体")+styles.values) {
+                    choose("键盘背景",listOf("跟随主题渐变","静态图片","全景图片 · 陀螺仪","Wallpaper Engine · 导入场景","超立方体")) {
                         when(it) {
                             0 -> modify(draft.copy(wallpaper=""))
                             1,2 -> { panoramic=it==2; chooseBackground.launch("image/*") }
@@ -456,7 +455,6 @@ class KeyboardEditor : ComponentActivity() {
                             4 -> choose("超立方体 · 选择形状",SolidMesh.choices.values.toList()){
                                 modify(draft.copy(wallpaper=SolidMesh.choices.keys.elementAt(it)))
                             }
-                            else -> modify(draft.copy(wallpaper=styles.keys.elementAt(it-5)))
                         }
                     }
                 }

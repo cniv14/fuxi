@@ -10,6 +10,7 @@ internal data class PathScore(val text: String, val decoder: Float, val parts: I
 
 /** CPU port of student.py, for order-4 and order-5 checkpoints. All scoring stays on device. */
 internal class Student(bytes: ByteArray) {
+    val personal:PersonalRank?
     private val order:Int
     private val width:Int
     private val keys: IntArray
@@ -39,6 +40,7 @@ internal class Student(bytes: ByteArray) {
         weights = floats(width*2 * 32)
         bias = floats(32)
         output = floats(32)
+        personal=if(input.hasRemaining())PersonalRank(input) else null
         check(!input.hasRemaining())
         require((1 until n).all { keys[it]>keys[it-1] })
         require(scale.all { it>0 } && listOf(counts,mean,scale,weights,bias,output).all { row -> row.all { it.isFinite() } })
@@ -109,5 +111,51 @@ internal class Student(bytes: ByteArray) {
             for (k in hidden.indices) total += tanh(hidden[k]) * output[k]
             total
         }
+    }
+}
+
+/** FXP1 log-linear reranker. Frequencies are private and stay with the selected checkpoint. */
+internal class PersonalRank(input:ByteBuffer){
+    private val weights:FloatArray
+    private val counts=HashMap<String,Int>()
+    init {
+        require(input.int==0x31505846)
+        weights=FloatArray(20){input.float.also { require(it.isFinite() && kotlin.math.abs(it)<1000) }}
+        repeat(input.int.also {require(it in 1..250000)}){
+            val size=input.short.toInt()
+            require(size in 1..1024)
+            val key=ByteArray(size).also{input.get(it)}.decodeToString(throwOnInvalidSequence=true)
+            counts[key]=input.int.also{require(it>0)}
+        }
+    }
+    fun order(code:String,words:List<Segment>):List<Segment>{
+        if(words.size<2 || code.length>64)return words
+        val n=counts["c$code"] ?: 0
+        val head=words.take(24)
+        val scores=head.mapIndexed { i,w->
+            val t=w.text
+            val pair=counts["p$code\t$t"] ?: 0
+            var score=0.0
+            fun term(k:Int,v:Double){score+=weights[k]*v}
+            fun flag(k:Int,v:Boolean){if(v)term(k,1.0)}
+            flag(0,i==0);flag(1,i==1);term(2,kotlin.math.ln1p(i.toDouble()))
+            term(3,kotlin.math.ln1p(pair.toDouble()))
+            term(4,kotlin.math.ln1p((counts["w$t"] ?: 0).toDouble()))
+            term(5,pair.toDouble()/maxOf(1,n));flag(6,pair>0);flag(7,pair>1)
+            flag(8,pair==0 && n>2)
+            val length=t.codePointCount(0,t.length)
+            term(9,length.toDouble());flag(10,w.code!=code);flag(11,w.code.length!=code.length)
+            flag(12,w.scheme=="wubi86");flag(13,w.scheme=="english");flag(14,w.scheme=="path")
+            if(length<=64)for(k in 1..minOf(5,length)){
+                var sum=0.0
+                for(j in 0..length-k){
+                    val g=t.substring(t.offsetByCodePoints(0,j),t.offsetByCodePoints(0,j+k))
+                    sum+=kotlin.math.ln1p((counts["g$g"] ?: 0).toDouble())
+                }
+                term(14+k,sum/(length-k+1))
+            }
+            score
+        }
+        return head.indices.sortedByDescending {scores[it]}.map{head[it]}+words.drop(24)
     }
 }

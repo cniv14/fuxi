@@ -80,7 +80,7 @@ internal class ExternalData(context:Context) {
         stage { dir ->
             val zip=File(dir,"archive.zip")
             if(upload) {
-                BackupData(app).snapshot(dir,true)
+                BackupData(app).snapshot(dir,true,cloud=uri==null)
                 if(uri!=null) resolver.openOutputStream(uri,"wt")!!.use { out ->
                     zip.inputStream().use { it.copyTo(out,65536) }
                 } else {
@@ -104,7 +104,7 @@ internal class ExternalData(context:Context) {
                         }
                     }
                 } else BackupArchive.open(PrivateSync(app).config(null).inputStream(),zip,password)
-                BackupArchive.unpack(zip,dir,true)
+                BackupArchive.unpack(zip,dir,true,cloud=uri==null)
                 synchronized(ProfileSync) { BackupData(app).restore(dir,true) }
             }
         }

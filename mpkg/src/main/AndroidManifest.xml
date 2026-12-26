@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="cn.fuxi.mpkg.RENDER" android:protectionLevel="signature"/>
+    <application android:label="伏羲 · MPKG 导入" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".ImportActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden"/>
+        <service android:name=".RenderService" android:permission="cn.fuxi.mpkg.RENDER" android:exported="true"/>
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="cn.fuxi.mpkg.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/>
+        </provider>
+    </application>
+</manifest>

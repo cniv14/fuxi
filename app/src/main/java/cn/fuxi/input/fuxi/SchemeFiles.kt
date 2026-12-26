@@ -7,7 +7,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-internal val schemeExtensions=setOf("yaml","txt","tsv","json","ocd2","gram")
+internal val schemeExtensions=setOf("yaml","txt","tsv","json","ocd2","gram","lua")
 
 /** One private directory per import. Only source data crosses the document boundary. */
 internal class SchemeFiles(private val dir: File) {

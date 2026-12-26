@@ -44,7 +44,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private val prefs = FuxiPrefs(ime)
     val scene=LiquidScene(ime)
-    private val shelf=PetShelf(this) { ::preview.isInitialized && preview.visibility==VISIBLE }
     private var canAnimate=false
     private val d = resources.displayMetrics.density
     private fun dp(value: Int) = (value * d + .5f).toInt()
@@ -162,7 +161,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 val previous=live
                 val initial=prefs.string("rime_options/"+mode.key)+(if(latin) " +ascii_mode" else " -ascii_mode")
                 val (session,result)=withContext(Dispatchers.IO) {
-                    val session=previous ?: files.native(mode).let { RimeSession(it.first,it.second,initial) }
+                    val session=previous ?: files.native(mode).let { RimeSession(it.first,it.second,
+                        (if(!incognito && files.trustedLua(mode))"@trusted_lua " else " ")+initial) }
                     session to session.send(command,incognito,mask)
                 }
                 if(ticket!=serial) return@launch
@@ -373,7 +373,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         layout=CustomLayout.read(prefs.string("key_layout"))
         painter=KeyPainter(ime)
         canAnimate=supports(info)&&!prefs.flag("private",false)
-        if(canAnimate)shelf.begin(prefs)
         typing=if(direct) TypingMode() else prefs.typingMode
         nextDoubleClose=false
         nextSingleClose=false
@@ -410,7 +409,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun finish() {
-        shelf.end()
         scene.end()
         canAnimate=false
         upperQuery=false
@@ -841,10 +839,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     val mask=selected.sumOf { it.scheme?.bit ?: 0 }
                     val fixes=if(nearby.isEmpty() || mask==0) emptyList() else
                         FuxiEngine.alternatives(nearSpellings(code,nearby),mask,prefs.number("english_case",4))
-                    val candidates=priorities.order(fixes).distinctBy { it.text }.filter { word ->
+                    val pool=fixes.distinctBy { it.text }.filter { word ->
                         word.text!=base.text && exact.none { it.text==word.text } && glided.none { it.text==word.text }
-                    }.take(prefs.number("adjacent_limit",4).coerceIn(1,8))
-                    base.withSuggestions(exact,priorities.order(glided).take(6)+candidates)
+                    }
+                    val ranked=if(prefs.student)FuxiEngine.rankCorrections(prefix,base,pool,prefs.flag("gpu",false)) else pool
+                    val candidates=priorities.order(ranked).take(prefs.number("adjacent_limit",4).coerceIn(1,8))
+                    val menuResult=base.withSuggestions(exact,priorities.order(glided).take(6)+candidates)
+                    if(prefs.student && customRanking && index==null && boundaries.isEmpty() && activeJoins.isEmpty())
+                        FuxiEngine.personalize(code,menuResult,priorities) else menuResult
                 }
             } catch(e:CancellationException) { throw e }
               catch(e:Exception) {

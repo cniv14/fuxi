@@ -30,10 +30,10 @@ void closeSession() {
     api = nullptr;
 }
 
-void activate(const std::string &root, const std::string &schema, bool deploy, bool standalone) {
-    static bool was_standalone=false;
-    if (!deploy && session && standalone==was_standalone && current == root + "/" + schema) return;
-    was_standalone=standalone;
+void activate(const std::string &root, const std::string &schema, bool deploy, bool standalone, bool lua) {
+    static bool was_standalone=false, was_lua=false;
+    if (!deploy && session && lua==was_lua && standalone==was_standalone && current == root + "/" + schema) return;
+    was_standalone=standalone; was_lua=lua;
     closeSession();
     api = rime_get_api();
     RIME_STRUCT(RimeTraits, traits);
@@ -44,13 +44,17 @@ void activate(const std::string &root, const std::string &schema, bool deploy, b
     traits.distribution_name = "Fuxi";
     traits.distribution_code_name = "fuxi";
     traits.distribution_version = "0.2";
-    // Only data-driven components. Do not run scripts from imported ZIPs.
+    // Lua is enabled only in an explicitly trusted standalone session.
     static const char* modules[] = {"default", "deployer",
 #ifdef __ANDROID__
         "grammar",
 #endif
         nullptr};
     traits.modules = modules;
+#ifdef __ANDROID__
+    static const char* scripted[]={"default","deployer","grammar","lua",nullptr};
+    if(standalone && lua)traits.modules=scripted;
+#endif
     api->setup(&traits);
     api->initialize(&traits);
     if (!standalone) registerTranslator();
@@ -123,7 +127,7 @@ Java_cn_fuxi_input_fuxi_NativeRime_step(JNIEnv* env,jobject,jstring root,jstring
     std::lock_guard<std::mutex> guard(gate);
     try {
         const auto dir=utf(env,root), schema=utf(env,id);
-        activate(dir,schema,false,true);
+        activate(dir,schema,false,true,!private_input && utf(env,initial).find("@trusted_lua ")==0);
         if (live_owner!=owner) {
             // A different input field must not inherit commit history, transient
             // options or context-sensitive learning from the previous editor.
@@ -138,7 +142,7 @@ Java_cn_fuxi_input_fuxi_NativeRime_step(JNIEnv* env,jobject,jstring root,jstring
             std::istringstream options(utf(env,initial));
             std::string option;
             while (options >> option) {
-                if (option.size()<2 || option.size()>90 || option[1]=='_' || option.substr(1)=="incognito") continue;
+                if (option=="@trusted_lua" || option.size()<2 || option.size()>90 || option[1]=='_' || option.substr(1)=="incognito") continue;
                 api->set_option(session,option.c_str()+1,option[0]=='+');
             }
             live_owner=owner;

@@ -11,6 +11,21 @@ import android.widget.*
 internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val interactive:Boolean=false, private val wheelPreview:Boolean=false, guideDemo:Boolean=false) : LinearLayout(context) {
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+    private val invert=p.flag("inverse_keys",false) && android.os.Build.VERSION.SDK_INT>=29
+    private fun pane(key:String,index:Int,radius:Int):GradientDrawable{
+        val color=p.color(index)
+        return GradientDrawable().apply {
+            cornerRadius=dp(radius).toFloat()
+            if(!p.flag(key,false))setColor(color) else {
+                val a=p.number("glass",36).coerceIn(15,85)*255/100
+                fun tint(c:Int)=androidx.core.graphics.ColorUtils.setAlphaComponent(c,a)
+                orientation=GradientDrawable.Orientation.TOP_BOTTOM
+                colors=intArrayOf(tint(androidx.core.graphics.ColorUtils.blendARGB(color,-1,.32f)),
+                    tint(color),tint(androidx.core.graphics.ColorUtils.blendARGB(color,p.color(4),.12f)))
+                setStroke(maxOf(1,dp(1)),0x50ffffff)
+            }
+        }
+    }
     private fun bg(index:Int)=GradientDrawable().apply {
         setColor(p.color(index))
         cornerRadius=dp(p.number("radius",9)).toFloat()
@@ -66,14 +81,20 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     val browsing get()=lower.scrollX>0
     val hasSnapshot get()=previousPage>=0
 
-    private fun label(value:String,size:Int,ink:Int,font:String="menu_font")=TextView(context).apply {
+    private fun label(value:String,size:Int,ink:Int,font:String="menu_font")=object:TextView(context){
+        override fun onDraw(canvas:android.graphics.Canvas){
+            if(!invert || android.os.Build.VERSION.SDK_INT<29){super.onDraw(canvas);return}
+            paint.blendMode=android.graphics.BlendMode.DIFFERENCE
+            try{super.onDraw(canvas)}finally{paint.blendMode=android.graphics.BlendMode.SRC_OVER}
+        }
+    }.apply {
         text=value
         textSize=size.toFloat()
         typeface=p.font(font)
         gravity=Gravity.CENTER
         setSingleLine()
         includeFontPadding=false
-        setTextColor(p.color(ink))
+        setTextColor(if(invert) -1 else p.color(ink))
     }
     // Reserve the chosen height across raw, converted and idle states.
     private fun lineHeight(size:Int,font:String):Int {
@@ -90,41 +111,29 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val menuHeight=maxOf(dp(if(single) 40 else 36),lineHeight(menuSize,"menu_font")+
         (if(hints || reverseEnabled) lineHeight(10,"code_font") else 0)+extra)
     val reservedHeight=menuHeight+if(single || interactive) 0 else sentenceHeight
-    private val sentence=if(interactive && !single) PopupWindow(upper,-2,sentenceHeight,false).apply {
-        upper.background=GradientDrawable().apply {
-            setColor(p.color(0))
-            cornerRadius=dp(12).toFloat()
+    private val spellings=WordStrip(context)
+    private val bubbleHeight=lineHeight(codeSize,"code_font")+dp(2)
+    private fun surface(strip:WordStrip,h:Int):PopupWindow{
+        strip.apply {
+            val inset=dp(if(strip===spellings)2 else 5)
+            background=if(strip===spellings)pane("glass_code",0,4) else pane("glass_sentence",0,10)
+            setPadding(inset,0,inset,0)
+            clipToOutline=true
         }
-        upper.clipToOutline=true
-        upper.setPadding(dp(5),0,dp(5),0)
-        isClippingEnabled=false
-        inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
-        elevation=dp(5).toFloat()
-        animationStyle=0
-    } else null
-
-    private val spellings=WordStrip(context).apply {
-        background=GradientDrawable().apply {
-            setColor(p.color(0))
-            setStroke(dp(1),p.color(3))
-            cornerRadius=dp(12).toFloat()
+        return PopupWindow(strip,-2,h,false).apply {
+            isClippingEnabled=false
+            inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
+            elevation=dp(3).toFloat()
+            animationStyle=0
         }
-        setPadding(dp(6),0,dp(6),0)
-        clipToOutline=true
     }
-    private val bubbleHeight=maxOf(dp(34),lineHeight(maxOf(16,codeSize),"code_font")+dp(8))
-    private val bubble=if(interactive && floating) PopupWindow(spellings,-2,bubbleHeight,false).apply {
-        isClippingEnabled=false
-        isTouchable=true
-        elevation=dp(5).toFloat()
-        inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
-        animationStyle=0
-    } else null
+    private val sentence=if(interactive && !single)surface(upper,sentenceHeight) else null
+    private val bubble=if(interactive && floating)surface(spellings,bubbleHeight) else null
 
     fun flightTarget():android.graphics.PointF? {
         if(!isShown || !hasSnapshot) return null
         val strip=when {
-            floating && bubble?.isShowing==true -> spellings
+            floating && !exclusive && bubble?.isShowing==true -> spellings
             codes || previousTail.isNotEmpty() && !single -> upper
             else -> lower
         }
@@ -163,34 +172,26 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
         super.onLayout(changed,l,t,r,b)
         if(!isShown || !isAttachedToWindow || !hasSnapshot || width<=0) return
-        var above=0
-        sentence?.let { win ->
-            if(upper.line.childCount==0)win.dismiss() else {
-                upper.line.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.makeMeasureSpec(sentenceHeight,MeasureSpec.EXACTLY))
-                val span=minOf(width,upper.line.measuredWidth+dp(12))
-                above=sentenceHeight+dp(4)
-                val left=(width-span)/2
-                if(win.isShowing)win.update(this,left,-height-above,span,sentenceHeight)
-                else {
-                    win.width=span
-                    try { win.showAsDropDown(this,left,-height-above,Gravity.START) }
-                    catch(_:android.view.WindowManager.BadTokenException){win.dismiss()}
-                }
+        fun position(win:PopupWindow?,strip:WordStrip,h:Int,offset:Int):Int {
+            if(win==null)return 0
+            if(strip.line.childCount==0 || (exclusive && strip===spellings)){
+                win.dismiss()
+                return 0
             }
+            strip.line.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY))
+            val span=minOf(width,strip.line.measuredWidth+strip.paddingLeft+strip.paddingRight)
+            val x=0
+            val y=-height-offset-h-dp(2)
+            if(win.isShowing)win.update(this,x,y,span,h)
+            else {
+                win.width=span
+                try { win.showAsDropDown(this,x,y,Gravity.START) }
+                catch(_:android.view.WindowManager.BadTokenException){win.dismiss()}
+            }
+            return h+dp(2)
         }
-        val window=bubble ?: return
-        if(exclusive){window.dismiss();return}
-        spellings.line.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.makeMeasureSpec(bubbleHeight,MeasureSpec.EXACTLY))
-        val w=minOf(width,spellings.line.measuredWidth+dp(14))
-        val x=(width-w)/2
-        val y=-height-above-bubbleHeight-dp(4)
-        if(window.isShowing) {
-            window.update(this,x,y,w,bubbleHeight)
-        } else {
-            window.width=w
-            try { window.showAsDropDown(this,x,y,Gravity.START) }
-            catch(_:android.view.WindowManager.BadTokenException) { window.dismiss() }
-        }
+        val above=position(sentence,upper,sentenceHeight,0)
+        position(bubble,spellings,bubbleHeight,above)
     }
 
     private fun showSpelling(parts:List<Segment>,tail:String,at:Int,fixedCount:Int,
@@ -202,16 +203,16 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         parts.forEachIndexed { index,word ->
             offset+=word.code.length
             val mark=if(offset in boundaries) "│" else ""
-            val item=label(word.code+mark,maxOf(16,codeSize),4,"code_font").apply {
-                setTextColor(if(index==at) p.color(4) else p.color(2))
-                setPadding(dp(4),0,dp(4),0)
+            val item=label(word.code+mark,codeSize,4,"code_font").apply {
+                setTextColor(if(invert) -1 else if(index==at) p.color(4) else p.color(2))
+                setPadding(dp(1),0,dp(1),0)
                 paint.isUnderlineText=index<fixedCount
                 spelling(index,edit)
             }
             line.addView(item,LayoutParams(-2,-1))
         }
-        if(tail.isNotEmpty()) line.addView(label(tail,maxOf(16,codeSize),4,"code_font").apply {
-            setTextColor(p.color(4))
+        if(tail.isNotEmpty()) line.addView(label(tail,codeSize,4,"code_font").apply {
+            setTextColor(if(invert) -1 else p.color(4))
         },LayoutParams(-2,-1))
         val end=at==parts.lastIndex
         spellings.reveal(if(end) line.childCount-1 else at,end)
@@ -224,17 +225,21 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             val frame=nativeFrame
             if(frame!=null && (if(next) !frame.last else frame.page>0)) onNativePage(next)
         }
-        if(!interactive && floating) addView(spellings,LayoutParams(-2,bubbleHeight).apply {
-            gravity=Gravity.CENTER_HORIZONTAL
-            bottomMargin=dp(5)
-        })
+        if(!interactive && floating){
+            spellings.background=pane("glass_code",0,4)
+            spellings.setPadding(dp(2),0,dp(2),0)
+            addView(spellings,LayoutParams(-2,bubbleHeight).apply {
+                gravity=Gravity.START
+                bottomMargin=dp(2)
+            })
+        }
         if(!single && !interactive) addView(LinearLayout(context).apply {
-            background=bg(0)
+            background=pane("glass_sentence",0,10)
             addView(upper,LayoutParams(0,-1,1f))
             addView(close,LayoutParams(dp(38),-1))
         },LayoutParams(-1,sentenceHeight))
         addView(LinearLayout(context).apply {
-            background=bg(1)
+            background=pane("glass_menu",1,p.number("radius",9))
             addView(lower,LayoutParams(0,-1,1f))
             if(single || interactive) addView(close,LayoutParams(dp(32),-1))
         },LayoutParams(-1,menuHeight))
@@ -407,10 +412,10 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                     else -> 6
                 }
                 val block=cell().apply {
-                    if(i==at) background=bg(3)
+                    setPadding(pad+dp(1),topInset,pad+dp(1),bottomInset)
                     if(!exclusive && codes && word.scheme!="raw") addView(label(word.code,codeSize,4,"code_font"))
                     val boundary=parts.take(i+1).sumOf { it.code.length } in boundaries
-                    addView(label(word.text+if(boundary) "│" else "",textSize,tint,"text_font").apply {
+                    addView(label(word.text+if(boundary) "│" else "",textSize,if(i==at)4 else tint,"text_font").apply {
                         paint.isUnderlineText=i<fixed.size
                     })
                     spelling(i,edit)
@@ -448,7 +453,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             visible.forEachIndexed { i,word ->
                 cells.addView(cell().apply {
                     minimumWidth=dp(36)
-                    if(i==selected) background=bg(3)
+                    if(i==selected) background=pane("glass_menu",3,p.number("radius",9))
                     val mark=if(result?.alternatives?.contains(word)==true) "≈ " else when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
                     val reverse=reverseEnabled && (!p.flag("reverse_upper",false) || exclusive) && i==selected
                     if(hints && !exclusive || reverse) {

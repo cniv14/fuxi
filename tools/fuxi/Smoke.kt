@@ -6,10 +6,12 @@ import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
 private fun backgrounds() {
-    val orbit=ThreeBody()
-    val initial=orbit.xy.clone()
-    repeat(3036) { orbit.step() }
-    check(initial.indices.all { abs(initial[it]-orbit.xy[it])<.003 })
+    val water=WaterVolume()
+    water.impulse(0,0)
+    repeat(40){water.step()}
+    check(abs(water.sample(10,6))>0f)
+    repeat(170){water.step()}
+    check(water.left==0 && water.sample(0,0)==0f)
     fun texture(format:Int,data:ByteArray,packed:Boolean=false):ByteArray {
         val b=java.nio.ByteBuffer.allocate(256).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         b.put("TEXV0005\u0000TEXI0001\u0000".toByteArray())

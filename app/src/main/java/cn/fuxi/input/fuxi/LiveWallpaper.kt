@@ -17,7 +17,6 @@ internal class LiveWallpaper private constructor(
     private var images=emptyList<Bitmap>()
     private var loading:Job?=null
     companion object {
-        val styles=linkedMapOf("orbit3" to "三体 · 八字轨道")
         private fun picture(file:File,limit:Int):Bitmap? {
             val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
             BitmapFactory.decodeFile(file.path,opts)
@@ -28,7 +27,7 @@ internal class LiveWallpaper private constructor(
             val root=File(host.context.filesDir,"backgrounds")
             val mode=id.substringBefore(':')
             val name=id.substringAfter(':')
-            if(id in styles || id in SolidMesh.choices) return LiveWallpaper(host,skin,mode,null)
+            if(id in SolidMesh.choices) return LiveWallpaper(host,skin,mode,null)
             if(!name.matches(Regex("[a-f0-9]{32}")) || mode !in listOf("pano","scene")) return null
             return LiveWallpaper(host,skin,mode) {
                 if(mode=="pano") listOfNotNull(picture(File(root,"$name.jpg"),3001))
@@ -56,10 +55,6 @@ internal class LiveWallpaper private constructor(
     private var last=0L
     private val interval=1000L/FuxiPrefs(host.context).number("scene_rate",30).coerceIn(12,48)
     private val frame=Runnable { invalidateSelf() }
-    private val world=ThreeBody()
-    private var steps=0.0
-    private val trail=Array(110) { DoubleArray(6) }
-    private var ticks=0
     private val d=host.resources.displayMetrics.density
     init {
         host.addOnAttachStateChangeListener(this)
@@ -75,7 +70,7 @@ internal class LiveWallpaper private constructor(
                 invalidateSelf()
             }
         }
-        if(mode=="pano" && gyro!=null) sensor?.registerListener(this,gyro,SensorManager.SENSOR_DELAY_GAME)
+        if(mode=="pano" && gyro!=null && FuxiPrefs(host.context).flag("pano_gyro",false)) sensor?.registerListener(this,gyro,SensorManager.SENSOR_DELAY_GAME)
         last=0; stamp=0; invalidateSelf()
     }
     override fun setVisible(visible:Boolean,restart:Boolean):Boolean {
@@ -109,7 +104,7 @@ internal class LiveWallpaper private constructor(
         invalidateSelf()
     }
     fun touch(e:MotionEvent) {
-        if(mesh!=null)return
+        if(mesh!=null || mode=="pano")return
         if(e.actionMasked==MotionEvent.ACTION_UP || e.actionMasked==MotionEvent.ACTION_CANCEL) {
             tx=0f; ty=0f
         } else {
@@ -147,16 +142,11 @@ internal class LiveWallpaper private constructor(
             canvas.translate(w*.5f,h*.5f)
             val size=min(w,h)
             elapsed+=dt
-            if(mesh!=null)solid(canvas,size,mesh) else orbit(canvas,size,dt)
+            if(mesh!=null)solid(canvas,size,mesh)
             canvas.restore()
         }
         if(host.isAttachedToWindow && (images.isEmpty() || abs(tx-dx)+abs(ty-dy)>.003f))
             scheduleSelf(frame,now+interval)
-    }
-    private fun dot(c:Canvas,x:Float,y:Float,r:Float,color:Int) {
-        paint.color=skin.alpha(color,35); c.drawCircle(x,y,r*2.6f,paint)
-        paint.color=color; c.drawCircle(x,y,r,paint)
-        paint.color=0xbaffffff.toInt(); c.drawCircle(x-r*.23f,y-r*.25f,r*.32f,paint)
     }
     private fun solid(canvas:Canvas,size:Float,shape:SolidMesh){
         shape.project(elapsed,size)
@@ -175,23 +165,6 @@ internal class LiveWallpaper private constructor(
             paint.color=Color.WHITE
             for(a in points)canvas.drawCircle(a[0],a[1],d*(1+5*a[2]/h),paint)
             canvas.restore()
-        }
-    }
-    private fun orbit(c:Canvas,size:Float,dt:Double) {
-        steps+=dt*480
-        while(steps>=1) { world.step(); steps-- }
-        world.xy.copyInto(trail[ticks%trail.size]); ticks++
-        c.rotate(-19+dx*34)
-        val r=size*(.40f+dy*.05f)
-        for(i in 0..2) {
-            val color=skin.colors[i*2+1]
-            val j=i*2
-            for(t in 1..min(ticks,trail.size)) {
-                val p=trail[(ticks-t)%trail.size]
-                paint.color=skin.alpha(color,180-t*150/trail.size)
-                c.drawCircle(p[j].toFloat()*r,p[j+1].toFloat()*r,d*(2.5f-t*2f/trail.size),paint)
-            }
-            dot(c,world.xy[j].toFloat()*r,world.xy[j+1].toFloat()*r,7*d,color)
         }
     }
     override fun setAlpha(alpha:Int) {}

@@ -106,6 +106,24 @@ internal object FuxiEngine {
         return merged.copy(sentence=order.first(),words=(order.map { it.first() }+merged.words).distinctBy { it.text to it.code })
     }
 
+    fun rankCorrections(prefix:List<Segment>,base:Choices,fixes:List<Segment>,gpu:Boolean):List<Segment>{
+        val model=student ?: return fixes
+        val pool=fixes.take(24)
+        if(pool.size<2)return fixes
+        val paths=listOf(prefix+base.sentence)+pool.map { prefix+it }
+        val scores=model.score(paths.mapIndexed { i,path -> path.scoreInput(i) },gpu)
+        return pool.indices.sortedByDescending { scores[it+1] }.map {pool[it]}+fixes.drop(pool.size)
+    }
+    fun personalize(code:String,base:Choices,priority:Priorities):Choices{
+        val rank=student?.personal ?: return base
+        val ordered=priority.order(rank.order(code,base.words))
+        val best=ordered.firstOrNull() ?: return base
+        // A correction still requires an explicit tap. Never silently change the typed code.
+        val replace=base.sentence.size==1 && best.code==code && best !in base.alternatives &&
+            best.scheme !in listOf("path","whole","raw")
+        return base.copy(words=ordered,sentence=if(replace)listOf(best) else base.sentence)
+    }
+
     fun focusWords(parts:List<Segment>,at:Int,candidates:List<Segment>,enabled:Boolean,gpu:Boolean,keys:List<String> = emptyList()):List<Segment> {
         val word=parts.getOrNull(at) ?: return emptyList()
         val words=(listOf(word)+candidates).filter { it.scheme!="raw" && it.code.isNotEmpty() &&

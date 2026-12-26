@@ -1,0 +1,147 @@
+<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; img-src data:; style-src 'unsafe-inline'; connect-src 'none'">
+<style>
+body{background:#10191f;color:#ecf6f4;font:15px sans-serif;margin:0;padding:16px}
+canvas{width:100%;border-radius:12px;touch-action:none;background:#091014}
+h2{font-size:21px}p{color:#acc5c9;line-height:1.5}input{width:100%;accent-color:#47d8bd}
+button{border:0;border-radius:12px;padding:12px;margin:3px 2px;color:#e6fffb;background:#23424a;font-size:14px}
+#play{background:#137666}
+</style>
+<h2>壁纸取景</h2>
+<canvas id="canvas" width="960" height="768"></canvas>
+<p id="state">正在准备预览…</p>
+<input type="range" min="100" max="360" value="110" id="zoom">
+<p>拖动画面取景，滑动上方滑块缩放。仅运行可信作品。选择实时背景后，键盘显示期间会持续运行脚本。</p>
+<button id="play">运行脚本和模型</button><button id="pause">暂停</button><button id="reset">复位</button>
+<script>
+const el=id=>document.getElementById(id),c=el('canvas'),ctx=c.getContext('2d'),sky=new Image(),statusText=el('state')
+let scene,worker,frame=[],paused=false,x=0,y=0,stamp=0,ready=false
+const layer=document.createElement('canvas');layer.width=c.width;layer.height=c.height
+const gl=layer.getContext('webgl',{alpha:true,antialias:true,preserveDrawingBuffer:true})
+function shader(type,src){
+ const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s)
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s))
+ return s
+}
+function build(){
+ if(!gl)throw Error('设备未提供 WebGL')
+ const p=gl.createProgram()
+ gl.attachShader(p,shader(gl.VERTEX_SHADER,'attribute vec3 v,n;varying float light;uniform vec3 center,scale;uniform float a;void main(){mat3 r=mat3(cos(a),0.,sin(a),0.,1.,0.,-sin(a),0.,cos(a));light=.4+.6*max(0.,dot(normalize(r*n),normalize(vec3(-.6,.6,1.))));gl_Position=vec4(center+scale*(r*v),1.);}'))
+ gl.attachShader(p,shader(gl.FRAGMENT_SHADER,'precision mediump float;varying float light;uniform vec3 color;void main(){gl_FragColor=vec4(color*light,1.);}'))
+ gl.linkProgram(p);gl.useProgram(p);gl.enable(gl.DEPTH_TEST)
+ const loc=k=>gl.getAttribLocation(p,k),uniform=k=>gl.getUniformLocation(p,k)
+ const v=loc('v'),n=loc('n'),center=uniform('center'),scale=uniform('scale'),angle=uniform('a'),color=uniform('color')
+ gl.enableVertexAttribArray(v);gl.enableVertexAttribArray(n)
+ function buffer(type,data){
+  const buf=gl.createBuffer();gl.bindBuffer(type,buf)
+  gl.bufferData(type,Uint8Array.from(atob(data),ch=>ch.charCodeAt(0)),gl.STATIC_DRAW);return buf
+ }
+ return scene.models.map((m,i)=>{
+  const vertices=buffer(gl.ARRAY_BUFFER,m.vertices),indices=buffer(gl.ELEMENT_ARRAY_BUFFER,m.indices)
+  const count=atob(m.indices).length/2
+  return (px,py,z,r,a)=>{
+   gl.bindBuffer(gl.ARRAY_BUFFER,vertices);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices)
+   gl.vertexAttribPointer(v,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(n,3,gl.FLOAT,false,24,12)
+   gl.uniform3f(center,px/480-1,1-py/384,-Math.tanh(z*.1)*.8)
+   gl.uniform3f(scale,r/480,r/384,-.025);gl.uniform1f(angle,a)
+   gl.uniform3fv(color,[[1,.78,.43],[.75,.9,1],[1,.48,.26],[.25,.69,1]][i%4])
+   gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0)
+  }
+ })
+}
+function sandbox(){
+ const shared={},engine={runtime:0,frametime:1/30,screenResolution:{x:960,y:768}},input={cursorScreenPosition:{x:480,y:384}}
+ const thisScene={createLayer:o=>({...o,origin:new Vec3(),scale:new Vec3(1)})}
+ class Vec3{constructor(x=0,y=x,z=x){this.x=x;this.y=y;this.z=z}}
+ function createScriptProperties(){
+  const props={},api={finish:()=>props}
+  for(const k of ['Slider','Checkbox','Color','Combo','Text','TextInput'])api['add'+k]=p=>{props[p.name]=p.value;return api}
+  return api
+ }
+ let errors=0
+ function compile(source,initial){
+  if(!source)return ()=>initial
+  try{
+   const fn=new Function('engine','shared','input','thisScene','Vec3','createScriptProperties',source.replace(/\bexport\s+(?=(function|let|var|const)\s)/g,'')+'\n;return [typeof init==="function"?init:null,typeof update==="function"?update:null]')(engine,shared,input,thisScene,Vec3,createScriptProperties)
+   if(fn[0])fn[0](initial)
+   return ()=>{try{return fn[1]?fn[1](initial)||initial:initial}catch(e){errors++;return initial}}
+  }catch(e){errors++;return ()=>initial}
+ }
+ function vector(obj,def){
+  let v=String(obj && obj.value || obj || def).trim().split(/\s+/).map(Number)
+  return compile(obj && obj.script,new Vec3(...v))
+ }
+ let models=[],drivers=[]
+ onmessage=e=>{
+  if(e.data.models){
+   drivers=e.data.scripts.map(js=>compile(js,true))
+   models=e.data.models.map(m=>[vector(m.origin,'0'),vector(m.scale,'1'),vector(m.angles,'0')])
+  }else{
+   engine.frametime=e.data.dt;engine.runtime+=engine.frametime
+   for(const tick of drivers)tick()
+   postMessage({items:models.map(([pos,sc,rot])=>{const a=pos(),b=sc(),r=rot();return [+a.x,+a.y,+a.z,+b.x,+r.y]}),errors})
+  }
+ }
+}
+let draws=[],pending=false,frames=0
+function start(){
+ if(worker)worker.terminate()
+ try{if(!draws.length)draws=build()}catch(e){statusText.textContent=e.message;return}
+ const url=URL.createObjectURL(new Blob(['('+sandbox.toString()+')()'],{type:'text/javascript'}))
+ worker=new Worker(url);URL.revokeObjectURL(url)
+ worker.onmessage=e=>{
+  pending=false
+  if(!e.data||!Array.isArray(e.data.items))return
+  frame=e.data.items.slice(0,draws.length).filter(a=>Array.isArray(a)&&a.length===5&&a.every(Number.isFinite))
+  statusText.textContent='模型 '+frame.length+' / '+draws.length+'　·　'+(++frames)+' 帧'+(e.data.errors?'　·　部分脚本不兼容':'')
+  render()
+ }
+ worker.onerror=()=>{statusText.textContent='脚本不兼容，可截取背景'}
+ worker.postMessage(scene);paused=false;pending=false;el('pause').textContent='暂停'
+}
+function render(){
+ if(!ready)return
+ const k=+el('zoom').value/100,h=768*k,w=h*2
+ const left=((480-w/2+x)%w+w)%w-w,top=Math.min(0,Math.max(768-h,384-h/2+y))
+ for(let i=left;i<960;i+=w)ctx.drawImage(sky,i,top,w,h)
+ if(!frame.length)return
+ gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+ frame.forEach(([u,v,z,s,a],i)=>{
+  const d=k*206/(1+Math.min(5,Math.abs(z)*.025)),px=480+x+d*u,py=384+y-d*v,r=Math.min(220,Math.max(5,Math.abs(s)*d*1.65))
+  if(!Number.isFinite(px+py))return
+  if(i<3){
+   const halo=ctx.createRadialGradient(px,py,0,px,py,5*r)
+   halo.addColorStop(0,'#ffeecadb');halo.addColorStop(1,'#ffba4300');ctx.fillStyle=halo;ctx.fillRect(px-5*r,py-5*r,r*10,r*10)
+  }
+  draws[i](px,py,z,r,a)
+ })
+ ctx.drawImage(layer,0,0)
+}
+function loop(t){
+ if(worker&&!paused&&!pending&&t-stamp>=33){
+  pending=true;worker.postMessage({dt:Math.min(.065,(t-stamp)/1000)});stamp=t
+ }
+ requestAnimationFrame(loop)
+}
+function loadScene(data){
+ scene=data
+ sky.onload=()=>{ready=true;render();statusText.textContent='可预览 '+scene.models.length+' 个模型　·　脚本默认关闭'}
+ sky.src='data:image/jpeg;base64,'+scene.sky;delete scene.sky
+}
+let point
+c.onpointerdown=e=>{point=e;c.setPointerCapture(e.pointerId)}
+c.onpointerup=c.onpointercancel=()=>point=null
+c.onpointermove=e=>{if(point){x+=(e.clientX-point.clientX)*960/c.clientWidth;y+=(e.clientY-point.clientY)*768/c.clientHeight;point=e;render()}}
+el('zoom').oninput=render
+el('play').onclick=start
+el('pause').onclick=()=>{paused=!paused;el('pause').textContent=paused?'继续':'暂停'}
+el('reset').onclick=()=>{x=y=0;el('zoom').value=110;render()}
+function live(data,view){
+ document.body.style='margin:0;padding:0;background:black'
+ for(const node of document.querySelectorAll('h2,p,input,button'))node.style.display='none'
+ c.style='display:block;width:100vw;height:100vh;object-fit:cover;border-radius:0'
+ x=view[0];y=view[1];el('zoom').value=view[2]
+ loadScene(data);start()
+}
+requestAnimationFrame(loop)
+</script>

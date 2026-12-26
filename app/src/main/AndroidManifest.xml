@@ -3,10 +3,10 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="cn.fuxi.voice.TRANSCRIBE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-    <queries><package android:name="cn.fuxi.voice"/></queries>
+    <uses-permission android:name="cn.fuxi.mpkg.RENDER"/>
+    <queries><package android:name="cn.fuxi.voice"/><package android:name="cn.fuxi.mpkg"/></queries>
     <application android:label="@string/fuxi_name" android:icon="@mipmap/fuxi_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Fuxi">
-        <service android:name=".input.fuxi.PetRenderer" android:process=":pet" android:isolatedProcess="true" android:exported="false"/>
         <activity android:name=".input.fuxi.KeyboardEditor" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".ControlCenter" android:exported="true" android:launchMode="singleTop">
             <intent-filter>

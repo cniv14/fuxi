@@ -217,6 +217,17 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         popup.dismiss()
         if(accept && result>=0 && result!=toneIndex) choose(result)
     }
+    private val inverse=prefs.flag("inverse_keys",false)
+    private fun inkText(canvas:Canvas,text:String,x:Float,y:Float,brush:Paint){
+        if(inverse && android.os.Build.VERSION.SDK_INT>=29){
+            val previous=brush.color
+            brush.color=Color.WHITE
+            brush.blendMode=BlendMode.DIFFERENCE
+            canvas.drawText(text,x,y,brush)
+            brush.blendMode=BlendMode.SRC_OVER
+            brush.color=previous
+        }else canvas.drawText(text,x,y,brush)
+    }
     override fun onDraw(canvas:Canvas) {
         val r=fan.radius
         canvas.translate(originX,originY)
@@ -225,7 +236,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         val face=prefs.number("wheel_bg",skin.mix(skin.surface,skin.accent,.075f))
         val selectedBg=prefs.number("wheel_highlight",skin.primary)
         val normalInk=prefs.number("wheel_fg",skin.ink)
-        val glass=prefs.flag("liquid",false)
+        val glass=prefs.flag("glass_wheel",prefs.flag("liquid",false))
         val opacity=if(glass)prefs.number("glass",36).coerceIn(15,85)*255/100 else prefs.number("wheel_alpha",96).coerceIn(40,100)*255/100
         val spacing=prefs.number("wheel_gap",1).coerceIn(0,8)
         val line=prefs.number("wheel_line",1).coerceIn(0,4)
@@ -277,7 +288,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             val limit=min((s.outer-s.inner)*r*.94f,offset*s.width*.014f)
             val span=paint.measureText(title)
             if(span>limit) paint.textSize*=limit/span
-            canvas.drawText(title,cos(a).toFloat()*offset,sin(a).toFloat()*offset-(paint.ascent()+paint.descent())/2,paint)
+            inkText(canvas,title,cos(a).toFloat()*offset,sin(a).toFloat()*offset-(paint.ascent()+paint.descent())/2,paint)
         }
         if(numbers.isEmpty()) {
             for((i,s) in fan.slices.withIndex()) slice(s,labels[i],active==i)
@@ -290,7 +301,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
                     paint.color=skin.colors[i]
                     paint.textSize=r*.165f
                     val angle=Math.toRadians((s.angle-90).toDouble())
-                    canvas.drawText(numbers[i].first(),cos(angle).toFloat()*r*.76f,
+                    inkText(canvas,numbers[i].first(),cos(angle).toFloat()*r*.76f,
                         sin(angle).toFloat()*r*.76f-(paint.ascent()+paint.descent())/2,paint)
                 }
             }
@@ -315,7 +326,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
             val length=paint.measureText(line)
             if(length>half*1.9f) paint.textSize*=half*1.9f/length
             val y=cy+(index-(lines.size-1)*.5f)*r*.155f
-            canvas.drawText(line,cx,y-(paint.ascent()+paint.descent())/2,paint)
+            inkText(canvas,line,cx,y-(paint.ascent()+paint.descent())/2,paint)
         }
     }
 }

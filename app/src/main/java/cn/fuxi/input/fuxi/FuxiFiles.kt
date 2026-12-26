@@ -67,6 +67,28 @@ internal class FuxiFiles(private val context: Context) {
             bytes(R.raw.fuxi_english),root.path,bytes(R.raw.extra_pinyin),bytes(R.raw.extra_natural))
     }
 
+    private val trust get()=context.getSharedPreferences("local_lua_trust",Context.MODE_PRIVATE)
+    private fun scriptDigest(mode:Mode):String?{
+        val root=mode.root ?: return null
+        val digest=java.security.MessageDigest.getInstance("SHA-256")
+        val files=root.walkTopDown().filter { it.isFile && it.extension=="lua" }.sortedBy { it.path }.toList()
+        if(files.isEmpty())return null
+        val buf=ByteArray(32768)
+        for(file in files){
+            digest.update((file.relativeTo(root).path+"\u0000"+file.length()+"\u0000").encodeToByteArray())
+            file.inputStream().use { input->
+                while(true){val n=input.read(buf);if(n<0)break;digest.update(buf,0,n)}
+            }
+        }
+        return android.util.Base64.encodeToString(digest.digest(),android.util.Base64.NO_WRAP)
+    }
+    fun allowLua(mode:Mode,allow:Boolean){
+        val token=if(allow)requireNotNull(scriptDigest(mode)){"方案中没有 Lua 脚本"} else null
+        trust.edit().putString(mode.key,token).apply()
+    }
+    fun luaEnabled(mode:Mode)=trust.contains(mode.key)
+    fun trustedLua(mode:Mode)=luaEnabled(mode) && scriptDigest(mode)?.let { it==trust.getString(mode.key,null) }==true
+
     fun native(mode:Mode):Pair<File,String> {
         if(mode.root!=null) return mode.root to mode.id
         val scheme=requireNotNull(mode.scheme)

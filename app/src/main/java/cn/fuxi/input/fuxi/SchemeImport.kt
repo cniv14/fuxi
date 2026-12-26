@@ -107,6 +107,8 @@ internal class SchemeImport(private val sources:List<File>) {
         include("default.yaml",true)
         include("default.custom.yaml",true)
         selected.forEach { include("$it.schema.yaml") }
+        // Never borrow executable code from an unrelated installed scheme.
+        for(path in indexes.first().keys)if(path=="rime.lua" || path.startsWith("lua/") && path.endsWith(".lua"))include(path)
         return ImportPlan(files,deployed.toList(),missing)
     }
 

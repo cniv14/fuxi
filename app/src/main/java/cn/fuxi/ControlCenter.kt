@@ -57,7 +57,8 @@ class ControlCenter : ComponentActivity() {
         show()
     }
     private val picker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val kind=action
+        val kind=if(action=="mpkg") { val id=result.data?.getStringExtra("liveId").orEmpty()
+            if(id.matches(Regex("[0-9a-f-]{36}")))"live/$id" else if(result.data?.getBooleanExtra("panorama",false)==true)"wall_pano" else "wall_in" } else action
         action=""
         val uri=result.data?.data.takeIf { result.resultCode==RESULT_OK }
         when {
@@ -67,6 +68,9 @@ class ControlCenter : ComponentActivity() {
             uri!=null && kind=="config_in" -> confirm("用此 ZIP 替换当前设置、方案、词库、模型和常用语？仅导入你信任的伏羲配置包。建议先导出当前配置。") { process(kind,uri) }
             uri!=null && kind=="sync_in" -> confirm("合并自己的同步文件？文件中的忘记操作也会应用到本机。") { process(kind,uri) }
             uri!=null && kind=="skin_in" -> confirm("替换当前外观、布局、按键动作、轮盘和动态资源？仅导入可信皮肤，建议先导出当前皮肤。"){ process(kind,uri) }
+            uri!=null && kind.startsWith("live/") -> work("正在应用实时壁纸…"){
+                SkinPack.load(this,uri,"wall_in",kind.substringAfter('/'))
+            }
             uri!=null -> process(kind,uri)
         }
     }
@@ -282,7 +286,7 @@ class ControlCenter : ComponentActivity() {
             0 -> appearance()
             1 -> {
                 card("键盘设计") {
-                    item("动态皮肤","液态玻璃、Live2D 伙伴、轮盘与皮肤包") { go(0) }
+                    item("动态皮肤","液态玻璃、轮盘与皮肤包") { go(0) }
                     item("布局编辑器","按键、页面、工具栏、背景图与预设") { openEditor() }
                     item("候选栏设置","单双列、字体、间距、键盘高度与手势") { go(13) }
                     item("剪贴板布局","侧栏位置、按钮顺序与卡片样式") { go(15) }
@@ -349,6 +353,13 @@ class ControlCenter : ComponentActivity() {
             fun open(index:Int) {
                 val target=matches.getOrNull(index)?.third ?: return
                 dialog.dismiss()
+                if(target==0)skinTab=when{
+                    terms.any { it.contains("玻璃") || it.contains("反色") }->1
+                    terms.any { it.contains("配色") || it.contains("日夜") }->2
+                    terms.any { it.contains("轮盘") }->3
+                    terms.any { it.contains("皮肤包") }->4
+                    else->0
+                }
                 if(target==13) candidateTab=when {
                     terms.any { it.contains("轮盘") || it.contains("分词") } -> 3
                     terms.any { it.contains("滑") || it.contains("拼字") || it.contains("拖键") || it.contains("手势") || it.contains("振动") || it.contains("纠错") } -> 2
@@ -387,17 +398,21 @@ class ControlCenter : ComponentActivity() {
                 button("切换到伏羲输入法",true) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
             }
         }
-        card("键盘与输入") {
+        card("输入与智能") {
             item("输入方案","方案管理 · 编码反查 · 模型推理") { go(2) }
-            item("自定义键盘","布局编辑器 · 候选栏设置 · 按键手势") { go(1) }
-            item("主题外观","日夜配色 · 背景与渐变") { go(0) }
+            item("本地模型","选择模型 · GPU 加速 · 导入个人模型") { go(14) }
             item("语音与 AI 润色","语音输入 · 润色模型 · 风格学习") { go(18) }
+        }
+        card("键盘与外观") {
+            item("主题外观","壁纸 · 玻璃 · 配色 · 轮盘 · 皮肤包") { go(0) }
+            item("自定义键盘","布局编辑器 · 候选栏 · 按键手势") { go(1) }
             item("剪贴板与常用语","侧栏布局 · 历史上限 ${p.clipLimit} 条") { go(15) }
         }
-        card("本机数据") {
+        card("数据与同步") {
             item("词频与学习",notes[3]) { go(3) }
             item("打字统计",notes[4]) { go(4) }
-            item("数据导出","私有云同步 · 导入导出 · 每日备份 · 日志") { go(5) }
+            item("私有云","词库同步 · 剪贴板与常用语备份") { go(16) }
+            item("数据导出","导入导出 · 每日备份 · 日志") { go(5) }
         }
         card("快速上手") {
             item("使用引导","启用、选方案、试打和手势") { go(8) }
@@ -485,7 +500,7 @@ class ControlCenter : ComponentActivity() {
         })
     }
     private fun process(kind:String,uri:Uri)=work(when(kind) {
-        "skin_in","wall_in","wall_folder","pet_in" -> "正在校验动态资源…"
+        "skin_in","wall_in","wall_folder","wall_pano" -> "正在校验动态资源…"
         "config_in" -> "正在校验并恢复配置…"
         "import" -> "正在识别 ZIP 中的方案…"
         "model" -> "正在验证模型…"
@@ -495,7 +510,7 @@ class ControlCenter : ComponentActivity() {
     },kind!="import") {
         when(kind) {
             "skin_out" -> SkinPack.export(this,uri)
-            "skin_in","wall_in","wall_folder","pet_in" -> SkinPack.load(this,uri,kind)
+            "skin_in","wall_in","wall_folder","wall_pano" -> SkinPack.load(this,uri,kind)
             "config_in","config_out" -> ExternalData(this).config(uri,kind=="config_out")
             "scheme_send","scheme_get" -> PrivateSync(this).scheme(uri,kind=="scheme_send")
             "sync_dir" -> ProfileSync.connect(this,uri)
@@ -528,7 +543,22 @@ class ControlCenter : ComponentActivity() {
                 }
             }
             "model" -> {
-                val bytes=contentResolver.openInputStream(uri)!!.use { Checkpoint.convert(it) }
+                val bytes=contentResolver.openInputStream(uri)!!.buffered().use { input ->
+                    input.mark(4)
+                    val binary=input.read()==70 && input.read()==88
+                    input.reset()
+                    if(!binary)Checkpoint.convert(input) else {
+                        val out=java.io.ByteArrayOutputStream()
+                        val buffer=ByteArray(65536)
+                        while(true){
+                            val count=input.read(buffer)
+                            if(count<0)break
+                            require(out.size()+count<=64*1024*1024)
+                            out.write(buffer,0,count)
+                        }
+                        out.toByteArray()
+                    }
+                }
                 Student(bytes)
                 files.models.mkdirs()
                 val name=files.name(uri).substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_-" }.take(32)
@@ -598,6 +628,7 @@ class ControlCenter : ComponentActivity() {
         menu()
     }
     private var candidateTab=0
+    private var skinTab=0
     private fun appearance() {
         card {
             line(0) {
@@ -751,7 +782,12 @@ class ControlCenter : ComponentActivity() {
                 }
             }
         } else if(page==0) {
-            dynamicSkin()
+            body.line(10) {
+                listOf("壁纸","玻璃","配色","轮盘","皮肤包").forEachIndexed { i,title ->
+                    button(title,skinTab==i){skinTab=i;show(0)}
+                }
+            }
+            if(skinTab!=2){dynamicSkin();return}
             card("日夜切换") {
                 toggle("键盘跟随系统深色模式","auto_dark",true,true)
                 note(if(!p.flag("auto_dark")) "使用常规配色。设置界面仍跟随系统。"
@@ -761,7 +797,6 @@ class ControlCenter : ComponentActivity() {
                 addView(KeySample(this@ControlCenter),LinearLayout.LayoutParams(-1,dp(64)).apply { topMargin=dp(10) })
                 slider("渐变强度（%）",p.themeKey("gradient"),0,100,65)
                 slider("键帽不透明度（%）",p.themeKey("key_opacity"),0,100,89)
-                if(android.os.Build.VERSION.SDK_INT>=29) toggle("键盘文字随背景实时反色","inverse_keys",false,true)
                 line {
                     button("导入配色",true) { pick("theme_in") }
                     button("导出配色") { pick("theme_out","fuxi-theme.json") }
@@ -806,7 +841,16 @@ class ControlCenter : ComponentActivity() {
         }
     }
     private fun dynamicSkin(){
-        card("液态玻璃"){
+        if(skinTab==1)card("分区玻璃"){
+            toggle("键帽","liquid",false,true)
+            toggle("轮盘","glass_wheel",p.flag("liquid",false),true)
+            toggle("候选栏","glass_menu",false,true)
+            toggle("整句浮窗","glass_sentence",false,true)
+            toggle("编码浮窗","glass_code",false,true)
+            slider("玻璃不透明度（%）","glass",15,85,36)
+            if(android.os.Build.VERSION.SDK_INT>=29) toggle("文字按字形下方内容反色","inverse_keys",false,true)
+        }
+        if(skinTab==0)card("键盘壁纸"){
             val scene=SkinPack.mode(p)
             val preview=FrameLayout(this@ControlCenter).apply {
                 background=tile(p.color(0),16)
@@ -818,8 +862,6 @@ class ControlCenter : ComponentActivity() {
                 wall.begin(p,CustomLayout.read(p.string("key_layout")),lifecycleScope)
             }
             addView(preview,LinearLayout.LayoutParams(-1,dp(122)).apply { topMargin=dp(12) })
-            toggle("玻璃键帽","liquid",false,true)
-            if(p.flag("liquid",false))slider("玻璃不透明度（%）","glass",15,85,36)
             line {
                 for((i,title) in SkinPack.scenes)button(title,scene==i){
                     if(i==2){
@@ -827,16 +869,16 @@ class ControlCenter : ComponentActivity() {
                         val selected=options.keys.indexOf(p.string("solid_id","cube4"))
                         AlertDialog.Builder(this@ControlCenter).setTitle("超立方体 · 选择形状")
                             .setSingleChoiceItems(options.values.toTypedArray(),selected){ dialog,index->
-                                p.store.edit().putString("solid_id",options.keys.elementAt(index)).putInt("scene",2).putBoolean("liquid",true).apply()
+                                p.store.edit().putString("solid_id",options.keys.elementAt(index)).putInt("scene",2).apply()
                                 dialog.dismiss();show()
                             }.show()
                     }else{
-                        p.set("scene",i);if(i!=0)p.set("liquid",true);show()
+                        p.set("scene",i);show()
                     }
                 }
             }
-            if(scene==2)note((SolidMesh.choices[p.string("solid_id","cube4")] ?: "四维超立方体")+"    ·    滑动改变视角，点超立方体切换形状")
-            if(scene in 1..3)slider("动画帧率上限","scene_rate",12,48,30)
+            if(scene==2)note((SolidMesh.choices[p.string("solid_id","cube4")] ?: "四维超立方体")+"    ·    自动四维旋转，点超立方体切换形状")
+            if(scene in 1..2)slider("动画帧率上限","scene_rate",12,48,30)
             line {
                 button("导入壁纸"){pick("wall_in")}
                 button("项目文件夹"){
@@ -846,37 +888,35 @@ class ControlCenter : ComponentActivity() {
                 if(SkinPack.asset(this@ControlCenter,p,"wall_file")!=null)
                     button("使用壁纸",scene==4){p.set("scene",4);show()}
             }
+            button("导入 MPKG · 独立插件"){
+                val pkg="cn.fuxi.mpkg"
+                if(packageManager.checkSignatures(packageName,pkg)!=android.content.pm.PackageManager.SIGNATURE_MATCH){
+                    AlertDialog.Builder(this@ControlCenter).setTitle("需要伏羲 MPKG 插件")
+                        .setMessage("请安装同签名的 Fuxi-MPKG 插件，再从这里选择 .mpkg 文件。")
+                        .setPositiveButton("下载插件"){_,_->startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/cniv14/fuxi/releases/tag/v0.2.0-alpha.30-glass")))}
+                        .setNegativeButton("取消",null).show()
+                }else {
+                    action="mpkg"
+                    try { picker.launch(Intent().setClassName(pkg,"$pkg.ImportActivity")) }
+                    catch(_:android.content.ActivityNotFoundException){action="";Toast.makeText(this@ControlCenter,"请更新 MPKG 插件",Toast.LENGTH_SHORT).show()}
+                }
+            }
             if(scene==4){
+                if(p.string("wall_live").isNotEmpty())toggle("运行 MPKG 实时场景","run_live",true,true)
                 toggle("完整显示壁纸，保留留白","wall_fit",false,true)
                 slider("壁纸遮罩（%）","wall_shade",0,80,26)
             }
             val current=CustomLayout.read(p.string("key_layout")).wallpaper
+            if(current.startsWith("pano:"))toggle("陀螺仪控制全景","pano_gyro",false,true)
             if(scene==0&&current.isNotBlank()&&current!="legacy"){
-                val label=when(current.substringBefore(':')){"pano"->"全景图";"scene"->"分层场景";"orbit3"->"三体";else->"布局图片"}
+                val label=when(current.substringBefore(':')){"pano"->"全景图";"scene"->"分层场景";else->"布局图片"}
                 button("移除$label"){
                     p.set("key_layout",CustomLayout.read(p.string("key_layout")).copy(wallpaper="").encode());show()
                 }
             }
             note("可直接导入图片、GIF、动态 WebP、静音循环视频、Wallpaper Engine ZIP 或 scene.pkg。解压后请选择单个项目目录。限 128 MiB，场景取最多 8 层做触摸视差，不执行脚本。")
         }
-        card("Live2D 伙伴"){
-            val has=SkinPack.asset(this@ControlCenter,p,"pet_file")!=null
-            if(has){
-                toggle("趴在键盘上沿","pet_enable",false,true)
-                toggle("沿顶边走动","pet_roam")
-                slider("浮窗最大高度（dp）","pet_height",44,124,56)
-                val groups=org.json.JSONArray(p.string("pet_groups","[]"))
-                val titles=listOf("自动打招呼")+List(groups.length()){groups.getString(it)}
-                item("点按伙伴时的动作",p.string("pet_motion").ifEmpty{titles[0]}){
-                    AlertDialog.Builder(this@ControlCenter).setTitle("选择模型动作组").setItems(titles.toTypedArray()){_,i->
-                        p.set("pet_motion",if(i==0)"" else titles[i]);show()
-                    }.show()
-                }
-            }
-            button(if(has)"更换模型 ZIP" else "导入模型 ZIP",true){pick("pet_in")}
-            note("使用有权使用的模型，ZIP 内保留一个 model3.json、MOC3、PNG 贴图与动作目录。轻点打招呼，闲置时探头。由 PurismCore 独立渲染。")
-        }
-        card("轮盘皮肤"){
+        if(skinTab==3)card("轮盘皮肤"){
             val skin=KeyboardSkin(p)
             for((key,title,default) in listOf(Triple("wheel_bg","扇面",skin.surface),Triple("wheel_fg","文字",skin.ink),Triple("wheel_highlight","选中",skin.primary))){
                 val color=p.number(key,default)
@@ -891,12 +931,12 @@ class ControlCenter : ComponentActivity() {
             slider("扇区间隙","wheel_gap",0,8,1)
             slider("描边粗细","wheel_line",0,4,1)
             line {
-                button("轮盘动作与位置"){go(13)}
+                button("轮盘动作与位置"){candidateTab=3;go(13)}
                 button("恢复配色"){p.store.edit().remove("wheel_bg").remove("wheel_fg").remove("wheel_highlight").apply();show()}
             }
         }
-        card("皮肤包"){
-            note("包含日夜配色、当前布局与自定义按键、图标、轮盘设置和已导入的壁纸及模型。分享前请确认资源许可和按键内容。")
+        if(skinTab==4)card("皮肤包"){
+            note("包含日夜配色、当前布局与自定义按键、图标、轮盘设置和已导入的壁纸。分享前请确认资源许可和按键内容。")
             line {
                 button("导入 ZIP"){pick("skin_in")}
                 button("导出 ZIP",true){pick("skin_out","Fuxi-Skin.zip")}
@@ -1195,6 +1235,17 @@ class ControlCenter : ComponentActivity() {
             })
             note("保留伏羲键盘。编码、分页、选词和学习由单个原生 Rime 方案处理。暂停混输、本地模型、云端候选和伏羲词频排序。关闭后恢复之前的勾选。")
             if(p.pure) {
+                p.chosen(modes).singleOrNull()?.takeIf { it.root!=null }?.let { mode ->
+                    val active=files.luaEnabled(mode)
+                    button(if(active)"取消此方案的 Lua 授权" else "信任此方案并启用 Lua"){
+                        fun updateLua()=work("正在更新 Lua 权限…"){
+                            files.allowLua(mode,!active)
+                            FuxiEngine.release()
+                        }
+                        if(active)updateLua() else confirm("仅信任你检查过的方案。Lua 脚本可读取输入和应用数据，修改脚本后需重新授权。"){updateLua()}
+                    }
+                    note("仅在纯血模式的普通输入框运行。脚本变更后请取消再重新授权。")
+                }
                 toggle("普通标点交给 Rime 方案","native_punct",false)
                 toggle("软键盘可见时接管外接键盘输入","native_hardware",false)
                 note("默认用伏羲中英符号设置。启用后先让方案处理，轮盘固定符号仍直接输入。九宫格需点选具体字母。隐私输入不写入 Rime 用户词典。")
@@ -1202,7 +1253,7 @@ class ControlCenter : ComponentActivity() {
         }
         choose(modes,true)
         card("自定义方案") {
-            note("选择一个可信的 Rime ZIP。先勾选要导入的方案，自动从包内和本机补齐依赖。缺少文件时可继续选择补充 ZIP。支持原生表码和拼音，扩展脚本不会执行。")
+            note("选择一个可信的 Rime ZIP。先勾选要导入的方案，自动从包内和本机补齐依赖。缺少文件时可继续选择补充 ZIP。支持原生表码、拼音、rime.lua 与 lua 目录。脚本默认关闭。")
             button("导入 ZIP",true) { pick("import") }
         }
         modes.filter { it.root!=null }.groupBy { it.root }.values.forEach { group ->
@@ -1673,7 +1724,7 @@ class ControlCenter : ComponentActivity() {
                         delay(1500)
                     }
                 }
-                note("整包配置手动同步 · 含方案、词频、常用语和模型，上限 32 MiB。配置密码只在本机使用，请单独备份。")
+                note("整包加密备份 · 含剪贴板历史、常用语、方案、个人词频和模型，上限 32 MiB。配置密码只在本机使用，请单独备份。")
                 fun transferConfig(upload:Boolean) {
                     val password=EditText(this@ControlCenter).apply {
                         hint="独立配置密码 · 至少 8 位"
@@ -1681,7 +1732,8 @@ class ControlCenter : ComponentActivity() {
                         imeOptions=imeOptions or 0x1000000
                         isSaveEnabled=false
                     }
-                    AlertDialog.Builder(this@ControlCenter).setTitle(if(upload) "加密替换云端配置" else "覆盖本机配置、方案与词库")
+                    AlertDialog.Builder(this@ControlCenter).setTitle(if(upload) "加密备份到私有云" else "恢复云端备份")
+                        .setMessage(if(upload)"上传将替换云端配置，包含剪贴板历史和常用语。请先清理敏感记录。" else "将覆盖本机配置、方案、词频和常用语。若备份包含剪贴板历史，也会覆盖本机历史。")
                         .setView(password).setNegativeButton("取消",null).setPositiveButton("确认") { _,_ ->
                             val secret=password.text.toString()
                             if(secret.length<8) toast("密码至少 8 位")
@@ -1689,7 +1741,7 @@ class ControlCenter : ComponentActivity() {
                         }.show()
                 }
                 line {
-                    button("上传整包配置") { transferConfig(true) }
+                    button("加密备份到云端") { transferConfig(true) }
                     button("下载并恢复") { transferConfig(false) }
                 }
                 button("合并云端词库",true) {
@@ -2097,7 +2149,6 @@ class ControlCenter : ComponentActivity() {
             button((if(expandCloud) "收起" else "展开")+"云端候选 · "+if(p.flag("cloud_on",false)) "已开启" else "已关闭") {
                 expandCloud=!expandCloud;show()
             }
-            put(label("该功能极其难用",14,Color.rgb(230,58,58),true),8)
         }
         if(expandCloud) cloudSettings()
         card("本地推理") {
@@ -2126,8 +2177,8 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
-            note("支持伏羲 Student 与 FuxiLang 四元、五元 NPZ。内置版本来自 20261214-133100-943615。")
-            button("导入 NPZ 模型") { pick("model") }
+            note("支持伏羲 Student 与 FuxiLang 四元、五元 NPZ 和个人排序 BIN。内置版本来自 20261214-133100-943615。")
+            button("导入 BIN 或 NPZ 模型") { pick("model") }
         }
         card("自动释放") {
             slider("收起键盘后等待秒数","release",0,3600,60)

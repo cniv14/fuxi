@@ -90,6 +90,7 @@ internal object BackupArchive {
                 check(size==copied && file.lastModified()==mtime) { "数据正在变化，请稍后重试" }
             }
             for(name in recordsFor(config)) entry(File(stage,name),name)
+            if(config && File(stage,"clipboard").isFile)entry(File(stage,"clipboard"),"clipboard")
             for(name in folders) {
                 val folder=File(files,name)
                 if(!folder.exists()) continue
@@ -105,17 +106,17 @@ internal object BackupArchive {
         require(zip.length()<=LIMIT)
     }
 
-    fun unpack(zip:File,stage:File,config:Boolean=false) {
+    fun unpack(zip:File,stage:File,config:Boolean=false,cloud:Boolean=false) {
         val allowed=recordsFor(config)
         var total=0L
         ZipFile(zip).use { input ->
             require(input.size()<=60000)
             for(entry in input.entries()) {
                 val name=entry.name
-                require(name in allowed || '/' in name && name.substringBefore('/') in folders)
+                require(name in allowed || (cloud && config && name=="clipboard") || '/' in name && name.substringBefore('/') in folders)
                 require(name.split('/').none { it.isEmpty() || it=="." || it==".." } && '\\' !in name)
                 val file=File(stage,name)
-                require(file.canonicalPath.startsWith(stage.canonicalPath+"/") && !file.exists())
+                require(file.canonicalPath.startsWith(stage.canonicalPath+File.separator) && !file.exists())
                 file.parentFile!!.mkdirs()
                 file.outputStream().use { output ->
                     input.getInputStream(entry).use { stream ->
