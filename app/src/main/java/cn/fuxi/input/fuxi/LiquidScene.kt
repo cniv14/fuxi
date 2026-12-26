@@ -161,34 +161,90 @@ internal class SceneArt(context:Context):View(context){
 
 // Surface-only protocol. Never forward input events or editor contents.
 private class PluginSurface(c:Context,val id:String):TextureView(c),TextureView.SurfaceTextureListener,ServiceConnection {
-    private val token=java.util.UUID.randomUUID().toString()
+    private var token=""
     private var bound=false
     private var channel:Messenger?=null
+    private var lastFrame=0L
+    private var retries=0
+    private var crop:Bundle?=null
+    private fun fit(){
+        val data=crop ?: return
+        if(width==0||height==0)return
+        val scale=data.getFloat("zoom",1f).coerceIn(1f,5f)
+        val aspect=1.25f*height/width
+        val sx=scale*max(1f,aspect)
+        val sy=scale*max(1f,1f/aspect)
+        val x=data.getFloat("cx",.5f).coerceIn(.5f/sx,1f-.5f/sx)
+        val y=data.getFloat("cy",.5f).coerceIn(.5f/sy,1f-.5f/sy)
+        setTransform(Matrix().apply{
+            setScale(sx,sy)
+            postTranslate(width*(.5f-x*sx),height*(.5f-y*sy))
+        })
+    }
+    private val reply=Messenger(Handler(Looper.getMainLooper()){msg->
+        if(bound && msg.data.getString("token")==token)when(msg.what){
+            3->{crop=msg.data;fit()}
+            4->{lastFrame=0L}
+        }
+        true
+    })
+    private val watch=object:Runnable{
+        override fun run(){
+            if(!bound || !isAvailable)return
+            if(isShown && windowVisibility==VISIBLE && SystemClock.elapsedRealtime()-lastFrame>5500L && retries<3){
+                retries++
+                startFrames()
+            }
+            postDelayed(this,2000)
+        }
+    }
     init {surfaceTextureListener=this;isOpaque=false}
     override fun onSurfaceTextureAvailable(texture:SurfaceTexture,w:Int,h:Int){
         texture.setDefaultBufferSize(960,768)
+        retries=0
+        bind()
+    }
+    private fun bind(){
+        if(bound || !isAvailable || !isAttachedToWindow)return
         val intent=Intent().setClassName("cn.fuxi.mpkg","cn.fuxi.mpkg.RenderService")
-        bound=runCatching{context.bindService(intent,this,Context.BIND_AUTO_CREATE)}.getOrDefault(false)
+        bound=runCatching{context.bindService(intent,this,Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)}.getOrDefault(false)
     }
     override fun onServiceConnected(name:ComponentName,binder:IBinder){
-        val texture=surfaceTexture ?: return
         if(!bound)return
         channel=Messenger(binder)
+        token=java.util.UUID.randomUUID().toString()
+        startFrames()
+        removeCallbacks(watch)
+        postDelayed(watch,2000)
+    }
+    private fun startFrames(){
+        val texture=surfaceTexture ?: return
+        lastFrame=SystemClock.elapsedRealtime()
         val surface=Surface(texture)
         try{
             channel?.send(Message.obtain(null,1).apply{
+                replyTo=reply
                 data=Bundle().apply{putString("id",id);putString("token",token);putParcelable("surface",surface)}
             })
-        }catch(_:RemoteException){stop()}finally{surface.release()}
+        }catch(_:RemoteException){channel=null}finally{surface.release()}
     }
-    override fun onServiceDisconnected(name:ComponentName){channel=null}
+    override fun onServiceDisconnected(name:ComponentName){channel=null;removeCallbacks(watch)}
+    override fun onBindingDied(name:ComponentName){stop();bind()}
+    override fun onWindowVisibilityChanged(visibility:Int){
+        super.onWindowVisibilityChanged(visibility)
+        if(visibility==VISIBLE && isAvailable){
+            retries=0
+            if(!bound)bind() else if(channel!=null && SystemClock.elapsedRealtime()-lastFrame>1500L)startFrames()
+        }
+    }
     fun stop(){
+        removeCallbacks(watch)
         runCatching { channel?.send(Message.obtain(null,2).apply{data=Bundle().apply{putString("token",token)}}) }
         channel=null
         if(bound)context.unbindService(this)
         bound=false
     }
-    override fun onSurfaceTextureUpdated(texture:SurfaceTexture){}
-    override fun onSurfaceTextureSizeChanged(texture:SurfaceTexture,w:Int,h:Int){texture.setDefaultBufferSize(960,768)}
+    override fun onSurfaceTextureUpdated(texture:SurfaceTexture){lastFrame=SystemClock.elapsedRealtime();retries=0}
+    override fun onSurfaceTextureSizeChanged(texture:SurfaceTexture,w:Int,h:Int){texture.setDefaultBufferSize(960,768);fit()}
     override fun onSurfaceTextureDestroyed(texture:SurfaceTexture):Boolean{stop();return true}
 }

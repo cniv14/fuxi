@@ -404,7 +404,15 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun updateBackground() {
-        if(canAnimate)scene.begin(prefs,layout,ime.serviceScope)
+        if(canAnimate){
+            scene.begin(prefs,layout,ime.serviceScope)
+            scene.post {
+                if(canAnimate && scene.width>0 && scene.height>0){
+                    val ratio=(1000f*scene.width/scene.height).toInt()
+                    if(prefs.number("last_wall_aspect",0)!=ratio)prefs.set("last_wall_aspect",ratio)
+                }
+            }
+        }
         else scene.background=painter.skin.backdrop()
     }
 
@@ -1748,27 +1756,58 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         nextWords=emptyList()
         nextContext=""
     }
+    fun editorCaretMoved(){
+        if(nextWords.isNotEmpty()){
+            forgetNext()
+            if(!composing && !group && isShown)render()
+        }
+    }
     private fun nextAfter(value:String){
         val now=SystemClock.elapsedRealtime()
         val recent=if(now-nextStamp<10000)nextContext else ""
         forgetNext()
-        if(!personal || !prefs.flag("next_enabled") || value.isEmpty() || value.last() !in '一'..'鿿')return
+        if(!personal || !prefs.flag("next_enabled") || value.isEmpty())return
         nextStamp=now
-        val context=(recent+value).takeLast(10).takeLastWhile{it in '一'..'鿿'}
+        val context=(recent+value).takeLast(32)
         nextContext=context
+        val connection=ime.currentInputConnection ?: return
         nextJob=ime.serviceScope.launch {
-            val id=prefs.string("next_model","builtin")
+            // Wait for the editor to apply commitText. Never request monitoring.
+            kotlinx.coroutines.delay(32)
+            if(!personal || composing || connection!==ime.currentInputConnection)return@launch
+            val snapshot=withContext(Dispatchers.IO){
+                try {
+                    val e=connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest().apply {
+                        hintMaxChars=65536
+                        hintMaxLines=2048
+                    },0)
+                    val t=e?.text?.toString()
+                    if(t!=null && e.selectionStart in 0..t.length && e.selectionStart==e.selectionEnd &&
+                        t.regionMatches(e.selectionStart-minOf(value.length,10),value,maxOf(0,value.length-10),minOf(value.length,10))){
+                        val cursor=e.selectionStart
+                        t.substring(maxOf(0,cursor-32768),cursor) to t.substring(cursor,minOf(t.length,cursor+32768))
+                    }else{
+                        connection.getTextBeforeCursor(8192,0)?.toString().orEmpty() to
+                            connection.getTextAfterCursor(8192,0)?.toString().orEmpty()
+                    }
+                }catch(_:Exception){"" to ""}
+            }
+            if(!personal || composing || connection!==ime.currentInputConnection)return@launch
+            val left=snapshot.first.ifEmpty{context}
+            if(!left.endsWith(value.takeLast(10)) || left.takeLast(32).none{it in '一'..'鿿'})return@launch
+            val id=prefs.string("next_model","large")
             val model=nextModel.takeIf { nextModelId==id }
             val result=withContext(Dispatchers.Default){
                 val loaded=model ?: runCatching {
-                    files.predictor(id)?.let { NextTransformer(it.readBytes()) }
+                    if(id=="large") NextTransformer(resources.openRawResource(R.raw.fuxi_next_large).use{it.readBytes()})
+                    else files.predictor(id)?.let { NextTransformer(it.readBytes()) }
                 }.getOrNull() ?: NextTransformer(resources.openRawResource(R.raw.fuxi_next).use{it.readBytes()})
-                loaded to loaded.suggest(context)
+                loaded to loaded.suggest(left,snapshot.second)
             }
-            if(id!=prefs.string("next_model","builtin"))return@launch
+            if(id!=prefs.string("next_model","large"))return@launch
             nextModelId=id
             nextModel=result.first
-            if(!personal || composing || context!=nextContext || !isShown)return@launch
+            if(!personal || composing || context!=nextContext || connection!==ime.currentInputConnection || !isShown)return@launch
             nextWords=result.second
             postDelayed(expireNext,8000)
             render()
@@ -1815,7 +1854,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             preview.nativeFrame=null
             val words=nextWords.map { Segment(it,"","prediction") }
             preview.render(emptyList(),"",Choices(emptyList(),words),pick={ item ->
-                if(!composing && personal && item.text in nextWords && ime.commitText(item.text)){
+                if(!composing && personal && prefs.flag("next_enabled") && item.text in nextWords && ime.commitText(item.text)){
                     nextAfter(item.text)
                     render()
                 }

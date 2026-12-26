@@ -118,6 +118,8 @@ internal class Student(bytes: ByteArray) {
 internal class PersonalRank(input:ByteBuffer){
     private val weights:FloatArray
     private val counts=HashMap<String,Int>()
+    private val hidden:Int
+    private val extra:FloatArray
     init {
         require(input.int==0x31505846)
         weights=FloatArray(20){input.float.also { require(it.isFinite() && kotlin.math.abs(it)<1000) }}
@@ -126,6 +128,13 @@ internal class PersonalRank(input:ByteBuffer){
             require(size in 1..1024)
             val key=ByteArray(size).also{input.get(it)}.decodeToString(throwOnInvalidSequence=true)
             counts[key]=input.int.also{require(it>0)}
+        }
+        hidden=if(input.hasRemaining()){
+            require(input.int==0x31485846)
+            input.int.also{require(it in 1..128)}
+        }else 0
+        extra=FloatArray(22*hidden){
+            input.float.also { require(it.isFinite() && kotlin.math.abs(it)<1000) }
         }
     }
     fun order(code:String,words:List<Segment>):List<Segment>{
@@ -136,7 +145,8 @@ internal class PersonalRank(input:ByteBuffer){
             val t=w.text
             val pair=counts["p$code\t$t"] ?: 0
             var score=0.0
-            fun term(k:Int,v:Double){score+=weights[k]*v}
+            val x=DoubleArray(20)
+            fun term(k:Int,v:Double){score+=weights[k]*v;x[k]=v}
             fun flag(k:Int,v:Boolean){if(v)term(k,1.0)}
             flag(0,i==0);flag(1,i==1);term(2,kotlin.math.ln1p(i.toDouble()))
             term(3,kotlin.math.ln1p(pair.toDouble()))
@@ -153,6 +163,11 @@ internal class PersonalRank(input:ByteBuffer){
                     sum+=kotlin.math.ln1p((counts["g$g"] ?: 0).toDouble())
                 }
                 term(14+k,sum/(length-k+1))
+            }
+            for(j in 0 until hidden){
+                var z=extra[20*hidden+j].toDouble()
+                for(k in 0 until 20)z+=x[k]*extra[j*20+k]
+                score+=extra[21*hidden+j]*tanh(z)
             }
             score
         }

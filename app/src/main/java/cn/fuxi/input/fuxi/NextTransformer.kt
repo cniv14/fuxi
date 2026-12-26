@@ -4,9 +4,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
 
-/** Two causal attention blocks, four heads each. CPU-only, no editor access. */
+/** Causal attention blocks, four heads each. CPU-only, no editor access. */
 internal class NextTransformer(bytes:ByteArray){
-    private companion object {const val N=10;const val D=64}
+    private companion object {const val D=64}
     private class Reader(bytes:ByteArray){
         val buf=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         fun floats(n:Int)=FloatArray(n){buf.float.also { require(it.isFinite()) }}
@@ -28,7 +28,7 @@ internal class NextTransformer(bytes:ByteArray){
         val scale=reader.floats(D)
         val bias=reader.floats(D)
         operator fun invoke(x:FloatArray,skip:FloatArray):FloatArray{
-            for(i in 0 until N){
+            for(i in 0 until x.size/D){
                 val base=i*D
                 var avg=0f
                 for(k in 0 until D){x[base+k]+=skip[base+k];avg+=x[base+k]}
@@ -49,6 +49,7 @@ internal class NextTransformer(bytes:ByteArray){
         val down=Linear(r,D*2,D)
         val end=Norm(r)
         operator fun invoke(input:FloatArray):FloatArray{
+            val N=input.size/D
             val q=qkv(input)
             val z=FloatArray(N*D)
             val a=FloatArray(N)
@@ -71,47 +72,137 @@ internal class NextTransformer(bytes:ByteArray){
             return end(down(hidden),x)
         }
     }
-    private val vocab:CharArray
+    private val vocab:Array<String>
     private val ids=IntArray(65536)
     private val embedding:FloatArray
     private val position:FloatArray
     private val layers:Array<Block>
     private val output:Linear
-    init{
+    private val window:Int
+    private val priorIndex=HashMap<String,Int>()
+    private val priorData:ByteArray
+    init {
         val r=Reader(bytes)
-        require(r.buf.int==0x31545846)
+        val version=r.buf.int
+        require(version==0x31545846 || version==0x32545846)
+        val legacy=version==0x31545846
         val size=r.buf.int.also { require(it in 6..8192) }
-        vocab=CharArray(size){i->r.buf.char.also {ids[it.code]=i}}
+        window=if(legacy)10 else 16
+        val depth=if(legacy)2 else r.buf.int.also {require(it in 2..4)}
+        vocab=Array(size){i->
+            val word=if(legacy)r.buf.char.toString() else {
+                val n=r.buf.get().toInt().also{require(it in 1..48)}
+                ByteArray(n).also{r.buf.get(it)}.decodeToString(throwOnInvalidSequence=true)
+            }
+            require(word.isNotBlank() && word.none{it.isISOControl()})
+            if(word.length==1)ids[word[0].code]=i
+            word
+        }
         require(vocab.distinct().size==size)
         embedding=r.floats(size*D)
-        position=r.floats(N*D)
-        layers=Array(2){Block(r)}
+        position=r.floats(window*D)
+        layers=Array(depth){Block(r)}
         output=Linear(r,D,size)
-        require(!r.buf.hasRemaining())
+        priorData=ByteArray(r.buf.remaining()).also { r.buf.get(it) }
+        if(priorData.isNotEmpty()){
+            require(!legacy && priorData.size<=1_500_000)
+            val b=ByteBuffer.wrap(priorData).order(ByteOrder.LITTLE_ENDIAN)
+            require(b.int==0x31515846)
+            repeat(b.int.also { require(it in 0..20000) }){
+                val key=readWord(b)
+                require(key.length in 3..10)
+                priorIndex[key]=b.position()
+                repeat(b.get().toInt().also {require(it in 1..16)}){
+                    readWord(b)
+                    b.get()
+                }
+            }
+            require(!b.hasRemaining())
+        }
     }
-    private fun top(text:String):List<Pair<Char,Float>>{
-        val seq=text.takeLast(N).padStart(N,'_')
-        var x=FloatArray(N*D){i->embedding[ids[seq[i/D].code]*D+i%D]+position[i]}
+    private fun readWord(b:ByteBuffer):String{
+        val len=b.get().toInt().also{require(it in 1..48)}
+        return ByteArray(len).also{b.get(it)}.decodeToString(throwOnInvalidSequence=true).also{
+            require(it.isNotBlank() && it.none { c->c.isISOControl() })
+        }
+    }
+    private fun scores(left:String,right:String):FloatArray{
+        val seq=(if(window==16)right.take(6).padEnd(6,'_').reversed() else "")+left.takeLast(10).padStart(10,'_')
+        var x=FloatArray(window*D){i->embedding[ids[seq[i/D].code]*D+i%D]+position[i]}
         for(layer in layers)x=layer(x)
-        val scores=output(x.copyOfRange((N-1)*D,N*D))
-        val best=IntArray(5)
-        scores[0]=Float.NEGATIVE_INFINITY
-        for(i in 1 until scores.size)for(j in best.indices)if(scores[i]>scores[best[j]]){
-            for(k in best.lastIndex downTo j+1)best[k]=best[k-1]
-            best[j]=i
+        return output(x.copyOfRange((window-1)*D,window*D))
+    }
+    fun suggest(text:String,right:String=""):List<String>{
+        if(text.isEmpty())return emptyList()
+        val logits=scores(text,right)
+        val candidates=HashMap<String,Float>()
+        var peak=Float.NEGATIVE_INFINITY
+        for(i in 1 until logits.size)if(logits[i].isFinite()){
+            val w=vocab[i]
+            if(right.startsWith(w) && w.first() in "，。？！、：；")continue
+            peak=max(peak,logits[i])
+            candidates[w]=logits[i]
+        }
+        if(!peak.isFinite())return emptyList()
+        // Match repeated phrases anywhere in the editor, including after the caret.
+        // Only retain continuations, never persist the editor snapshot.
+        val recall=HashMap<String,Float>()
+        val suffix=text.takeLast(10)
+        val after=right.take(6)
+        // Back off to compressed Qwen probabilities when a public phrase matches.
+        for(length in suffix.length downTo 3){
+            val offset=priorIndex[suffix.takeLast(length)] ?: continue
+            val b=ByteBuffer.wrap(priorData).apply{position(offset)}
+            val bonus=HashMap<String,Float>()
+            repeat(b.get().toInt()){
+                val token=readWord(b)
+                val gap=(b.get().toInt() and 255)/16f
+                if(!right.startsWith(token)){
+                    bonus[token]=max(bonus[token]?:0f,4.8f-.62f*gap)
+                    if(token.length>1){
+                        val first=token.take(1)
+                        bonus[first]=max(bonus[first]?:0f,3.65f-.5f*gap)
+                    }
+                    val fromTeacher=peak-2.1f-.18f*gap
+                    candidates[token]=max(candidates[token]?:Float.NEGATIVE_INFINITY,fromTeacher)
+                }
+            }
+            for(entry in candidates.entries){
+                val extra=bonus[entry.key] ?: if(entry.key.length>1)
+                    max(0f,(bonus[entry.key.take(1)]?:0f)-.45f) else 0f
+                entry.setValue(entry.value+extra*(if(right.isEmpty())1f else .75f))
+            }
+            peak=candidates.values.maxOrNull()?:peak
             break
         }
-        val peak=scores[best[0]]
-        var total=0f
-        for(s in scores)total+=exp(s-peak)
-        return best.map{vocab[it] to exp(scores[it]-peak)/total}
-    }
-    fun suggest(text:String):List<String>{
-        if(text.isEmpty() || ids[text.last().code]==0)return emptyList()
-        val head=top(text)
-        val words=head.map{it.first.toString()}.toMutableList()
-        val more=top(text+words[0]).first()
-        if(more.second>.24f)words.add(1,words[0]+more.first)
-        return words.take(5)
+        fun scan(doc:String){
+            if(doc.isEmpty())return
+            var pos=doc.indexOf(suffix.last())
+            while(pos>=0 && pos+1<doc.length){
+                var k=1
+                while(k<suffix.length && pos>=k && suffix[suffix.length-k-1]==doc[pos-k])k++
+                val a=pos+1
+                for(n in 1..min(6,doc.length-a)){
+                    if(doc[a+n-1] !in '一'..'鿿')break
+                    var r=0
+                    while(r<after.length && a+n+r<doc.length && doc[a+n+r]==after[r])r++
+                    if(k+r<2 || (n>1 && k<3 && r==0))continue
+                    val word=doc.substring(a,a+n)
+                    if(after.isNotEmpty() && (word.endsWith(after)||after.startsWith(word)))continue
+                    val confidence=(k*.82f+r*1.8f).coerceAtMost(8f)-.30f*(n-1)
+                    recall[word]=max(recall[word]?:-10f,confidence)
+                }
+                pos=doc.indexOf(suffix.last(),pos+1)
+            }
+        }
+        scan(text);scan(right)
+        for((w,gain) in recall){
+            val prior=candidates[w]?:peak-6f
+            candidates[w]=max(prior+min(2.5f,gain*.4f),peak-5.1f+gain)
+        }
+        // Topic words can reappear far from the caret.
+        val pre=candidates.entries.filter{it.key.length>1 && it.value>=peak-6f}.sortedByDescending{it.value}.take(40)
+        for((w,s) in pre)if(w.length>1 && (text.contains(w)||right.contains(w)))candidates[w]=s+.65f
+        return candidates.entries.sortedWith(compareByDescending<Map.Entry<String,Float>>{it.value}.thenBy{it.key}).take(8).map{it.key}
     }
 }

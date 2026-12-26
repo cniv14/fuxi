@@ -563,12 +563,13 @@ class ControlCenter : ComponentActivity() {
                 val folder=if(predict) files.predictors else files.models
                 if(predict) {
                     try { NextTransformer(bytes) } catch(e:Exception) {
-                        error("需要 FXT1 预测模型，请勿选择排序模型")
+                        error("需要 FXT1 或 FXT2 预测模型，请勿选择排序模型")
                     }
                 } else Student(bytes)
                 folder.mkdirs()
-                val name=files.name(uri).substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_-" }.take(32)
-                val file=File(folder,name.ifBlank { "Fuxi" }+"-"+UUID.randomUUID().toString().take(6)+".bin")
+                val name=files.name(uri).substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_.-" }.take(48)
+                val stem=name.trim('.').ifBlank { "Fuxi" }
+                val file=File(folder,"$stem.bin").takeUnless{it.exists()} ?: File(folder,stem+"-"+UUID.randomUUID().toString().take(6)+".bin")
                 try { file.writeBytes(bytes) } catch(e:Exception){ file.delete(); throw e }
                 p.set(if(predict) "next_model" else "model",file.name)
                 p.set(if(predict) "next_enabled" else "model_enabled",true)
@@ -900,7 +901,7 @@ class ControlCenter : ComponentActivity() {
             if(installed){
                 button("导入 MPKG · 独立插件"){
                     action="mpkg"
-                    try { picker.launch(Intent().setClassName(pkg,"$pkg.ImportActivity")) }
+                    try { picker.launch(Intent().setClassName(pkg,"$pkg.ImportActivity").putExtra("aspect",p.number("last_wall_aspect",1600)/1000f)) }
                     catch(_:android.content.ActivityNotFoundException){action="";Toast.makeText(this@ControlCenter,"请更新 MPKG 插件",Toast.LENGTH_SHORT).show()}
                 }
             }
@@ -2150,21 +2151,25 @@ class ControlCenter : ComponentActivity() {
     private fun models() {
         card("上屏后预测"){
             toggle("本地 Transformer 预测","next_enabled",true,true)
-            val selected=files.predictor(p.string("next_model"))?.name ?: "builtin"
-            val ids=listOf("builtin")+files.predictors.listFiles().orEmpty().filter { it.isFile && it.extension=="bin" }.map { it.name }.sorted()
+            val selected=if(p.string("next_model","large")=="large")"large" else files.predictor(p.string("next_model"))?.name ?: "builtin"
+            val ids=listOf("builtin","large")+files.predictors.listFiles().orEmpty().filter { it.isFile && it.extension=="bin" }.map { it.name }.sorted()
             for(id in ids){
-                val title=if(id=="builtin") "内置 Transformer" else id.removeSuffix(".bin")
+                val title=when(id){
+                    "builtin" -> "两层 · fxp-261226.1-516k"
+                    "large" -> "四层 · fxp-261226.1-879k"
+                    else -> id.removeSuffix(".bin")
+                }
                 button(title+if(id==selected) "  ✓" else "",id==selected){
                     p.set("next_model",id);p.set("next_enabled",true);show()
                 }
-                if(id!="builtin") button("删除 $title",red=true){
+                if(id.endsWith(".bin")) button("删除 $title",red=true){
                     if(selected==id)p.set("next_model","builtin")
                     files.predictor(id)?.delete()
                     show()
                 }
             }
-            button("导入预测模型 · FXT1 BIN"){pick("predictor")}
-            note("根据本次连续上屏的最近 10 个汉字预测后续内容。点词继续输入，点 × 收起。不会读取输入框旧文本，隐私输入时关闭。")
+            button("导入预测模型 · FXT1 / FXT2"){pick("predictor")}
+            note("上屏后在本机读取编辑器允许提供的上下文，结合光标两侧和重复短语预测 8 个字词。上下文不保存、不上传，隐私输入时关闭。")
         }
         card {
             button((if(expandCloud) "收起" else "展开")+"云端候选 · "+if(p.flag("cloud_on",false)) "已开启" else "已关闭") {
@@ -2186,7 +2191,7 @@ class ControlCenter : ComponentActivity() {
         card("选择排序模型") {
             val ids=listOf("builtin")+files.models.listFiles().orEmpty().filter { it.extension=="bin" }.map { it.name }
             for(id in ids) {
-                val title=if(id=="builtin") "内置 FuxiLang 排序模型" else id.removeSuffix(".bin")
+                val title=if(id=="builtin") "内置 · fxr-261226.1-2.4k" else id.removeSuffix(".bin")
                 button(title+if(id==p.modelId) "  ✓" else "",id==p.modelId) {
                     p.set("model",id); p.set("model_enabled",true); show()
                 }

@@ -82,6 +82,10 @@ class FuxiInputMethodService : InputMethodService() {
             addView(keyboard,android.widget.FrameLayout.LayoutParams(-1,-2))
         }
     }
+    override fun onUpdateSelection(oldSelStart:Int,oldSelEnd:Int,newSelStart:Int,newSelEnd:Int,candidatesStart:Int,candidatesEnd:Int){
+        super.onUpdateSelection(oldSelStart,oldSelEnd,newSelStart,newSelEnd,candidatesStart,candidatesEnd)
+        if(oldSelStart!=newSelStart || oldSelEnd!=newSelEnd)board?.editorCaretMoved()
+    }
     override fun onStartInputView(info: EditorInfo, restarting:Boolean) {
         super.onStartInputView(info,restarting)
         unload?.cancel()
