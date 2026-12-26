@@ -196,3 +196,9 @@ bash tools/fuxi/prepare-rime.sh
 - 随包模型 fuxi_next.bin 使用两层因果 Transformer，每层四个注意力头，隐藏维度 64，字表大小 2,500。训练数据来自 [Tatoeba 中文例句贡献者](https://tatoeba.org/zh-cn/downloads)，使用本机的 cmn_sentences.tsv.bz2 转简体并拆为汉字段。无个人日志。运行 `python tools/fuxi/train_predict.py cmn_sentences.tsv.bz2 next.bin` 可重新训练，需要 PyTorch 和 NumPy，非 Windows 系统还需 OpenCC。
 - 留出的 2,500 个汉字段中抽样 7,346 个字表内位置，按前五命中率选择第 6 轮权重。该验证集用于选模型，下一字首选 26.83%，前五 45.53%。界面还会尝试组合两个连续字，显示顺序与单字评测有差异。
 - 独立 MPKG 插件 1.1 新增 TEXB0003 和非全景纹理尺寸支持。不会加载官方客户端代码。兼容范围以实际场景为准。实时场景在插件中运行，输入法只传递绘图表面和作品标识。卸载插件后仍可使用截取的画面。
+
+### Android α32 模型切换
+
+在「本地模型 → 上屏后预测」导入 FXT1 BIN、切换或恢复内置预测。预测字沿用普通候选栏，上方编码位置标记“预测”。「选择排序模型」单独管理 Student / FuxiLang。已选择外部排序模型的用户可点选内置 FuxiLang 使用本版排序。
+内置排序由原 Student 和 FXP1 表组成。表内含 20 个汇总排序系数及来自 [Tatoeba 中文例句贡献者](https://tatoeba.org/zh-cn/downloads) 的公开字串统计，不含个人词频表。运行 `python tools/fuxi/public_rank.py cmn_sentences.tsv.bz2 app/src/main/res/raw/fuxi_rank.bin` 可重建。个人训练导出的 BIN 包含可读词语和编码，请仅本地使用。
+本版仅在安装同签名 MPKG 插件时显示相应入口。

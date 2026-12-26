@@ -286,9 +286,13 @@ internal class FuxiFiles(private val context: Context) {
         return FuxiEngine.rankSources(code,groups,p.student,p.flag("gpu",false),keys)
     }
 
+    val predictors get() = File(context.filesDir,"predictors")
+    fun predictor(id:String):File? = if(id.endsWith(".bin") && File(id).name==id)
+        File(predictors,id).takeIf { it.isFile && it.length() in 1L..5_000_000L } else null
     val models get() = File(context.filesDir,"models")
     fun loadModel(id: String) = FuxiEngine.model(id) {
-        if (id=="builtin") resources.openRawResource(R.raw.fuxi_student).use { it.readBytes() }
+        if (id=="builtin") resources.openRawResource(R.raw.fuxi_student).use { it.readBytes() } +
+            resources.openRawResource(R.raw.fuxi_rank).use { it.readBytes() }
         else File(models,id).readBytes()
     }
 }

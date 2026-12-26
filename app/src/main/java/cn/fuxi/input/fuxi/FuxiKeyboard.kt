@@ -1732,6 +1732,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         })
     }
 
+    private var nextModelId=""
     private var nextModel:NextTransformer?=null
     private var nextJob:Job?=null
     private var nextContext=""
@@ -1756,11 +1757,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val context=(recent+value).takeLast(10).takeLastWhile{it in '一'..'鿿'}
         nextContext=context
         nextJob=ime.serviceScope.launch {
-            val model=nextModel
+            val id=prefs.string("next_model","builtin")
+            val model=nextModel.takeIf { nextModelId==id }
             val result=withContext(Dispatchers.Default){
-                val loaded=model ?: NextTransformer(resources.openRawResource(R.raw.fuxi_next).use{it.readBytes()})
+                val loaded=model ?: runCatching {
+                    files.predictor(id)?.let { NextTransformer(it.readBytes()) }
+                }.getOrNull() ?: NextTransformer(resources.openRawResource(R.raw.fuxi_next).use{it.readBytes()})
                 loaded to loaded.suggest(context)
             }
+            if(id!=prefs.string("next_model","builtin"))return@launch
+            nextModelId=id
             nextModel=result.first
             if(!personal || composing || context!=nextContext || !isShown)return@launch
             nextWords=result.second
@@ -1804,14 +1810,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             return
         }
         if(nextWords.isNotEmpty() && personal && !editing && !panel && !waiting && prefs.flag("next_enabled")){
-            tool(textButton("预测",12f){forgetNext();render()},1.15f,true)
-            for(word in nextWords)tool(textButton(word,17f){
-                if(!composing && personal && ime.commitText(word)){
-                    nextAfter(word)
+            strip.visibility=GONE
+            preview.visibility=VISIBLE
+            preview.nativeFrame=null
+            val words=nextWords.map { Segment(it,"","prediction") }
+            preview.render(emptyList(),"",Choices(emptyList(),words),pick={ item ->
+                if(!composing && personal && item.text in nextWords && ime.commitText(item.text)){
+                    nextAfter(item.text)
                     render()
                 }
-            },if(word.length==1)1f else 1.5f)
-            icon(R.drawable.ic_clip_close,"收起预测"){forgetNext();render()}
+            },cancel={forgetNext();render()},prediction=true)
             return
         }
         val items=layout.toolbar

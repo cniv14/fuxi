@@ -9,7 +9,7 @@ internal class NextTransformer(bytes:ByteArray){
     private companion object {const val N=10;const val D=64}
     private class Reader(bytes:ByteArray){
         val buf=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        fun floats(n:Int)=FloatArray(n){buf.float}
+        fun floats(n:Int)=FloatArray(n){buf.float.also { require(it.isFinite()) }}
     }
     private class Linear(reader:Reader,val dim:Int,val out:Int){
         val w=reader.floats(dim*out)
@@ -80,8 +80,9 @@ internal class NextTransformer(bytes:ByteArray){
     init{
         val r=Reader(bytes)
         require(r.buf.int==0x31545846)
-        val size=r.buf.int.also { require(it in 2..8192) }
+        val size=r.buf.int.also { require(it in 6..8192) }
         vocab=CharArray(size){i->r.buf.char.also {ids[it.code]=i}}
+        require(vocab.distinct().size==size)
         embedding=r.floats(size*D)
         position=r.floats(N*D)
         layers=Array(2){Block(r)}

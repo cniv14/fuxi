@@ -384,7 +384,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
 
     fun render(fixed:List<Segment>,pending:String,result:Choices?,page:Int=0,focus:Int=-1,
                pick:(Segment)->Unit={},edit:(Int)->Unit={},cancel:()->Unit={},
-               boundaries:Set<Int> = emptySet(),onlyReverse:Boolean=false) {
+               boundaries:Set<Int> = emptySet(),onlyReverse:Boolean=false,prediction:Boolean=false) {
         if(onlyReverse!=exclusive) {
             resetPosition()
             exclusive=onlyReverse
@@ -396,8 +396,14 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         val target=parts.getOrNull(at)
         val markersChanged=fixed.size!=previousFixed || boundaries!=previousCuts
         val changed=parts!=previousParts || tail!=previousTail || at!=previousFocus || markersChanged
-        if(changed && !exclusive) showSpelling(parts,tail,at,fixed.size,boundaries,edit)
-        if(changed && !single) {
+        if(prediction) {
+            spellings.line.removeAllViews()
+            upper.line.removeAllViews()
+            val line=if(floating || single) spellings.line else upper.line
+            line.addView(label("预测",codeSize,4,"code_font"),LayoutParams(-2,-1))
+            requestLayout()
+        } else if(changed && !exclusive) showSpelling(parts,tail,at,fixed.size,boundaries,edit)
+        if(changed && !single && !prediction) {
             val common=if(markersChanged) 0 else parts.indices.firstOrNull { i ->
                 previousParts.getOrNull(i)!=parts[i] || (i==at)!=(i==previousFocus)
             } ?: parts.size
@@ -429,7 +435,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             upper.reveal(if(follow) line.childCount-1 else at,follow)
         }
         close.tap(cancel)
-        if(interactive && nativeFrame==null) close.setOnLongClickListener { onEditCode(parts.size); true }
+        if(!prediction && interactive && nativeFrame==null) close.setOnLongClickListener { onEditCode(parts.size); true }
         else close.setOnLongClickListener(null)
         val words=candidateWords(single,fixed,result)
         val visible=words
@@ -456,7 +462,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                     if(i==selected) background=pane("glass_menu",3,p.number("radius",9))
                     val mark=if(result?.alternatives?.contains(word)==true) "≈ " else when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
                     val reverse=reverseEnabled && (!p.flag("reverse_upper",false) || exclusive) && i==selected
-                    if(hints && !exclusive || reverse) {
+                    if(!prediction && (hints && !exclusive || reverse)) {
                         val hint=if(!hints || reverse) "" else if(frame!=null) listOfNotNull(labels.getOrNull(i),word.code.takeIf { it.isNotBlank() }).joinToString("  ")
                             else mark+word.code
                         val code=label(hint,10,4,"code_font")
@@ -470,7 +476,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                         (if(path.size>3) "…" else "")+path.takeLast(3).joinToString("·") { it.text }
                     } else word.text
                     addView(label((if(hints) "" else mark)+title,menuSize,if(word.scheme=="cloud") 4 else 2))
-                    candidate(word,pick)
+                    if(prediction) tap { pick(word) } else candidate(word,pick)
                 },LayoutParams(-2,-1))
             }
             if(frame!=null && (frame.page>0 || !frame.last)) {

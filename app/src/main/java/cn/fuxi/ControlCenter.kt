@@ -503,7 +503,7 @@ class ControlCenter : ComponentActivity() {
         "skin_in","wall_in","wall_folder","wall_pano" -> "正在校验动态资源…"
         "config_in" -> "正在校验并恢复配置…"
         "import" -> "正在识别 ZIP 中的方案…"
-        "model" -> "正在验证模型…"
+        "model","predictor" -> "正在验证模型…"
         "theme_in" -> "正在检查配色…"
         "sync_in","sync_dir" -> "正在合并个人词库…"
         else -> "正在导出…"
@@ -542,30 +542,36 @@ class ControlCenter : ComponentActivity() {
                     chooseImport()
                 }
             }
-            "model" -> {
+            "model","predictor" -> {
+                val predict=kind=="predictor"
                 val bytes=contentResolver.openInputStream(uri)!!.buffered().use { input ->
                     input.mark(4)
                     val binary=input.read()==70 && input.read()==88
                     input.reset()
-                    if(!binary)Checkpoint.convert(input) else {
+                    if(!binary && !predict)Checkpoint.convert(input) else {
                         val out=java.io.ByteArrayOutputStream()
                         val buffer=ByteArray(65536)
                         while(true){
                             val count=input.read(buffer)
                             if(count<0)break
-                            require(out.size()+count<=64*1024*1024)
+                            require(out.size()+count <= (if(predict) 5_000_000 else 64*1024*1024))
                             out.write(buffer,0,count)
                         }
                         out.toByteArray()
                     }
                 }
-                Student(bytes)
-                files.models.mkdirs()
+                val folder=if(predict) files.predictors else files.models
+                if(predict) {
+                    try { NextTransformer(bytes) } catch(e:Exception) {
+                        error("需要 FXT1 预测模型，请勿选择排序模型")
+                    }
+                } else Student(bytes)
+                folder.mkdirs()
                 val name=files.name(uri).substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_-" }.take(32)
-                val file=File(files.models,name+"-"+UUID.randomUUID().toString().take(6)+".bin")
-                file.writeBytes(bytes)
-                p.set("model",file.name)
-                p.set("model_enabled",true)
+                val file=File(folder,name.ifBlank { "Fuxi" }+"-"+UUID.randomUUID().toString().take(6)+".bin")
+                try { file.writeBytes(bytes) } catch(e:Exception){ file.delete(); throw e }
+                p.set(if(predict) "next_model" else "model",file.name)
+                p.set(if(predict) "next_enabled" else "model_enabled",true)
             }
             else -> contentResolver.openOutputStream(uri,"wt")!!.use {
                 if(kind.startsWith("scheme/")) files.export(files.modes().first { m -> m.key==kind.removePrefix("scheme/") },it)
@@ -888,21 +894,18 @@ class ControlCenter : ComponentActivity() {
                 if(SkinPack.asset(this@ControlCenter,p,"wall_file")!=null)
                     button("使用壁纸",scene==4){p.set("scene",4);show()}
             }
-            button("导入 MPKG · 独立插件"){
-                val pkg="cn.fuxi.mpkg"
-                if(packageManager.checkSignatures(packageName,pkg)!=android.content.pm.PackageManager.SIGNATURE_MATCH){
-                    AlertDialog.Builder(this@ControlCenter).setTitle("需要伏羲 MPKG 插件")
-                        .setMessage("请安装同签名的 Fuxi-MPKG 插件，再从这里选择 .mpkg 文件。")
-                        .setPositiveButton("下载插件"){_,_->startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/cniv14/fuxi/releases/tag/v0.2.0-alpha.31-glass")))}
-                        .setNegativeButton("取消",null).show()
-                }else {
+            val pkg="cn.fuxi.mpkg"
+            val installed=packageManager.checkSignatures(packageName,pkg)==android.content.pm.PackageManager.SIGNATURE_MATCH &&
+                Intent().setClassName(pkg,"$pkg.ImportActivity").resolveActivityInfo(packageManager,0)?.enabled==true
+            if(installed){
+                button("导入 MPKG · 独立插件"){
                     action="mpkg"
                     try { picker.launch(Intent().setClassName(pkg,"$pkg.ImportActivity")) }
                     catch(_:android.content.ActivityNotFoundException){action="";Toast.makeText(this@ControlCenter,"请更新 MPKG 插件",Toast.LENGTH_SHORT).show()}
                 }
             }
             if(scene==4){
-                if(p.string("wall_live").isNotEmpty())toggle("运行 MPKG 实时场景","run_live",true,true)
+                if(installed && p.string("wall_live").isNotEmpty())toggle("运行 MPKG 实时场景","run_live",true,true)
                 toggle("完整显示壁纸，保留留白","wall_fit",false,true)
                 slider("壁纸遮罩（%）","wall_shade",0,80,26)
             }
@@ -2147,6 +2150,20 @@ class ControlCenter : ComponentActivity() {
     private fun models() {
         card("上屏后预测"){
             toggle("本地 Transformer 预测","next_enabled",true,true)
+            val selected=files.predictor(p.string("next_model"))?.name ?: "builtin"
+            val ids=listOf("builtin")+files.predictors.listFiles().orEmpty().filter { it.isFile && it.extension=="bin" }.map { it.name }.sorted()
+            for(id in ids){
+                val title=if(id=="builtin") "内置 Transformer" else id.removeSuffix(".bin")
+                button(title+if(id==selected) "  ✓" else "",id==selected){
+                    p.set("next_model",id);p.set("next_enabled",true);show()
+                }
+                if(id!="builtin") button("删除 $title",red=true){
+                    if(selected==id)p.set("next_model","builtin")
+                    files.predictor(id)?.delete()
+                    show()
+                }
+            }
+            button("导入预测模型 · FXT1 BIN"){pick("predictor")}
             note("根据本次连续上屏的最近 10 个汉字预测后续内容。点词继续输入，点 × 收起。不会读取输入框旧文本，隐私输入时关闭。")
         }
         card {
@@ -2166,10 +2183,10 @@ class ControlCenter : ComponentActivity() {
             note("计算设备 · "+device)
             note(if(p.student) "所有已勾选方案在本机排序，包括导入的 Rime 方案。" else "已关闭 · 使用译码器原始顺序")
         }
-        card("选择推理模型") {
+        card("选择排序模型") {
             val ids=listOf("builtin")+files.models.listFiles().orEmpty().filter { it.extension=="bin" }.map { it.name }
             for(id in ids) {
-                val title=if(id=="builtin") "内置 Student  ·  四元" else id.removeSuffix(".bin")
+                val title=if(id=="builtin") "内置 FuxiLang 排序模型" else id.removeSuffix(".bin")
                 button(title+if(id==p.modelId) "  ✓" else "",id==p.modelId) {
                     p.set("model",id); p.set("model_enabled",true); show()
                 }
