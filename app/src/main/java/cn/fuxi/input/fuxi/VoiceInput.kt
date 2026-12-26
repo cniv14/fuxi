@@ -32,6 +32,7 @@ internal class SignalView(context:Context):View(context) {
 }
 
 internal fun Context.hasOfflineSpeech():Boolean {
+    if(!FuxiPrefs(this).flag("plugin_voice",true))return false
     val owner=packageManager.resolveContentProvider("cn.fuxi.voice.asr",0)?.packageName ?: return false
     return owner=="cn.fuxi.voice" && packageManager.checkSignatures(packageName,owner)==PackageManager.SIGNATURE_MATCH
 }

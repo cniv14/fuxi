@@ -13,7 +13,7 @@ import java.util.zip.*
 internal object SkinPack {
     val scenes=linkedMapOf(0 to "布局背景",1 to "触水",2 to "超立方体")
     fun mode(p:FuxiPrefs)=p.number("scene",0).takeIf { it in scenes || it==4 } ?: 0
-    private val flags=setOf("pano_gyro","glass_wheel","glass_menu","glass_sentence","glass_code","wall_fit","inverse_keys","liquid","glow","auto_dark","candidate_wheel","symbol_wheel")
+    private val flags=setOf("pano_gyro","glass_wheel","glass_menu","glass_sentence","glass_code","wall_fit","key_border","key_bare","key_bold","inverse_keys","liquid","glow","auto_dark","candidate_wheel","symbol_wheel")
     private val limits=mapOf("wall_shade" to 0..80,"scene" to 0..4,"glass" to 15..85,"radius" to 0..40,
         "keyboard_top" to 0..40,"keyboard_bottom" to 0..40,"height" to 180..340,"wheel_scale" to WheelSettings.scale,
         "wheel_dx" to WheelSettings.horizontal,"wheel_dy" to WheelSettings.vertical,"wheel_travel" to 20..100,

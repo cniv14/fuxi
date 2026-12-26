@@ -217,16 +217,13 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         popup.dismiss()
         if(accept && result>=0 && result!=toneIndex) choose(result)
     }
+    private val heavy=prefs.flag("key_bold",false)
     private val inverse=prefs.flag("inverse_keys",false)
     private fun inkText(canvas:Canvas,text:String,x:Float,y:Float,brush:Paint){
-        if(inverse && android.os.Build.VERSION.SDK_INT>=29){
-            val previous=brush.color
-            brush.color=Color.WHITE
-            brush.blendMode=BlendMode.DIFFERENCE
-            canvas.drawText(text,x,y,brush)
-            brush.blendMode=BlendMode.SRC_OVER
-            brush.color=previous
-        }else canvas.drawText(text,x,y,brush)
+        val bold=brush.isFakeBoldText
+        brush.isFakeBoldText=bold || heavy
+        canvas.drawKeyInk(text,x,y,brush,inverse)
+        brush.isFakeBoldText=bold
     }
     override fun onDraw(canvas:Canvas) {
         val r=fan.radius

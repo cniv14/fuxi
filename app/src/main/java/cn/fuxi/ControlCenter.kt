@@ -62,6 +62,7 @@ class ControlCenter : ComponentActivity() {
         action=""
         val uri=result.data?.data.takeIf { result.resultCode==RESULT_OK }
         when {
+            kind=="plugin_apk" && uri!=null -> inspectPlugin(uri)
             kind=="backup_dir" && uri!=null -> chooseDirectory(uri)
             kind=="extra" && uri!=null -> deployImport(uri)
             kind=="extra" -> chooseImport()
@@ -78,7 +79,7 @@ class ControlCenter : ComponentActivity() {
         val state=savedInstanceState
         super.onCreate(state)
         val start=if(!intent.hasExtra("page") && !p.flag("guide_v4",false)) 8
-            else intent.getIntExtra("page",-1).coerceIn(-1,18)
+            else intent.getIntExtra("page",-1).coerceIn(-1,19)
         candidateTab=state?.getInt("candidateTab",0) ?: 0
         history=SettingsHistory(start,state?.getIntArray("navigation"))
         action=state?.getString("action") ?: ""
@@ -118,7 +119,7 @@ class ControlCenter : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ProfileSync.schedule(this)
-        if(!busy && page in listOf(8,5,17)) show()
+        if(!busy && page in listOf(8,5,17,19)) show()
     }
     override fun onWindowFocusChanged(hasFocus:Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -129,7 +130,7 @@ class ControlCenter : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if(!intent.hasExtra("page") && page in 8..12) return
-        go(intent.getIntExtra("page",-1).coerceIn(-1,18))
+        go(intent.getIntExtra("page",-1).coerceIn(-1,19))
         if(page==15 && intent.getBooleanExtra("new_phrase",false)) editPhrase(null)
     }
     override fun onSaveInstanceState(outState:Bundle) {
@@ -292,6 +293,7 @@ class ControlCenter : ComponentActivity() {
                     item("剪贴板布局","侧栏位置、按钮顺序与卡片样式") { go(15) }
                 }
             }
+            19 -> pluginCenter()
             18 -> writingSettings()
             17 -> externalSettings()
             16 -> syncSettings()
@@ -325,6 +327,8 @@ class ControlCenter : ComponentActivity() {
             Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
             Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
+            Triple("插件管理","插件 APK 安装 更新 卸载 壁纸 MPKG 语音",19),
+            Triple("主题外观","键帽 无边框 文字加粗 粗体 实时反色 十字光标",0),
             Triple("语音与 AI 润色","听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
             Triple("剪贴板与常用语","剪切板 复制 粘贴 置顶 历史",15),
             Triple("私有云同步","服务器 登录 密钥 连接检测 账号 密码 同步词库",16),
@@ -354,7 +358,7 @@ class ControlCenter : ComponentActivity() {
                 val target=matches.getOrNull(index)?.third ?: return
                 dialog.dismiss()
                 if(target==0)skinTab=when{
-                    terms.any { it.contains("玻璃") || it.contains("反色") }->1
+                    terms.any { it.contains("玻璃") || it.contains("反色") || it.contains("边框") || it.contains("加粗") || it.contains("粗体") || it.contains("键帽") || it.contains("十字") }->1
                     terms.any { it.contains("配色") || it.contains("日夜") }->2
                     terms.any { it.contains("轮盘") }->3
                     terms.any { it.contains("皮肤包") }->4
@@ -405,6 +409,7 @@ class ControlCenter : ComponentActivity() {
         }
         card("键盘与外观") {
             item("主题外观","壁纸 · 玻璃 · 配色 · 轮盘 · 皮肤包") { go(0) }
+            item("插件管理","安装与检查 · 动态壁纸 · 离线语音") { go(19) }
             item("自定义键盘","布局编辑器 · 候选栏 · 按键手势") { go(1) }
             item("剪贴板与常用语","侧栏布局 · 历史上限 ${p.clipLimit} 条") { go(15) }
         }
@@ -847,6 +852,78 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
+    private fun pluginCenter(){
+        body.line(0){put(chip(" ‹ 返回 "){back()});put(label("插件管理",22,ink,true),14,1f);put(chip("刷新"){show()})}
+        card("本地安装"){
+            note("Android ${android.os.Build.VERSION.RELEASE}  ·  ${android.os.Build.SUPPORTED_ABIS.joinToString(" / ")}")
+            button("选择 APK 并检查",true){pick("plugin_apk")}
+            note("只接受与主程序同签名的伏羲插件。先检查文件、架构和版本，再由系统确认安装。")
+        }
+        for(plugin in FuxiPlugin.values()){
+            val installed=runCatching{packageManager.getPackageInfo(plugin.pkg,0)}.getOrNull()
+            val problem=plugin.status(this)
+            card(plugin.title){
+                note(listOfNotNull(installed?.versionName,problem ?: if(p.flag(plugin.flag,true))"已启用" else "已停用").joinToString("  ·  "))
+                if(problem==null){
+                    toggle("允许伏羲使用此插件",plugin.flag,true,true)
+                    if(p.flag(plugin.flag,true)){
+                        if(plugin==FuxiPlugin.WALL){
+                            button("导入 MPKG 壁纸"){openWallpaperPlugin()}
+                            if(p.string("wall_live").isNotBlank())toggle("实时渲染","run_live",true,true)
+                        }else button("语音设置"){go(18)}
+                    }
+                }
+                line(8){
+                    put(chip(if(installed==null)"获取插件" else "查看版本"){openExternal(Intent(Intent.ACTION_VIEW,Uri.parse(plugin.link)))},0,1f)
+                    if(installed!=null)put(chip("系统管理 / 卸载"){openExternal(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+plugin.pkg)))},8,1f)
+                }
+            }
+        }
+    }
+    private fun openExternal(intent:Intent){
+        try{startActivity(intent)}catch(_:Exception){toast("系统无法打开此操作")}
+    }
+    private fun openWallpaperPlugin(){
+        if(!FuxiPlugin.WALL.active(this,p)){toast("请先在插件管理中启用壁纸插件");return}
+        action="mpkg"
+        val pkg=FuxiPlugin.WALL.pkg
+        try{picker.launch(Intent().setClassName(pkg,"$pkg.ImportActivity").putExtra("aspect",p.number("last_wall_aspect",1600)/1000f))}
+        catch(_:Exception){action="";toast("无法启动壁纸插件")}
+    }
+    private var pendingPlugin:PluginArchive?=null
+    private val sourcePermission=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){
+        val apk=pendingPlugin
+        pendingPlugin=null
+        if(apk!=null && android.os.Build.VERSION.SDK_INT>=26 && packageManager.canRequestPackageInstalls())installPlugin(apk)
+        else {apk?.file?.delete();toast("未允许安装，仍可用系统文件管理器打开 APK")}
+    }
+    private fun installPlugin(apk:PluginArchive){
+        if(android.os.Build.VERSION.SDK_INT>=26 && !packageManager.canRequestPackageInstalls()){
+            pendingPlugin=apk
+            try{sourcePermission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")))}
+            catch(_:Exception){pendingPlugin=null;toast("请在系统文件管理器中打开 APK")}
+            return
+        }
+        val uri=androidx.core.content.FileProvider.getUriForFile(this,"$packageName.plugins",apk.file)
+        openExternal(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+    private fun inspectPlugin(uri:Uri){
+        work("正在检查 APK…",false){
+            val result=runCatching{PluginArchive.check(this@ControlCenter,uri)}
+            withContext(Dispatchers.Main){
+                val apk=result.getOrNull()
+                val dialog=AlertDialog.Builder(this@ControlCenter)
+                    .setTitle(if(apk==null)"插件检查失败" else "安装插件")
+                    .setMessage(apk?.summary ?: result.exceptionOrNull()?.message ?: "无法读取安装包")
+                if(apk!=null)dialog.setPositiveButton("继续安装"){_,_->installPlugin(apk)}
+                    .setNegativeButton("取消"){_,_->apk.file.delete()}.setOnCancelListener{apk.file.delete()}
+                else dialog.setPositiveButton("知道了",null)
+                dialog.show()
+            }
+        }
+    }
+
     private fun dynamicSkin(){
         if(skinTab==1)card("分区玻璃"){
             toggle("键帽","liquid",false,true)
@@ -855,7 +932,15 @@ class ControlCenter : ComponentActivity() {
             toggle("整句浮窗","glass_sentence",false,true)
             toggle("编码浮窗","glass_code",false,true)
             slider("玻璃不透明度（%）","glass",15,85,36)
-            if(android.os.Build.VERSION.SDK_INT>=29) toggle("文字按字形下方内容反色","inverse_keys",false,true)
+        }
+        if(skinTab==1)card("键帽与文字"){
+            toggle("仅显示按键文字和图标","key_bare",false,true)
+            if(!p.flag("key_bare",false))toggle("显示键帽边框与阴影","key_border",true,true)
+            toggle("文字加粗","key_bold",false,true)
+            if(android.os.Build.VERSION.SDK_INT>=29){
+                toggle("实时反色 · 高对比","inverse_keys",false,true)
+                note("文字随笔画下方的颜色变化。关闭键帽底色后，文字直接跟随壁纸。")
+            }
         }
         if(skinTab==0)card("键盘壁纸"){
             val scene=SkinPack.mode(p)
@@ -895,16 +980,8 @@ class ControlCenter : ComponentActivity() {
                 if(SkinPack.asset(this@ControlCenter,p,"wall_file")!=null)
                     button("使用壁纸",scene==4){p.set("scene",4);show()}
             }
-            val pkg="cn.fuxi.mpkg"
-            val installed=packageManager.checkSignatures(packageName,pkg)==android.content.pm.PackageManager.SIGNATURE_MATCH &&
-                Intent().setClassName(pkg,"$pkg.ImportActivity").resolveActivityInfo(packageManager,0)?.enabled==true
-            if(installed){
-                button("导入 MPKG · 独立插件"){
-                    action="mpkg"
-                    try { picker.launch(Intent().setClassName(pkg,"$pkg.ImportActivity").putExtra("aspect",p.number("last_wall_aspect",1600)/1000f)) }
-                    catch(_:android.content.ActivityNotFoundException){action="";Toast.makeText(this@ControlCenter,"请更新 MPKG 插件",Toast.LENGTH_SHORT).show()}
-                }
-            }
+            val installed=FuxiPlugin.WALL.active(this@ControlCenter,p)
+            if(installed)button("导入 MPKG · 独立插件"){openWallpaperPlugin()}
             if(scene==4){
                 if(installed && p.string("wall_live").isNotEmpty())toggle("运行 MPKG 实时场景","run_live",true,true)
                 toggle("完整显示壁纸，保留留白","wall_fit",false,true)

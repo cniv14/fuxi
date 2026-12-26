@@ -58,7 +58,7 @@ internal class LiquidScene(c:Context):FrameLayout(c){
         if(file==null)return
         val liveId=p.string("wall_live")
         if(mode==4 && liveId.isNotEmpty() && p.flag("run_live",true) &&
-            context.packageManager.checkSignatures(context.packageName,"cn.fuxi.mpkg")==android.content.pm.PackageManager.SIGNATURE_MATCH){
+            FuxiPlugin.WALL.active(context,p)){
             liveView=PluginSurface(context,liveId).also { addView(it,1,LayoutParams(-1,-1)) }
         }
         if(mode==4&&p.flag("wall_video",false)){

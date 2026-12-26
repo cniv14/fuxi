@@ -84,13 +84,15 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private fun label(value:String,size:Int,ink:Int,font:String="menu_font")=object:TextView(context){
         override fun onDraw(canvas:android.graphics.Canvas){
             if(!invert || android.os.Build.VERSION.SDK_INT<29){super.onDraw(canvas);return}
-            paint.blendMode=android.graphics.BlendMode.DIFFERENCE
-            try{super.onDraw(canvas)}finally{paint.blendMode=android.graphics.BlendMode.SRC_OVER}
+            val value=text.toString()
+            val x=paddingLeft+(width-paddingLeft-paddingRight-paint.measureText(value))/2f
+            canvas.drawKeyInk(value,x,baseline.toFloat(),paint,true)
         }
     }.apply {
         text=value
         textSize=size.toFloat()
         typeface=p.font(font)
+        paint.isFakeBoldText=p.flag("key_bold",false)
         gravity=Gravity.CENTER
         setSingleLine()
         includeFontPadding=false

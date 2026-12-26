@@ -8,8 +8,8 @@ android {
         applicationId = "cn.fuxi.mpkg"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3-native"
+        versionCode = 5
+        versionName = "1.4-native"
     }
 }
 
@@ -24,6 +24,7 @@ dependencies {
 configurations.configureEach { exclude(group = "androidx.profileinstaller", module = "profileinstaller") }
 
 android.buildTypes.getByName("debug") { applicationIdSuffix = ".qa" }
+android.packaging.jniLibs.useLegacyPackaging = true
 android.packaging.jniLibs.keepDebugSymbols.add("**/libscenejni.so")
 val engineInputs = tasks.register<Sync>("prepareSceneEngine") {
     val source = rootProject.file(providers.gradleProperty("sceneApk").get())
@@ -34,7 +35,7 @@ val engineInputs = tasks.register<Sync>("prepareSceneEngine") {
     into(layout.buildDirectory.dir("sceneInputs"))
 }
 android.sourceSets.getByName("main") {
-    assets.srcDir(layout.buildDirectory.dir("sceneInputs/assets"))
-    jniLibs.srcDir(layout.buildDirectory.dir("sceneInputs/lib"))
+    assets.srcDir(layout.buildDirectory.dir("sceneInputs/assets").get().asFile)
+    jniLibs.srcDir(layout.buildDirectory.dir("sceneInputs/lib").get().asFile)
 }
 tasks.named("preBuild") { dependsOn(engineInputs) }

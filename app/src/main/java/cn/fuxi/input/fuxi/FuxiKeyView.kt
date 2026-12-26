@@ -292,6 +292,9 @@ internal class KeyPainter(context:android.content.Context) {
     private val glass=prefs.number("glass",36).coerceIn(15,85)*255/100
     private val corner=prefs.number("radius",9)*d
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val border=prefs.flag("key_border",true)
+    private val bare=prefs.flag("key_bare",false)
+    private val bold=prefs.flag("key_bold",false)
     private val inverse=prefs.flag("inverse_keys",false)
     private val imageRoot=java.io.File(context.filesDir,"key_icons")
     private val assets=android.util.LruCache<String,Bitmap>(64)
@@ -345,33 +348,37 @@ internal class KeyPainter(context:android.content.Context) {
         val bottom=skin.alpha(skin.mix(face,if(colored) Color.BLACK else if(special) color else skin.accent,
             (if(colored) .20f else .08f)*skin.depth),alpha)
         paint.style=Paint.Style.FILL
-        paint.color=if(liquid)0x16000000 else skin.alpha(if(skin.dark) Color.BLACK else 0xff1f3851.toInt(),minOf(alpha/2,if(skin.dark) 80 else 37))
-        canvas.drawRoundRect(gap,gap+1.25f*d,w-gap,h-gap+1.25f*d,radius,radius,paint)
-        paint.color=Color.WHITE
-        paint.shader=gradients.getOrPut(top to height) { LinearGradient(0f,gap,0f,h-gap,intArrayOf(top,skin.alpha(face,alpha),bottom),floatArrayOf(0f,.65f,1f),Shader.TileMode.CLAMP) }
-        canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
-        paint.shader=null
-        paint.style=Paint.Style.STROKE
-        if(liquid){
-            paint.strokeWidth=1.45f*d
-            paint.shader=LinearGradient(0f,gap,w,h,intArrayOf(0xceffffff.toInt(),0x28ffffff,skin.alpha(color,85),0x90ffffff.toInt()),null,Shader.TileMode.CLAMP)
-            canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
-            paint.shader=null
-            paint.style=Paint.Style.FILL
-            paint.shader=LinearGradient(0f,gap,0f,h-gap,intArrayOf(0x48ffffff,0x04ffffff,0x00ffffff,skin.alpha(color,43)),floatArrayOf(0f,.29f,.7f,1f),Shader.TileMode.CLAMP)
+        if(!bare || pushed) {
+            paint.color=if(liquid)0x16000000 else skin.alpha(if(skin.dark) Color.BLACK else 0xff1f3851.toInt(),minOf(alpha/2,if(skin.dark) 80 else 37))
+            if(border && !bare) canvas.drawRoundRect(gap,gap+1.25f*d,w-gap,h-gap+1.25f*d,radius,radius,paint)
+            paint.color=Color.WHITE
+            paint.shader=gradients.getOrPut(top to height) { LinearGradient(0f,gap,0f,h-gap,intArrayOf(top,skin.alpha(face,alpha),bottom),floatArrayOf(0f,.65f,1f),Shader.TileMode.CLAMP) }
             canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
             paint.shader=null
             paint.style=Paint.Style.STROKE
-        }
-        paint.color=if(digitMenu) skin.alpha(skin.accent,65) else skin.edge
-        paint.strokeWidth=.65f*d
-        canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
-        if(skin.depth>0 && w>2*(gap+radius)) {
-            paint.color=skin.alpha(Color.WHITE,((if(skin.dark) 64 else 185)*skin.depth).toInt())
-            canvas.drawLine(gap+radius,gap+.55f*d,w-gap-radius,gap+.55f*d,paint)
+            if(liquid){
+                paint.strokeWidth=1.45f*d
+                paint.shader=LinearGradient(0f,gap,w,h,intArrayOf(0xceffffff.toInt(),0x28ffffff,skin.alpha(color,85),0x90ffffff.toInt()),null,Shader.TileMode.CLAMP)
+                if(border && !bare) canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
+                paint.shader=null
+                paint.style=Paint.Style.FILL
+                paint.shader=LinearGradient(0f,gap,0f,h-gap,intArrayOf(0x48ffffff,0x04ffffff,0x00ffffff,skin.alpha(color,43)),floatArrayOf(0f,.29f,.7f,1f),Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
+                paint.shader=null
+                paint.style=Paint.Style.STROKE
+            }
+            if(border && !bare){
+            paint.color=if(digitMenu) skin.alpha(skin.accent,65) else skin.edge
+            paint.strokeWidth=.65f*d
+            canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
+            if(skin.depth>0 && w>2*(gap+radius)) {
+                paint.color=skin.alpha(Color.WHITE,((if(skin.dark) 64 else 185)*skin.depth).toInt())
+                canvas.drawLine(gap+radius,gap+.55f*d,w-gap-radius,gap+.55f*d,paint)
+            }
+            }
         }
         paint.style=Paint.Style.FILL
-        val fg=if(colored) skin.onPrimary else if(special && key.main!=" ") color else skin.ink
+        val fg=if(colored && (!bare || pushed)) skin.onPrimary else if(special && key.main!=" ") color else skin.ink
         if(key.main=="Stick") {
             val r=minOf(cx,cy)-gap-2*d
             if(r<=0) return
@@ -405,22 +412,17 @@ internal class KeyPainter(context:android.content.Context) {
         fun draw(text:String,x:Float,y:Float,size:Float,bright:Boolean=false) {
             if(text.isEmpty()) return
             paint.color=when {
-                bright || colored -> skin.onPrimary
+                bright || (colored && (!bare || pushed)) -> skin.onPrimary
                 y==cy || key.main in listOf("分词","锁定") -> fg
                 else -> skin.muted
             }
             paint.typeface=if(y==cy && special) Typeface.create("sans-serif-medium",Typeface.NORMAL) else Typeface.DEFAULT
+            paint.isFakeBoldText=bold
             paint.textSize=size
             val tw=paint.measureText(text)
             val available=(w-2*gap-if(key.cursor && key.caption.isEmpty() && w>52*d && x==cx) 32*d else 2*d).coerceAtLeast(d)
             if(tw>available) paint.textSize*=available/tw
-            // Difference with white inverts each destination pixel, including animated layers.
-            if(inverse && android.os.Build.VERSION.SDK_INT>=29) {
-                paint.color=Color.WHITE
-                paint.blendMode=BlendMode.DIFFERENCE
-            }
-            canvas.drawText(text,x,y-(paint.ascent()+paint.descent())/2,paint)
-            if(inverse && android.os.Build.VERSION.SDK_INT>=29) paint.blendMode=BlendMode.SRC_OVER
+            canvas.drawKeyInk(text,x,y-(paint.ascent()+paint.descent())/2,paint,inverse)
         }
         val hint=minOf(10f*d,h*.148f)
         val main=if(special && mainText.length>1) minOf(17f*d,h*.34f) else minOf(24f*d,h*.405f)
@@ -459,7 +461,7 @@ internal class KeyPainter(context:android.content.Context) {
             }
             icon!=null -> {
                 val r=minOf(main*.58f,w*.32f)
-                icon.setTint(if(colored) skin.onPrimary else glyphTint(if(arrow) mainText else key.main))
+                icon.setTint(if(colored && (!bare || pushed)) skin.onPrimary else glyphTint(if(arrow) mainText else key.main))
                 icon.setBounds((cx-r).toInt(),(cy-r).toInt(),(cx+r).toInt(),(cy+r).toInt())
                 icon.draw(canvas)
             }
