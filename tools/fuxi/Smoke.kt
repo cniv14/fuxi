@@ -28,11 +28,21 @@ private fun backgrounds() {
         check(SceneTexture.decode(tex).colors!!.all { it==0xffff0000.toInt() })
         check(runCatching { SceneTexture.decode(tex.copyOf(tex.size-1)) }.isFailure)
     }
-    for((id,v,e) in listOf(Triple("solid6",8,12),Triple("solid8",6,12),Triple("solid12",20,30),Triple("solid20",12,30),Triple("cube4",16,32))){
+    for((id,v,e) in listOf(Triple("solid6",8,12),Triple("solid4",5,10),Triple("solid8",24,96),Triple("solid12",600,1200),Triple("solid20",120,720),Triple("cube4",16,32))){
         val shape=SolidMesh(id)
         check(shape.vertices.size==v && shape.edges.size==e)
-        shape.project(2.0,720f)
-        check(shape.projected.all { point->point.all { it.isFinite() } })
+        val degree=IntArray(v)
+        for((i,j) in shape.edges){ degree[i]++;degree[j]++ }
+        check(degree.all { it==2*e/v })
+        check(shape.vertices.all { a -> abs(a.sumOf { it*it }-1)<1e-8 })
+        shape.project(0.0,720f)
+        val initial=shape.lines.clone()
+        repeat(64){ frame ->
+            shape.project(frame*.37,720f)
+            check(shape.lines.size==4*e && shape.lines.all { it.isFinite() && abs(it)<720f })
+        }
+        check(!shape.lines.contentEquals(initial))
+        check(SolidMesh(id).projected!==shape.projected)
     }
     val dir=java.nio.file.Files.createTempDirectory("scene").toFile()
     try {
@@ -104,21 +114,26 @@ fun main(args: Array<String>) = runBlocking {
         val reopened=File(tree,"second.zip")
         val packetFile=File(tree,"backup.fxb")
         val sample="模型与词库".repeat(2000)
-        BackupArchive.records.forEach { File(source,it).writeText(sample) }
+        BackupArchive.records.filterNot { it=="clipboard" }.forEach { File(source,it).writeText(sample) }
         File(source,"rime/test/source").mkdirs()
         File(source,"rime/test/source/test.schema.yaml").writeText("schema: test")
         File(source,"models").mkdir()
         val modelBytes=java.util.Random(44).let { rng -> ByteArray(600000).also { rng.nextBytes(it) } }
         File(source,"models/test").writeBytes(modelBytes)
+        val media="skin_media/0123456789abcdef0123456789abcdef"
+        val bytes=byteArrayOf(0,1,-1,42)
+        File(source,media).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
         File(source,"sync_local").writeText("never export")
         File(source,"config.json").writeText("{}")
         val config=File(tree,"config.zip")
         val dest=File(tree,"config").apply { mkdir() }
         BackupArchive.pack(source,source,config,true)
         BackupArchive.unpack(config,dest,true)
+        check(File(dest,media).readBytes().contentEquals(bytes))
         check(!File(dest,"clipboard").exists() && !File(dest,"sync_local").exists())
         check(File(dest,"settings").readText()==sample && File(dest,"models/test").length()==600000L)
         check(runCatching { BackupArchive.unpack(config,File(tree,"bad")) }.isFailure)
+        File(source,"clipboard").writeText(sample)
         BackupArchive.pack(source,source,zip)
         val salt=BackupArchive.salt()
         val password="测试备份密码1234"
@@ -131,6 +146,7 @@ fun main(args: Array<String>) = runBlocking {
         check(runCatching { unpackPacket(sealed.clone().apply { this[400000]=(this[400000]+1).toByte() }) }.isFailure)
         check(unpackPacket(sealed).second.contentEquals(derived))
         BackupArchive.unpack(reopened,restore)
+        check(File(restore,media).readBytes().contentEquals(bytes))
         check(File(restore,"profile").readText()==sample && !File(restore,"sync_local").exists())
         check(File(restore,"models/test").readBytes().contentEquals(modelBytes))
         check(File(restore,"rime/test/source/test.schema.yaml").readText()=="schema: test")
@@ -214,6 +230,31 @@ fun main(args: Array<String>) = runBlocking {
         }
         FuxiEngine.Tables(File(raw, "fuxi_wubi86.tsv").readBytes()+File(raw,"extra_wubi.tsv").readBytes(), mapped, natural,
             File(raw, "fuxi_english.tsv").readBytes(), root.absolutePath, File(raw,"extra_pinyin.tsv").readBytes(),File(raw,"extra_natural.tsv").readBytes(),model)
+    }
+    run {
+        val saved=CustomLayout.nine.copy(toolbar=listOf("settings"),wallpaper="scene:"+"a".repeat(32))
+        val encoded=saved.encode()
+        val simple=CustomLayout.forInput(encoded,true)
+        val rows=simple.letters.rows.map { row -> row.keys.map { it.main } }
+        check(rows.size==4 && rows.flatten().filter { it.length==1 && it[0] in 'a'..'z' }
+            .joinToString("")=="qwertyuiopasdfghjklzxcvbnm")
+        check(rows[2].first()=="⇧" && rows[2].last()=="⌫")
+        check(rows.last()==listOf("123","符号","，"," ","。","language","↵"))
+        val digits=simple.numbers.rows.flatMap { it.keys }.map { it.main }
+        check(digits.containsAll((0..9).map { it.toString() }+listOf("ABC","⌫","↵","符号")))
+        val nineKey=CustomLayout.forInput(encoded,true,true)
+        check(nineKey.letters.rows.flatMap { it.keys }.map { it.main }.filter { it.startsWith("letters:") }==
+            CustomLayout.nine.letters.rows.flatMap { it.keys }.map { it.main }.filter { it.startsWith("letters:") })
+        check(nineKey.letters.rows.last().keys.any { it.main=="qwerty" })
+        check(simple.letters.rows.first().keys.joinToString("") { it.hold }=="1234567890")
+        check(simple.toolbar.containsAll(listOf("tools","Layouts","hide")))
+        check(CustomLayout.forInput(encoded,false,true)==saved)
+        for(page in listOf(simple.letters,simple.numbers,nineKey.letters)) {
+            check(page.rows.flatMap { it.keys }.all { !it.hasWheel && it.up==it.hold && it.down.isEmpty() })
+            check(page.slots(320,200).all { it.left>=0 && it.right<=320 && it.right-it.left>=32 })
+        }
+        check(CustomLayout.forInput(encoded,false)==saved)
+        check(CustomLayout.forInput("",false)==CustomLayout.default)
     }
     val layoutKeys=CustomLayout.default.letters
     val nearby=layoutKeys.neighbours(layoutKeys.slots(1000,560))

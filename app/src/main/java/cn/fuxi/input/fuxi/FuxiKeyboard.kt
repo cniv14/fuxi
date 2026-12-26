@@ -104,7 +104,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var cloudJob:Job?=null
     private val effects=KeyEffects(this,{ painter.skin },{ if(::preview.isInitialized) preview.flightTarget() else null })
     fun effect(source:View,key:String,launch:Boolean) {
-        if(!personal) return
+        if(simple || !personal) return
         val letter=key.singleOrNull()?.isLetterOrDigit()==true && key[0].code<128
         val fly=launch && !literalInput && prefs.flag("flight",false) && (letter || key.startsWith("letters:"))
         val glow=!launch && prefs.flag("glow",false)
@@ -370,9 +370,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val modes=files.modes()
         selection=prefs.chosen(modes)
         titles=modes.associate { it.key to it.label }
-        layout=CustomLayout.read(prefs.string("key_layout"))
-        painter=KeyPainter(ime)
-        canAnimate=supports(info)&&!prefs.flag("private",false)
+        simple=prefs.flag("minimal_keyboard",false)
+        layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
+        painter=KeyPainter(ime,simple)
+        canAnimate=!simple && supports(info)&&!prefs.flag("private",false)
         typing=if(direct) TypingMode() else prefs.typingMode
         nextDoubleClose=false
         nextSingleClose=false
@@ -382,7 +383,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         updateBackground()
         rows.layoutParams=LayoutParams(-1,minOf(dp(prefs.number("height",236)),(resources.displayMetrics.heightPixels*.48f).toInt()))
         normalHeight=rows.layoutParams.height
-        preview=CompositionView(ime,prefs,true).apply {
+        preview=CompositionView(ime,prefs,true,simple=simple).apply {
             visibility=GONE
             reshape=::reshapeCode
             tune=::tuneWord
@@ -413,6 +414,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 }
             }
         }
+        else if(simple) scene.setBackgroundColor(0xffe5e8ed.toInt())
         else scene.background=painter.skin.backdrop()
     }
 
@@ -496,6 +498,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     var painter=KeyPainter(ime)
+        private set
+    var simple=false
         private set
     private var layout=CustomLayout.default
     private var titles=emptyMap<String,String>()
@@ -596,15 +600,15 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val grid=KeyboardGrid(ime,page)
         neighbours=emptyMap()
         val letters=tab==KeyboardPage.Letters && screen==null && !privateField && !direct
-        val spelling=letters && prefs.flag("drag_spell",false) && searchPanel==null
+        val spelling=!simple && letters && prefs.flag("drag_spell",false) && searchPanel==null
         if(spelling) grid.spelling(prefs,::spell)
-        glideEnabled=letters && !spelling && prefs.flag("glide_input",false)
+        glideEnabled=!simple && letters && !spelling && prefs.flag("glide_input",false)
         if(glideEnabled) {
             grid.startDistance=prefs.number("glide_distance",135)
             grid.glide=::glide
             grid.trailColor(painter.skin.accent)
         }
-        if(letters && !spelling && prefs.flag("draw_gestures") && searchPanel==null && !prefs.flag("private",false)) {
+        if(!simple && letters && !spelling && prefs.flag("draw_gestures") && searchPanel==null && !prefs.flag("private",false)) {
             grid.trailColor(painter.skin.accent)
             grid.minSize=prefs.number("draw_size",66).coerceIn(42,120)
             grid.canDraw={ !composing && !waiting && searchPanel==null && draft==null }
@@ -621,6 +625,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(letters && !nativeInput && prefs.flag("adjacent_keys",true)) grid.onNeighbours={ neighbours=it }
         for((r,row) in page.rows.withIndex()) for((c,key) in row.keys.withIndex()) {
             val bound=when {
+                simple -> key
                 key.main=="123" && key.down.isEmpty() && key.wheel.isEmpty() -> key.copy(down="Unicode")
                 key.main=="，" && key.wheel.isEmpty() && (key.down=="," || key.up=="1" && key.down=="。") -> key.copy(down="language")
                 key.main=="。" && key.wheel.isEmpty() && key.up=="0" && key.down=="?" -> key.copy(down=".")
@@ -1586,6 +1591,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 refresh()
             }
             key=="qwerty" || key=="t9" -> {
+                if(simple){
+                    chooseSimple(key=="t9")
+                    return
+                }
                 val saved=CustomLayout.read(prefs.string("key_layout")).letters
                 val target=when {
                     key=="t9" -> CustomLayout.nine.letters
@@ -1711,7 +1720,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun tool(view:View,weight:Float=1f,active:Boolean=false) {
         val skin=painter.skin
         val n=strip.childCount
-        val color=if(active) skin.accent else skin.colors[n.coerceIn(skin.colors.indices)]
+        val color=if(simple) 0xff39414b.toInt() else if(active) skin.accent else skin.colors[n.coerceIn(skin.colors.indices)]
         if(view is TextView) {
             view.setTextColor(color)
             view.includeFontPadding=false
@@ -1870,7 +1879,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             "settings" -> icon(R.drawable.ic_baseline_settings_24,"伏羲输入法设置") { ime.settings(-1) }
             "Clipboard" -> icon(R.drawable.ic_clipboard,"剪贴板，长按常用语",{ action("Phrases") }) { action(item) }
             "Phrases" -> icon(R.drawable.ic_phrases,"常用语") { action(item) }
-            "Layouts" -> icon(R.drawable.ic_layout,"切换或新建布局") { action(item) }
+            "tools" -> if(simple) icon(R.drawable.ic_fx_squares,"工具") { openPanel("tools") }
+            "Layouts" -> if(simple) icon(R.drawable.ic_layout,"选择键盘") { openPanel("Layouts") }
+                else icon(R.drawable.ic_layout,"切换或新建布局") { action(item) }
             "theme" -> if(editing) tool(textButton("返回",13f) { returnToMain() },active=true)
                 else icon(R.drawable.ic_baseline_palette_24,"主题") { ime.settings(0) }
             "width" -> tool(textButton(if(typing.wide) "全角" else "半角",11f) { setWidth(false) }.apply {
@@ -1887,6 +1898,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             "punct" -> tool(textButton(if(typing.chinese) "中符" else "英符",13f) { setWidth(true) }.apply {
                 contentDescription=if(typing.chinese) "中文标点，切换为英文标点" else "英文标点，切换为中文标点"
             },1.12f,typing.chinese)
+            "Emoji" -> if(simple) icon(R.drawable.ic_fx_emoji,"表情") { action(item) }
+                else tool(textButton("表情") { action(item) })
             "Voice" -> icon(R.drawable.ic_fx_mic,"语音输入") { action(item) }
             "Polish" -> icon(R.drawable.ic_fx_spark,"AI 润色") { action(item) }
             "Paste" -> icon(R.drawable.ic_fx_paste,"粘贴") { action(item) }
@@ -2004,6 +2017,78 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             },{ if(searchPanel!=null) leaveSearch() else returnToMain() })
     }
 
+    private fun chooseSimple(nine:Boolean) {
+        prefs.set("minimal_nine",nine)
+        layout=CustomLayout.forInput("",true,nine)
+        panel=false
+        editing=false
+        numbers=false
+        screen=null
+        buildRows()
+        render()
+    }
+
+    private fun simplePanel(layouts:Boolean,exit:()->Unit):View {
+        val grid=LinearLayout(ime).apply { orientation=VERTICAL }
+        val nine=prefs.flag("minimal_nine",false)
+        fun row()=LinearLayout(ime).also { grid.addView(it,LayoutParams(-1,0,1f)) }
+        fun LinearLayout.cell(label:String,drawable:Int,selected:Boolean=false,click:()->Unit){
+            val ink=if(selected) 0xff2466b5.toInt() else 0xff303841.toInt()
+            addView(TextView(ime).apply {
+                text=label
+                textSize=14f
+                gravity=Gravity.CENTER
+                setTextColor(ink)
+                isSelected=selected
+                background=GradientDrawable().apply {
+                    cornerRadius=dp(9).toFloat()
+                    setColor(if(selected) 0xffedf5ff.toInt() else Color.WHITE)
+                    if(selected)setStroke(dp(1),ink)
+                }
+                val image=ime.getDrawable(drawable)?.mutate()
+                image?.setBounds(0,0,dp(22),dp(22))
+                image?.setTint(ink)
+                setCompoundDrawables(null,image,null,null)
+                compoundDrawablePadding=dp(4)
+                setOnClickListener { click() }
+            },LayoutParams(0,-1,1f).apply { setMargins(dp(3),dp(3),dp(3),dp(3)) })
+        }
+        if(layouts){
+            row().apply {
+                cell("26 键",R.drawable.ic_layout,!nine){ chooseSimple(false) }
+                cell("九宫格",R.drawable.ic_fx_squares,nine){ chooseSimple(true) }
+            }
+            row().apply {
+                cell("数字键盘",R.drawable.ic_fx_squares){ exit();action("123") }
+                cell("返回",R.drawable.ic_fx_prev){ exit() }
+            }
+        }else{
+            row().apply {
+                cell("键盘",R.drawable.ic_layout){ openPanel("Layouts") }
+                cell("剪贴板",R.drawable.ic_clipboard){ exit();action("Clipboard") }
+                cell("常用语",R.drawable.ic_phrases){ exit();action("Phrases") }
+                cell("编辑",R.drawable.ic_clip_edit){ exit();action("Edit") }
+            }
+            row().apply {
+                cell("语音",R.drawable.ic_fx_mic){ exit();action("Voice") }
+                cell("表情",R.drawable.ic_fx_emoji){ exit();action("Emoji") }
+                cell("输入方案",R.drawable.ic_fx_book){ exit();ime.settings(2) }
+                cell("设置",R.drawable.ic_baseline_settings_24){ exit();ime.settings(-1) }
+            }
+            row().apply {
+                cell("切换输入法",R.drawable.ic_baseline_language_24){ exit();action("picker") }
+                cell("完整模式",R.drawable.ic_fx_shelf){
+                    prefs.set("minimal_keyboard",false)
+                    exit()
+                    ime.requestHideSelf(0)
+                    toast("下次打开键盘时恢复完整模式")
+                }
+                cell("返回",R.drawable.ic_fx_prev){ exit() }
+            }
+        }
+        return grid
+    }
+
     private fun openPanel(kind:String) {
         closeFloat()
         dismissNumber()
@@ -2024,7 +2109,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         keys.forEach { it.cancel() }
         rows.removeAllViews()
         val exit={ panel=false; buildRows(); render() }
-        val view=if(kind=="Layouts") LayoutPicker(ime,prefs,layout,{ chosen ->
+        val view=if(simple && kind in listOf("tools","Layouts")) simplePanel(kind=="Layouts",exit)
+        else if(kind=="Layouts") LayoutPicker(ime,prefs,layout,{ chosen ->
             editing=false
             numbers=false
             screen=null

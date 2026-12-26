@@ -12,7 +12,7 @@ internal object BackupArchive {
     private const val BLOCK=256*1024
     private const val LIMIT=2L*1024*1024*1024
     private val magic="FUXIBK01".toByteArray()
-    val folders=listOf("rime","native_rime","builtin_2","models","key_icons","backgrounds")
+    val folders=listOf("rime","native_rime","builtin_2","models","key_icons","backgrounds","skin_media")
     val records=listOf("settings","presets","profile","clipboard")
     fun salt()=ByteArray(16).also { SecureRandom().nextBytes(it) }
     fun key(password:String,salt:ByteArray):ByteArray {

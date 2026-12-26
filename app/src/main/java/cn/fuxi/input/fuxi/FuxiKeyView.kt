@@ -21,7 +21,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private var sliding=false
     private var steps=0
     private var deleteX=0f
-    private val punctuation=key.main=="，" || key.main=="。"
+    private val punctuation=!board.simple && (key.main=="，" || key.main=="。")
     private val shortcut=key.wheel.isEmpty() && (key.main=="，" && key.down in listOf("language",",") ||
         key.main=="。" && key.down==".")
     private var stickX=0f
@@ -105,6 +105,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 
     private fun track(event: MotionEvent) {
+        if(board.simple && key.main!="Stick") return
         val dx = event.x - startX
         val dy = event.y - startY
         if(languageHold && maxOf(abs(dx),abs(dy))>8*d) {
@@ -204,7 +205,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 postInvalidateDelayed(95)
                 if (board.haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 board.dismissGroup()
-                if(key.main!="Stick" && key.main!="Trackpad")
+                if((!board.simple || key.main=="⌫" || key.hold.isNotEmpty()) && key.main!="Stick" && key.main!="Trackpad")
                     postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> if (isPressed) track(event)
@@ -284,7 +285,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 }
 
-internal class KeyPainter(context:android.content.Context) {
+internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false) {
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
     val skin=KeyboardSkin(prefs)
@@ -321,10 +322,42 @@ internal class KeyPainter(context:android.content.Context) {
         if(id.length!=32 || id.any { it !in "0123456789abcdef" }) return null
         return assets.get(id) ?: BitmapFactory.decodeFile(java.io.File(imageRoot,"$id.png").path)?.also { assets.put(id,it) }
     }
+    private fun simpleKey(canvas:Canvas,key:Key,title:String,w:Float,h:Float,pressed:Boolean) {
+        val x=w/2
+        val light=key.main==" " || key.main.startsWith("letters:") ||
+            (key.main.length==1 && (key.main[0].isLetterOrDigit() || key.main in listOf("，","。",".")))
+        val gap=2*d
+        val r=6*d
+        paint.color=0xffb4bac2.toInt()
+        canvas.drawRoundRect(gap,4*d,w-gap,h-2*d,r,r,paint)
+        paint.color=when { pressed->0xffacbbcf.toInt(); light->Color.WHITE; else->0xffccd2db.toInt() }
+        canvas.drawRoundRect(gap,3*d,w-gap,h-3*d,r,r,paint)
+        val ink=0xff22272e.toInt()
+        val icon=if(key.caption.isEmpty())icons[key.main] else null
+        if(icon!=null){
+            val radius=minOf(12*d,w*.31f,h*.26f).toInt()
+            icon.setBounds(x.toInt()-radius,(h/2).toInt()-radius,x.toInt()+radius,(h/2).toInt()+radius)
+            icon.setTint(ink)
+            icon.draw(canvas)
+            return
+        }
+        fun text(value:String,y:Float,size:Float,color:Int){
+            paint.color=color
+            paint.textSize=minOf(size*d,h*.4f)
+            val width=paint.measureText(value)
+            if(width>w-7*d)paint.textSize*=(w-7*d).coerceAtLeast(d)/width
+            canvas.drawText(value,x,y-(paint.ascent()+paint.descent())/2,paint)
+        }
+        if(key.up.isNotEmpty())text(key.up,h*.22f,10f,0xff646d78.toInt())
+        text(title,h*(if(key.up.isEmpty()) .5f else .61f),
+            if(key.main==" ") 13f else if(title.length==1) 21f else 16f,ink)
+    }
+
     fun drawKey(canvas:Canvas,key:Key,mainText:String,upText:String,downText:String,
                 width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="",
                 stickX:Float=0f,stickY:Float=0f,digitMenu:Boolean=false) {
         if(key.main=="Spacer") return
+        if(simple && key.main!="Stick") return simpleKey(canvas,key,mainText,width.toFloat(),height.toFloat(),isPressed || (shifted && key.main=="⇧"))
         val w=width.toFloat()
         val h=height.toFloat()
         val cx=w/2

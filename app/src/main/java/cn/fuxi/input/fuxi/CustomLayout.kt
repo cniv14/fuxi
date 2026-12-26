@@ -158,6 +158,41 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
         private val extended=oldLetters.change(1,KeyRow(
             listOf(Key("分词",width=.5f))+FuxiLayout.rows[1]+Key("锁定",width=.5f)))
         val default=CustomLayout(extended,KeyPage(FuxiLayout.numbers.map { KeyRow(it) }))
+        private val minimal by lazy {
+            fun letters(text:String,hints:String)=text.zip(hints){ letter,hint ->
+                Key(letter.toString(),up=hint.toString(),hold=hint.toString())
+            }
+            val alphabet=KeyPage(listOf(
+                KeyRow(letters("qwertyuiop","1234567890")),
+                KeyRow(letters("asdfghjkl","@#%&*()-+"),inset=.5f),
+                KeyRow(listOf(Key("⇧",width=1.5f))+letters("zxcvbnm","~/:;!?_")+Key("⌫",width=1.5f)),
+                KeyRow(listOf(Key("123",width=1.3f),Key("符号",caption="符号"),Key("，"),Key(" ",width=3f),
+                    Key("。"),Key("language",width=1.3f,caption="中英"),Key("↵",width=1.4f)))
+            ))
+            val digits=KeyPage(FuxiLayout.numbers.map { row ->
+                KeyRow(row.map { Key(it.main,width=it.width,caption=if(it.main=="符号") "符号" else it.caption) })
+            })
+            CustomLayout(alphabet,digits,toolbar=listOf("tools","Layouts","Emoji","Clipboard","Voice","hide"))
+        }
+        private val minimalNine by lazy {
+            val groups=FuxiLayout.nine.take(3).map { row ->
+                KeyRow(row.map { key ->
+                    val hint=key.up.takeIf { it.singleOrNull()?.isDigit()==true }.orEmpty()
+                    Key(key.main,up=hint,hold=hint,width=key.width,caption=when(key.main){
+                        "符号" -> "符号"
+                        "锁定","分词" -> key.main
+                        else -> if(key.main.startsWith("letters:")) key.main.drop(8).uppercase() else ""
+                    })
+                })
+            }
+            minimal.copy(letters=KeyPage(groups+KeyRow(listOf(Key("123"),Key("qwerty",caption="26键"),
+                Key(" ",width=2.5f),Key("。",up="0",hold="0"),Key("language",caption="中英"),Key("↵")))))
+        }
+        fun forInput(saved:String,simple:Boolean,nineKey:Boolean=false)=when {
+            !simple -> read(saved)
+            nineKey -> minimalNine
+            else -> minimal
+        }
         val nine=CustomLayout(KeyPage(FuxiLayout.nine.map { KeyRow(it) }),default.numbers)
         val classic=CustomLayout(default.letters,initial(FuxiLayout.classicNumbers))
         fun read(value:String):CustomLayout {

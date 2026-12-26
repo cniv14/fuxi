@@ -452,7 +452,7 @@ class KeyboardEditor : ComponentActivity() {
                                 .setMessage("选择 ZIP 或 scene.pkg（最多 128 MB）。读取最多八层图片并添加触摸视差，忽略脚本、着色器和不支持的纹理。建议在主题配色里降低键帽不透明度。")
                                 .setPositiveButton("选择文件") { _,_ -> chooseScene.launch("*/*") }
                                 .setNegativeButton("取消",null).show()
-                            4 -> choose("超立方体 · 选择形状",SolidMesh.choices.values.toList()){
+                            4 -> choose("几何背景 · 选择形状",SolidMesh.choices.values.toList()){
                                 modify(draft.copy(wallpaper=SolidMesh.choices.keys.elementAt(it)))
                             }
                         }

@@ -152,6 +152,12 @@ internal class LiveWallpaper private constructor(
         shape.project(elapsed,size)
         val points=shape.projected
         val h=bounds.height().toFloat()
+        if(shape.edges.size>=700){
+            paint.strokeWidth=max(1f,d*.55f)
+            paint.color=skin.alpha(skin.accent,90)
+            canvas.drawLines(shape.lines,paint)
+            return
+        }
         for(copy in -1..1){
             canvas.save()
             canvas.translate(bounds.width()*.47f*copy,h*.03f)

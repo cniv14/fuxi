@@ -9,25 +9,31 @@ import android.view.View
 import android.widget.*
 
 internal class CompositionView(context:Context, private val p:FuxiPrefs,
-    private val interactive:Boolean=false, private val wheelPreview:Boolean=false, guideDemo:Boolean=false) : LinearLayout(context) {
+    private val interactive:Boolean=false, private val wheelPreview:Boolean=false, guideDemo:Boolean=false,private val simple:Boolean=false) : LinearLayout(context) {
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
-    private val invert=p.flag("inverse_keys",false) && android.os.Build.VERSION.SDK_INT>=29
+    private fun tone(index:Int)=if(!simple)p.color(index) else when(index){
+        0,1 -> 0xffe5e8ed.toInt()
+        3 -> 0xffffffff.toInt()
+        4 -> 0xff2165b6.toInt()
+        else -> 0xff22272e.toInt()
+    }
+    private val invert=!simple && p.flag("inverse_keys",false) && android.os.Build.VERSION.SDK_INT>=29
     private fun pane(key:String,index:Int,radius:Int):GradientDrawable{
-        val color=p.color(index)
+        val color=tone(index)
         return GradientDrawable().apply {
             cornerRadius=dp(radius).toFloat()
-            if(!p.flag(key,false))setColor(color) else {
+            if(simple || !p.flag(key,false))setColor(color) else {
                 val a=p.number("glass",36).coerceIn(15,85)*255/100
                 fun tint(c:Int)=androidx.core.graphics.ColorUtils.setAlphaComponent(c,a)
                 orientation=GradientDrawable.Orientation.TOP_BOTTOM
                 colors=intArrayOf(tint(androidx.core.graphics.ColorUtils.blendARGB(color,-1,.32f)),
-                    tint(color),tint(androidx.core.graphics.ColorUtils.blendARGB(color,p.color(4),.12f)))
+                    tint(color),tint(androidx.core.graphics.ColorUtils.blendARGB(color,tone(4),.12f)))
                 setStroke(maxOf(1,dp(1)),0x50ffffff)
             }
         }
     }
     private fun bg(index:Int)=GradientDrawable().apply {
-        setColor(p.color(index))
+        setColor(tone(index))
         cornerRadius=dp(p.number("radius",9)).toFloat()
     }
     var reshape:(Int,Boolean,Float)->Unit={ _,_,_ -> }
@@ -96,7 +102,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         gravity=Gravity.CENTER
         setSingleLine()
         includeFontPadding=false
-        setTextColor(if(invert) -1 else p.color(ink))
+        setTextColor(if(invert) -1 else tone(ink))
     }
     // Reserve the chosen height across raw, converted and idle states.
     private fun lineHeight(size:Int,font:String):Int {
@@ -206,7 +212,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             offset+=word.code.length
             val mark=if(offset in boundaries) "│" else ""
             val item=label(word.code+mark,codeSize,4,"code_font").apply {
-                setTextColor(if(invert) -1 else if(index==at) p.color(4) else p.color(2))
+                setTextColor(if(invert) -1 else if(index==at) tone(4) else tone(2))
                 setPadding(dp(1),0,dp(1),0)
                 paint.isUnderlineText=index<fixedCount
                 spelling(index,edit)
@@ -214,7 +220,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             line.addView(item,LayoutParams(-2,-1))
         }
         if(tail.isNotEmpty()) line.addView(label(tail,codeSize,4,"code_font").apply {
-            setTextColor(if(invert) -1 else p.color(4))
+            setTextColor(if(invert) -1 else tone(4))
         },LayoutParams(-2,-1))
         val end=at==parts.lastIndex
         spellings.reveal(if(end) line.childCount-1 else at,end)

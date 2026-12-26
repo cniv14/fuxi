@@ -286,6 +286,7 @@ class ControlCenter : ComponentActivity() {
         when(page) {
             0 -> appearance()
             1 -> {
+                keyboardMode()
                 card("键盘设计") {
                     item("动态皮肤","液态玻璃、轮盘与皮肤包") { go(0) }
                     item("布局编辑器","按键、页面、工具栏、背景图与预设") { openEditor() }
@@ -326,7 +327,7 @@ class ControlCenter : ComponentActivity() {
             Triple("候选栏设置","轮盘 滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
             Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
-            Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
+            Triple("自定义键盘","极简模式 完整模式 工具栏 背景图 按键 九宫格 编辑 预设",1),
             Triple("插件管理","插件 APK 安装 更新 卸载 壁纸 MPKG 语音",19),
             Triple("主题外观","键帽 无边框 文字加粗 粗体 实时反色 十字光标",0),
             Triple("语音与 AI 润色","听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
@@ -959,7 +960,7 @@ class ControlCenter : ComponentActivity() {
                     if(i==2){
                         val options=SolidMesh.choices
                         val selected=options.keys.indexOf(p.string("solid_id","cube4"))
-                        AlertDialog.Builder(this@ControlCenter).setTitle("超立方体 · 选择形状")
+                        AlertDialog.Builder(this@ControlCenter).setTitle("几何背景 · 选择形状")
                             .setSingleChoiceItems(options.values.toTypedArray(),selected){ dialog,index->
                                 p.store.edit().putString("solid_id",options.keys.elementAt(index)).putInt("scene",2).apply()
                                 dialog.dismiss();show()
@@ -969,7 +970,7 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
-            if(scene==2)note((SolidMesh.choices[p.string("solid_id","cube4")] ?: "四维超立方体")+"    ·    自动四维旋转，点超立方体切换形状")
+            if(scene==2)note((SolidMesh.choices[p.string("solid_id","cube4")] ?: "四维超立方体")+"    ·    点超立方体切换形状。正六面体保留原效果，其余展示四维旋转投影。")
             if(scene in 1..2)slider("动画帧率上限","scene_rate",12,48,30)
             line {
                 button("导入壁纸"){pick("wall_in")}
@@ -1471,8 +1472,16 @@ class ControlCenter : ComponentActivity() {
         p.set("guide_v4",true)
         if(history.back()) navigate() else finish()
     }
+    private fun keyboardMode() {
+        card("键盘模式") {
+            toggle("极简模式","minimal_keyboard",false)
+            note("开启后点工具栏的键盘图标选择 26 键或九宫格。长按带小标的按键输入数字或符号。关闭即恢复完整模式和原有布局。下次打开键盘时生效。")
+        }
+    }
+
     private fun guide(step:Int) {
-        val headings=listOf("启用伏羲输入法","挑选输入方案","试试分词选字","熟悉键盘手势","定制你的键盘")
+        val simple=p.flag("minimal_keyboard",false)
+        val headings=listOf("启用伏羲输入法","挑选输入方案","试试分词选字",if(simple) "常用按键" else "熟悉键盘手势",if(simple) "试试数字键盘" else "定制你的键盘")
         body.line(2) {
             put(label("使用引导    ${step+1} / ${headings.size}",15,accent,true),0,1f)
             put(chip("  跳过  ") { closeGuide() })
@@ -1490,10 +1499,11 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(48),dp(48)))
                 put(label(headings[step],22,Color.WHITE,true),12,1f)
             }
-            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。","调节上下滑距离，试试标点全半角。","字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "随时可以在自定义键盘里切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
         }
         when(step) {
             0 -> {
+                keyboardMode()
                 val manager=getSystemService(InputMethodManager::class.java)
                 val enabled=manager.enabledInputMethodList.firstOrNull { it.packageName==packageName }
                 val active=enabled!=null && Settings.Secure.getString(contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)==enabled.id
@@ -1546,7 +1556,10 @@ class ControlCenter : ComponentActivity() {
                     note("全拼 nihao   ·   自然码 nihk   ·   五笔 wqvb")
                 }
             }
-            3 -> card {
+            3 -> if(simple) card("极简模式") {
+                note("点工具栏的键盘图标选择 26 键或九宫格。点「中英」切换语言，点 ⇧ 切换大小写。点「123」打开数字页，点 ABC 返回字母页。")
+                note("点「符号」选择标点，长按退格连续删除。输入拼音后点候选选词，空格确认，回车输入原码。")
+            } else card {
                 line {
                     for((drawable,text) in listOf(R.drawable.fuxi_xiantian to "先天 · 半角  , !",R.drawable.fuxi_houtian to "后天 · 全角  ，！")) {
                         put(label(text,14,accent,true).apply {
@@ -1577,14 +1590,14 @@ class ControlCenter : ComponentActivity() {
             }
             4 -> {
                 card("数字键盘") {
-                    note("数字键整键轻点输入，长按打开轮盘。先选内圈类别，再点外圈符号，也可以拖动后松手。")
+                    note(if(simple) "点数字输入，点 ABC 返回字母页。" else "数字键整键轻点输入，长按打开轮盘。先选内圈类别，再点外圈符号，也可以拖动后松手。")
                     put(EditText(this@ControlCenter).apply {
                         inputType=android.text.InputType.TYPE_CLASS_NUMBER
                         hint="点这里试试数字键盘"
                         setSingleLine()
                     },8)
                 }
-                card("制作预设") {
+                if(!simple) card("制作预设") {
                     note("长按全键盘的 123 临时切到九宫格。要常用，选「预设 → 九宫格字母」并保存。输入 64426 试打「你好」，按大写字母方向滑动可指定单个编码。长按编码或候选栏的 × 可修改拼音。")
                     note("选中按键后可拖动、复制或修改功能。向下滚动可调整键宽、行高和留白。")
                     note("点「＋ 页面」新建页面并分配 ID，再绑定到按键或工具栏。点「预设」保存所有页面和背景图。载入后可继续编辑，点右上角「保存」应用到键盘。")
