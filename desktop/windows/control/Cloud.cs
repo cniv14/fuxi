@@ -308,10 +308,17 @@ partial class Center {
     }
     void ReceiveClip(string text){
         if(string.IsNullOrEmpty(text))return;
-        Clipboard.SetText(text);
+        // TransferClip has already advanced the revision. A busy clipboard must
+        // not turn the next retry into an "unchanged" response.
+        try{Clipboard.SetText(text);}
+        catch(ExternalException){clipRev="0";throw;}
         ReportSync("已接收 · "+lastOrigin);
         seenClip=GetClipboardSequenceNumber();
     }
+    static bool ProtectedClipboard()=>
+        Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") ||
+        Clipboard.ContainsData("CanIncludeInClipboardHistory") ||
+        Clipboard.ContainsData("CanUploadToCloudClipboard");
     bool signingIn;
     async void SyncTick(){
         if(signingIn||loginRejected)return;
@@ -322,10 +329,9 @@ partial class Center {
         if(autoClip&&seq!=seenClip){
             try{
                 pendingClip=null;
-                if(!Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") &&
-                   !Clipboard.ContainsData("CanIncludeInClipboardHistory") &&
-                   !Clipboard.ContainsData("CanUploadToCloudClipboard") && Clipboard.ContainsText()){
+                if(!ProtectedClipboard() && Clipboard.ContainsText()){
                     var t=Clipboard.GetText();
+                    if(seq!=GetClipboardSequenceNumber())return;
                     if(!string.IsNullOrWhiteSpace(t)&&Strict.GetByteCount(t)<=65536)pendingClip=t;
                 }
                 seenClip=seq;
@@ -344,11 +350,15 @@ partial class Center {
             string summary="";
             Exception clipError=null;
             if(autoClip)try{
-                var received=await System.Threading.Tasks.Task.Run(()=>TransferClip(account,text));
-                if(seq==GetClipboardSequenceNumber()){
-                    pendingClip=null;
-                    if(text==null)ReceiveClip(received);
-                    summary=text!=null?"剪贴板已同步":received.Length>0?"来自 "+lastOrigin:lastOrigin!=""?"剪贴板 · "+lastOrigin:"剪贴板已是最新";
+                if(ProtectedClipboard() || seq!=GetClipboardSequenceNumber()){
+                    summary="剪贴板已受保护或正在变化，跳过本次同步";
+                }else{
+                    var received=await System.Threading.Tasks.Task.Run(()=>TransferClip(account,text));
+                    if(seq==GetClipboardSequenceNumber()){
+                        pendingClip=null;
+                        if(text==null)ReceiveClip(received);
+                        summary=text!=null?"剪贴板已同步":received.Length>0?"来自 "+lastOrigin:lastOrigin!=""?"剪贴板 · "+lastOrigin:"剪贴板已是最新";
+                    }
                 }
             }catch(LoginRejected){throw;}
             catch(Exception failure){clipError=failure;}
