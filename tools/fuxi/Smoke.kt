@@ -122,7 +122,6 @@ fun main(args: Array<String>) = runBlocking {
         File(source,"models/test").writeBytes(modelBytes)
         val media="skin_media/0123456789abcdef0123456789abcdef"
         val bytes=byteArrayOf(0,1,-1,42)
-        File(source,media).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
         File(source,"sync_local").writeText("never export")
         File(source,"config.json").writeText("{}")
         val predictor="predictors/custom.bin"
@@ -144,19 +143,25 @@ fun main(args: Array<String>) = runBlocking {
             return moved
         }
         // Legacy archives contain no predictor entries, even when the destination has a model.
-        for(isConfig in listOf(false,true)) {
-            val legacy=File(tree,"legacy-$isConfig.zip")
-            val records=File(tree,"records-$isConfig").apply { mkdir() }
-            for(name in listOf("settings","presets","profile",if(isConfig)"config.json" else "clipboard"))
-                File(records,name).writeText(sample)
-            BackupArchive.pack(source,records,legacy,isConfig)
-            val stage=File(tree,"legacy-stage-$isConfig").apply { mkdir() }
-            BackupArchive.unpack(legacy,stage,isConfig)
-            val target=File(tree,"existing-$isConfig")
-            val local=File(target,predictor).apply { parentFile!!.mkdirs(); writeBytes(fxt1) }
-            check("predictors" !in install(stage,target))
-            check(local.readBytes().contentEquals(fxt1))
-            check(File(target,media).readBytes().contentEquals(bytes))
+        for(hasMedia in listOf(false,true)) {
+            if(hasMedia) File(source,media).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
+            for(isConfig in listOf(false,true)) {
+                val legacy=File(tree,"legacy-$isConfig-$hasMedia.zip")
+                val records=File(tree,"records-$isConfig-$hasMedia").apply { mkdir() }
+                for(name in listOf("settings","presets","profile",if(isConfig)"config.json" else "clipboard"))
+                    File(records,name).writeText(sample)
+                BackupArchive.pack(source,records,legacy,isConfig)
+                val stage=File(tree,"legacy-stage-$isConfig-$hasMedia").apply { mkdir() }
+                BackupArchive.unpack(legacy,stage,isConfig)
+                val target=File(tree,"existing-$isConfig-$hasMedia")
+                val local=File(target,predictor).apply { parentFile!!.mkdirs(); writeBytes(fxt1) }
+                val skin=File(target,media).apply { parentFile!!.mkdirs(); writeBytes(modelBytes) }
+                val moved=install(stage,target)
+                check("predictors" !in moved && ("skin_media" in moved)==hasMedia)
+                check(skin.readBytes().contentEquals(if(hasMedia) bytes else modelBytes))
+                check(local.readBytes().contentEquals(fxt1))
+                check(File(target,"models/test").readBytes().contentEquals(modelBytes))
+            }
         }
         File(source,predictor).apply { parentFile!!.mkdirs(); writeBytes(fxt1) }
         File(source,"predictors/second.bin").writeBytes(fxt2)
@@ -187,7 +192,9 @@ fun main(args: Array<String>) = runBlocking {
         check(File(restore,"rime/test/source/test.schema.yaml").readText()=="schema: test")
         for(stage in listOf(dest,restore)){
             val clean=File(tree,"clean-"+stage.name).apply { check(mkdir()) }
-            check("predictors" in install(stage,clean))
+            val moved=install(stage,clean)
+            check("predictors" in moved && "skin_media" in moved)
+            check(File(clean,media).readBytes().contentEquals(bytes))
             for((path,expected) in listOf(predictor to fxt1,"predictors/second.bin" to fxt2)) {
                 val actual=File(clean,path).readBytes()
                 check(actual.contentEquals(expected))

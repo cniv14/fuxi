@@ -77,8 +77,8 @@ internal object BackupArchive {
     fun installFolders(files:File,stage:File,old:File,moved:MutableList<String>) {
         for(name in folders) {
             val restored=File(stage,name)
-            // Earlier archives never included predictors. Absence must not erase local models.
-            if(name=="predictors" && !restored.isDirectory) continue
+            // Older archives omitted imported skins and custom predictors. Keep local files when absent.
+            if((name=="predictors" || name=="skin_media") && !restored.isDirectory) continue
             val root=File(files,name)
             if(root.exists()) check(root.renameTo(File(old,name)))
             moved.add(name)
