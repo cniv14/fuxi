@@ -14,10 +14,15 @@ internal fun revealWord(current:Int,viewport:Int,content:Int,left:Int,right:Int,
 internal fun keepCandidates(resolving:Boolean,hasSnapshot:Boolean)=resolving && hasSnapshot
 
 internal fun candidateWords(single:Boolean,fixed:List<Segment>,result:Choices?):List<Segment> {
-    val words=result?.words.orEmpty().filter { it.scheme!="raw" }
-    if(!single) return words
-    val parts=fixed+result?.sentence.orEmpty()
-    if(parts.isEmpty() || parts.size==1 && fixed.isEmpty()) return words
+    val words=result?.words.orEmpty()
+    val tail=result?.sentence.orEmpty()
+    if(!single || (fixed.isEmpty() && tail.size<=1)) {
+        return if(words.none { it.scheme=="raw" }) words else words.filterNot { it.scheme=="raw" }
+    }
+    val parts=fixed+tail
     val sentence=Segment(parts.joinToString("") { it.text },parts.joinToString("") { it.code },"whole")
-    return listOf(sentence)+words.filterNot { it.text==sentence.text && it.code==sentence.code }
+    return buildList(words.size+1) {
+        add(sentence)
+        words.filterTo(this) { it.scheme!="raw" && (it.text!=sentence.text || it.code!=sentence.code) }
+    }
 }

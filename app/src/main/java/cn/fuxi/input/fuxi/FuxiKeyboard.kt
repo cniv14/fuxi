@@ -936,11 +936,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun tuneWord(word:Segment,action:WordAction) {
-        if(waiting || word !in menuWords()) return
+        if(action==WordAction.Pick) { pick(word); return }
+        if(waiting) return
+        val i=menuWords().indexOf(word)
+        if(i<0) return
         if(nativeInput) {
-            val i=menuWords().indexOf(word)
             when {
-                action==WordAction.Pick -> pick(word)
                 action==WordAction.Pin -> nativeSend(RimeSession.HIGHLIGHT+i)
                 action==WordAction.Forget && personal -> nativeSend(RimeSession.DELETE+i) {
                     Toast.makeText(ime,"当前方案未删除此候选",Toast.LENGTH_SHORT).show()
@@ -948,7 +949,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             }
             return
         }
-        if(action==WordAction.Pick) { pick(word); return }
         if(!personal) {
             Toast.makeText(ime,"隐私输入时不保存候选偏好",Toast.LENGTH_SHORT).show()
             return
@@ -982,10 +982,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun menuWords()=candidateWords(prefs.flag("candidate_single",false),fixed,choices)
 
     private fun pick(word:Segment) {
-        if(waiting || word !in menuWords()) return
+        if(waiting) return
+        val index=menuWords().indexOf(word)
+        if(index<0) return
         if(nativeInput) {
-            val index=menuWords().indexOf(word)
-            if(index>=0) nativeSend(RimeSession.SELECT+index)
+            nativeSend(RimeSession.SELECT+index)
             return
         }
         if(englishRun) {

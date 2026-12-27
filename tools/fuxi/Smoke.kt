@@ -654,6 +654,9 @@ fun main(args: Array<String>) = runBlocking {
     check(candidateWords(true,locked.first,remaining).first()==Segment("你好","nihao","whole"))
     check(candidateWords(false,locked.first,remaining)==pair.drop(1))
     check(candidateWords(true,locked.first,null).single().text=="你")
+    val mixedMenu=remaining.copy(words=listOf(Segment("x","x","raw"),Segment("你好","nihao","pinyin"))+pair)
+    check(candidateWords(true,locked.first,mixedMenu)==listOf(Segment("你好","nihao","whole"))+pair)
+    check(candidateWords(false,locked.first,mixedMenu)==mixedMenu.words.drop(1))
     println("T9 alternatives, boundaries, locks, migration and single/double menus OK")
     val all = FuxiLayout.rows.flatten().associateBy { it.main }
     System.getenv("CHECKPOINT")?.let { path ->
