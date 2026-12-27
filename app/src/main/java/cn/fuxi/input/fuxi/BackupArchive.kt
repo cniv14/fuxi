@@ -140,27 +140,33 @@ internal object BackupArchive {
         val allowed=recordsFor(config)
         var total=0L
         val buf=ByteArray(65536)
+        val crc=CRC32()
         ZipFile(zip).use { input ->
             require(input.size()<=60000)
             for(entry in input.entries()) {
                 val name=entry.name
                 require(name in allowed || (cloud && config && name=="clipboard") || '/' in name && name.substringBefore('/') in folders)
                 require(name.split('/').none { it.isEmpty() || it=="." || it==".." } && '\\' !in name)
+                val limit=if(config && name in configMetadata) MAX_METADATA else LIMIT
+                require(entry.size in 0L..minOf(limit,LIMIT-total)) { "备份或配置文件大小异常" }
+                crc.reset()
                 val file=File(stage,name)
                 require(file.canonicalPath.startsWith(stage.canonicalPath+File.separator) && !file.exists())
                 file.parentFile!!.mkdirs()
                 file.outputStream().use { output ->
                     input.getInputStream(entry).use { stream ->
-                        val limit=if(config && name in configMetadata) MAX_METADATA else LIMIT
                         var written=0L
                         while(true) {
                             val n=stream.read(buf)
                             if(n<0) break
                             total+=n
                             written+=n
-                            require(total<=LIMIT && written<=limit) { "备份或配置文件过大" }
+                            require(total<=LIMIT && written<=entry.size) { "备份或配置文件过大" }
+                            crc.update(buf,0,n)
                             output.write(buf,0,n)
                         }
+                        // ZipFile streams do not consistently check stored entries.
+                        require(written==entry.size && crc.value==entry.crc) { "备份文件损坏，未恢复" }
                     }
                 }
             }

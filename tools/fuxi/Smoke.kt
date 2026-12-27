@@ -170,6 +170,27 @@ fun main(args: Array<String>) = runBlocking {
         }
         File(source,predictor).apply { parentFile!!.mkdirs(); writeBytes(fxt1) }
         File(source,"predictors/second.bin").writeBytes(fxt2)
+        val stored=File(tree,"stored.zip")
+        java.util.zip.ZipOutputStream(stored.outputStream()).use { output ->
+            for(name in listOf("settings","presets","profile","config.json")) {
+                val payload="{}".toByteArray()
+                output.putNextEntry(java.util.zip.ZipEntry(name).apply {
+                    method=java.util.zip.ZipEntry.STORED
+                    size=payload.size.toLong()
+                    crc=java.util.zip.CRC32().apply { update(payload) }.value
+                })
+                output.write(payload)
+                output.closeEntry()
+            }
+        }
+        BackupArchive.unpack(stored,File(tree,"stored-ok"),true)
+        val damaged=stored.readBytes()
+        val zipHeader=java.nio.ByteBuffer.wrap(damaged).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val offset=30+zipHeader.getShort(26).toInt()+zipHeader.getShort(28).toInt()
+        check(damaged[offset]=='{'.code.toByte())
+        damaged[offset]='['.code.toByte()
+        stored.writeBytes(damaged)
+        check(runCatching { BackupArchive.unpack(stored,File(tree,"stored-bad"),true) }.isFailure)
         val config=File(tree,"config.zip")
         val dest=File(tree,"config").apply { mkdir() }
         val metadata=File(source,"config.json")
