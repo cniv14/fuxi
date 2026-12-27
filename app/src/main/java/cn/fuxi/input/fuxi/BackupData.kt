@@ -14,7 +14,9 @@ internal class BackupData(private val app:Context) {
     private val clips get()=ClipboardStore.get(app).writableDatabase
     private val prefs=FuxiPrefs(app).store
     private val presets=app.getSharedPreferences("keyboard_presets",Context.MODE_PRIVATE)
-    private val local=setOf("cloud_key","cloud_url","cloud_on","cloud_model","sync_tree","sync_status","guide_v4")
+    // The pre-SQLite history may still exist until the first ClipboardStore read.
+    // Only the dedicated clipboard record may transfer history.
+    private val local=setOf("clip_history","cloud_key","cloud_url","cloud_on","cloud_model","sync_tree","sync_status","guide_v4")
     private val portable=listOf("words","priorities","fx_snapshot")
     private val tables=listOf("words","hours","ranks","priorities","sample_limits","samples","fx_device","fx_snapshot")
 
