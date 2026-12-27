@@ -167,6 +167,14 @@ fun main(args: Array<String>) = runBlocking {
         File(source,"predictors/second.bin").writeBytes(fxt2)
         val config=File(tree,"config.zip")
         val dest=File(tree,"config").apply { mkdir() }
+        val metadata=File(source,"config.json")
+        java.io.RandomAccessFile(metadata,"rw").use { file ->
+            file.setLength(16777216L)
+            BackupArchive.checkMetadata(source)
+            file.setLength(16777217L)
+            check(runCatching { BackupArchive.checkMetadata(source) }.isFailure)
+            file.setLength(2L)
+        }
         BackupArchive.pack(source,source,config,true)
         BackupArchive.unpack(config,dest,true)
         check(File(dest,media).readBytes().contentEquals(bytes))

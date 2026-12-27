@@ -86,19 +86,36 @@ internal object BackupArchive {
         }
     }
 
+    private val configMetadata=setOf("settings","presets","config.json")
+    private const val MAX_METADATA=16L*1024*1024
+    fun checkMetadata(stage:File) {
+        for(name in configMetadata) require(File(stage,name).length() in 2L..MAX_METADATA) { "配置文件大小异常：$name" }
+    }
+
     private fun recordsFor(config:Boolean)=if(config) listOf("settings","presets","profile","config.json") else records
     fun pack(files:File,stage:File,zip:File,config:Boolean=false) {
         var total=0L
         var count=0
+        if(config) checkMetadata(stage)
+        val buffer=ByteArray(65536)
         ZipOutputStream(zip.outputStream().buffered()).use { out ->
             out.setLevel(1)
             fun entry(file:File,path:String) {
-                total+=file.length()
-                require(total<=LIMIT && ++count<=60000) { "备份超过 2 GiB 或文件过多" }
                 val size=file.length()
+                total+=size
+                require(total<=LIMIT && ++count<=60000) { "备份超过 2 GiB 或文件过多" }
                 val mtime=file.lastModified()
                 out.putNextEntry(ZipEntry(path))
-                val copied=file.inputStream().use { it.copyTo(out,65536) }
+                var copied=0L
+                file.inputStream().use { input ->
+                    while(true) {
+                        val n=input.read(buffer)
+                        if(n<0) break
+                        copied+=n
+                        check(copied<=size) { "数据正在变化，请稍后重试" }
+                        out.write(buffer,0,n)
+                    }
+                }
                 out.closeEntry()
                 check(size==copied && file.lastModified()==mtime) { "数据正在变化，请稍后重试" }
             }
@@ -122,6 +139,7 @@ internal object BackupArchive {
     fun unpack(zip:File,stage:File,config:Boolean=false,cloud:Boolean=false) {
         val allowed=recordsFor(config)
         var total=0L
+        val buf=ByteArray(65536)
         ZipFile(zip).use { input ->
             require(input.size()<=60000)
             for(entry in input.entries()) {
@@ -133,12 +151,14 @@ internal object BackupArchive {
                 file.parentFile!!.mkdirs()
                 file.outputStream().use { output ->
                     input.getInputStream(entry).use { stream ->
-                        val buf=ByteArray(65536)
+                        val limit=if(config && name in configMetadata) MAX_METADATA else LIMIT
+                        var written=0L
                         while(true) {
                             val n=stream.read(buf)
                             if(n<0) break
                             total+=n
-                            require(total<=LIMIT)
+                            written+=n
+                            require(total<=LIMIT && written<=limit) { "备份或配置文件过大" }
                             output.write(buf,0,n)
                         }
                     }

@@ -133,11 +133,11 @@ internal class BackupData(private val app:Context) {
     }
 
     fun restore(stage:File,config:Boolean=false) {
+        if(config) BackupArchive.checkMetadata(stage)
         val info=if(config) JSONObject(File(stage,"config.json").readText()).also {
             require(it.getString("format")=="cn.fuxi.settings.1") { "请选择伏羲配置 ZIP" }
         } else null
         if(config) {
-            for(name in listOf("settings","presets","config.json")) require(File(stage,name).length() in 2..16777216)
             for(name in listOf("native_rime","rime")) {
                 for(root in SchemeUpdate.packages(File(stage,name))) SchemeUpdate.prepareRestore(root)
             }
