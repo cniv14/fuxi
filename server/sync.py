@@ -69,6 +69,12 @@ def rows(body):
                 not 1 <= len(fields[2]) <= 256 or re.search(rb"[\x00-\x1f\x7f]",fields[2])):
             raise ValueError
         fields[2].decode()
+        # Match the decimal fields emitted by the shared native serializer.
+        # Python int() also accepts whitespace, signs and digit separators.
+        if (not re.fullmatch(rb"0|[1-9][0-9]{0,9}", fields[3]) or
+                fields[4] not in (b"0", b"1") or
+                not re.fullmatch(rb"0|-?[1-9]|100", fields[5])):
+            raise ValueError
         count, custom, level = map(int, fields[3:6])
         if not (0 <= count <= 10**9 and custom in (0,1) and (count or not custom)
                 and (-9 <= level <= 9 or level == 100) and (not level or fields[7]!=b"0")):

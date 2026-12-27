@@ -6,6 +6,20 @@ import sync
 
 
 class SyncTest(unittest.TestCase):
+    def test_native_decimal_fields(self):
+        device = b"a"*32
+        fields = [b"english", b"a", b"A", b"10", b"1", b"-9", b"0",
+                  b"1700000000000"+device, device+b":10"]
+        for level in (b"-9", b"0", b"9", b"100"):
+            fields[5] = level
+            self.assertEqual(len(sync.rows(b"\t".join(fields))), 1)
+        for index, value in ((3, b"+10"), (3, b"1_0"), (3, b" 10"), (4, b"+1"),
+                             (5, b"0100"), (5, b"100 "), (5, b"+9")):
+            bad = fields.copy()
+            bad[index] = value
+            with self.subTest(index=index, value=value), self.assertRaises(ValueError):
+                sync.rows(b"\t".join(bad))
+
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as temp:
             sync.DB = temp + "/db"
