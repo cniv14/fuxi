@@ -196,11 +196,12 @@ internal class PrivateSync(private val context:Context) {
         val resolver=context.contentResolver
         if(upload) {
             val data=read(requireNotNull(resolver.openInputStream(uri)))
-            require(data.size>=4 && data[0]==80.toByte() && data[1]==75.toByte()) { "请选择方案 ZIP" }
+            require(CloudProtocol.hasSchemeHeader(data)) { "请选择方案 ZIP" }
             request(a,"scheme",data)
         } else {
             val data=request(a,"scheme").first
             require(data.isNotEmpty()) { "云端暂无方案" }
+            require(CloudProtocol.hasSchemeHeader(data)) { "云端方案缺少 ZIP 文件头" }
             requireNotNull(resolver.openOutputStream(uri,"wt")).use { it.write(data) }
         }
     }

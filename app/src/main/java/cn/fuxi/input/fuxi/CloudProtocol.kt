@@ -13,6 +13,10 @@ internal val providers=listOf(
 )
 
 internal object CloudProtocol {
+    // Match /v1/scheme before uploading or opening a destination for overwrite.
+    fun hasSchemeHeader(data:ByteArray)=data.size>=4 && data[0].toInt()==0x50 &&
+        data[1].toInt()==0x4b && data[2].toInt()==3 && data[3].toInt()==4
+
     // Copying from chat can append a zero-width space after the port.
     // Only normalize the address and username; never change passwords.
     fun syncUser(input:String)=input.filterNot { it in "\u200b\u200c\u200d\u2060\ufeff" }

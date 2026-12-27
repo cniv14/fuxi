@@ -133,6 +133,7 @@ partial class Center {
             else File.Move(temp,CloudFile);
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
+    static bool HasSchemeHeader(byte[] zip)=>zip.Length>=4 && zip[0]==0x50 && zip[1]==0x4b && zip[2]==3 && zip[3]==4;
     static bool ProbeMatches(int code,string revision)=>code==401 && revision=="0";
     static System.Net.HttpWebRequest CreateRequest(string[] a,string slot,bool probe=false){
         var u=new Uri(SyncRoot(a[0]));
@@ -540,7 +541,9 @@ partial class Center {
             var d=new Microsoft.Win32.OpenFileDialog{Filter="Rime ZIP|*.zip"};
             if(d.ShowDialog()!=true||!Confirm("替换云端方案 ZIP？"))return;
             CloudRun(()=>{
-                Request(account,"scheme",out _,ReadTransferFile(d.FileName,4));return "";
+                var zip=ReadTransferFile(d.FileName,4);
+                if(!HasSchemeHeader(zip))throw new InvalidDataException("请选择方案 ZIP");
+                Request(account,"scheme",out _,zip);return "";
             });
         }),0,8);
         Add(row,Btn("下载方案",()=>{
@@ -548,8 +551,7 @@ partial class Center {
             if(d.ShowDialog()==true)CloudRun(()=>{
                 var zip=Request(account,"scheme",out _);
                 if(zip.Length==0)throw new IOException("云端暂无方案");
-                if(zip.Length<4 || zip[0]!=0x50 || zip[1]!=0x4b || zip[2]!=3 || zip[3]!=4)
-                    throw new InvalidDataException("云端方案不是有效的 ZIP 文件");
+                if(!HasSchemeHeader(zip))throw new InvalidDataException("云端方案缺少 ZIP 文件头");
                 WriteStream(d.FileName,true,stream=>stream.Write(zip,0,zip.Length));return "";
             });
         }));
