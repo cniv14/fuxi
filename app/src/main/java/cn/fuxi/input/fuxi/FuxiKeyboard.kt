@@ -1331,7 +1331,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun startVoice(held:VoiceInput?=null) {
         val tools=WritingTools(ime)
         val id=tools.provider
-        if(ime.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) {
+        if(ime.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
             toast("请先在伏羲设置 → 语音与 AI 润色中授权麦克风");return
         }
         if(id==0 && !ime.hasOfflineSpeech()) { toast("请安装伏羲离线语音插件 1.1");return }

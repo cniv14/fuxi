@@ -2098,7 +2098,7 @@ class ControlCenter : ComponentActivity() {
         card("语音输入 · 长按空格或下滑 Shift") {
             toggle("语音波形和 AI 润色动效","ai_motion")
             note("长按空格说话，松开自动识别。云端模式松开会发送本次录音。画圈或下滑 Shift 时手动停止。预览后点插入。密码框和隐私模式禁用。")
-            if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0)
+            if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                 button("授权使用麦克风",true) { microphone.launch(android.Manifest.permission.RECORD_AUDIO) }
             item("画手势","配置圆形、三角形、方框的操作") { candidateTab=2;go(13) }
             val choice=Spinner(this@ControlCenter)

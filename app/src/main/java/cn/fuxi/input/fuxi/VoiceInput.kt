@@ -56,6 +56,8 @@ internal class VoiceInput {
     suspend fun record(wave:SignalView):ByteArray=withContext(Dispatchers.IO) {
         val buf=ByteArray(3200)
         val size=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+        if(wave.context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+            error("麦克风权限已关闭，请重新授权")
         val recorder=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,maxOf(16000,size))
         val out=ByteArrayOutputStream()

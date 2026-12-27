@@ -95,8 +95,8 @@ internal class FuxiPrefs(private val context: Context) {
     }
     fun color(i: Int) = number(themeKey("color$i"), Color.parseColor("#"+palettes[if(night) 7 else 0][i+1]))
     fun font(key: String): Typeface = when (number(key, 0)) {
-        1 -> Typeface.create("sans-serif-medium", 0)
-        2 -> Typeface.create("sans-serif-light", 0)
+        1 -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        2 -> Typeface.create("sans-serif-light", Typeface.NORMAL)
         3 -> Typeface.SERIF
         4 -> Typeface.MONOSPACE
         else -> Typeface.DEFAULT
