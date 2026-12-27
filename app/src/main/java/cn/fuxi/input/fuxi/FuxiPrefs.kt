@@ -25,6 +25,12 @@ internal class FuxiPrefs(private val context: Context) {
         ).map { it.split(" ") }
         val fonts = listOf("系统默认", "中黑", "细体", "衬线", "等宽")
         val colors = listOf("整句背景","候选背景","候选文字","选中底色","强调色","五笔","拼音","英文","原文")
+        // Cache only built-in defaults and keys. User colors and night mode remain live.
+        private val dayKeys=Array(colors.size) { "color$it" }
+        private val nightKeys=Array(colors.size) { "night/color$it" }
+        private fun defaults(index:Int)=IntArray(colors.size) { Color.parseColor("#"+palettes[index][it+1]) }
+        private val dayDefaults by lazy { defaults(0) }
+        private val nightDefaults by lazy { defaults(7) }
     }
     val store = context.getSharedPreferences("fuxi", Context.MODE_PRIVATE)
     val history by lazy { ClipboardStore.get(context) }
@@ -93,7 +99,7 @@ internal class FuxiPrefs(private val context: Context) {
             apply()
         }
     }
-    fun color(i: Int) = number(themeKey("color$i"), Color.parseColor("#"+palettes[if(night) 7 else 0][i+1]))
+    fun color(i:Int)=if(night) number(nightKeys[i],nightDefaults[i]) else number(dayKeys[i],dayDefaults[i])
     fun font(key: String): Typeface = when (number(key, 0)) {
         1 -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
         2 -> Typeface.create("sans-serif-light", Typeface.NORMAL)
