@@ -911,6 +911,12 @@ fun main(args: Array<String>) = runBlocking {
     flick.move(-68f,0f,72,steps::add)
     check(steps==listOf(Direction.Left))
     check(FuxiLayout.rows.map { it.size } == listOf(10, 9, 9, 5))
+    val tsvRoot=File(args.first(),"windows-tsv").apply { check(mkdirs()) }
+    val tsvPack=SchemeFiles(tsvRoot)
+    tsvPack.add("z.tsv","z\t末行\n".byteInputStream())
+    tsvPack.add("a.TSV","\uFEFFa\t首行\r\nb\t第二行\r\n".byteInputStream())
+    check(tsvPack.prepare().keys.toList()==listOf("table_0","table_1"))
+    check(File(tsvRoot,"table_0.dict.yaml").readText().endsWith("首行\ta\n第二行\tb\n"))
     val data = java.io.ByteArrayOutputStream()
     for (i in 0..1) {
         val r = File(args.first(),"custom$i")

@@ -28,8 +28,10 @@ internal class SchemeFiles(private val dir: File) {
     private fun copy(path: String, input: InputStream, directory: Boolean) {
         require(++count <= 1500 && path.length in 1..300 && '\\' !in path &&
             path.trimEnd('/').split('/').none { it in listOf("..",".","") }) { "文件过多或路径不安全" }
-        val target = File(dir,path)
-        val allowed = !directory && path.substringAfterLast('.') in schemeExtensions &&
+        // Windows exporters may capitalize the extension. Normalize only TSV
+        // inputs, whose names are consumed locally rather than by Rime references.
+        val target = File(dir,if(path.endsWith(".tsv",true)) path.dropLast(4)+".tsv" else path)
+        val allowed = !directory && target.extension in schemeExtensions &&
             path.split('/').none { it.startsWith(".") || it in listOf("build","sync","__MACOSX") || it.endsWith(".userdb") } &&
             target.name !in listOf("installation.yaml","user.yaml")
         if (allowed) {
@@ -129,7 +131,10 @@ internal class SchemeFiles(private val dir: File) {
         var lines = 0
         dest.bufferedWriter().use { w ->
             w.write("---\nname: $id\nversion: '1'\nsort: original\ncolumns: [text, code]\n...\n")
-            file.forEachLine { row ->
+            var first=true
+            file.forEachLine { line ->
+                val row=if(first) line.removePrefix("\uFEFF") else line
+                first=false
                 val pair = row.split('\t',limit=3)
                 if (pair.size >= 2 && pair[0].length in 1..64 && pair[0].all { it.isLetterOrDigit() } &&
                     pair[1].length in 1..256) {
@@ -148,7 +153,7 @@ internal class SchemeFiles(private val dir: File) {
         normalizeNames()
         discover()
         fun files(suffix: String) = dir.listFiles().orEmpty().filter { it.name.endsWith(suffix) && it.isFile }
-        if(!supplement && files(".schema.yaml").isEmpty()) files(".tsv").forEachIndexed { i,file -> convert(file,i) }
+        if(!supplement && files(".schema.yaml").isEmpty()) files(".tsv").sortedBy { it.name }.forEachIndexed { i,file -> convert(file,i) }
         if (!supplement && files(".schema.yaml").isEmpty()) {
             for (file in files(".dict.yaml")) {
                 val id = file.name.removeSuffix(".dict.yaml")
