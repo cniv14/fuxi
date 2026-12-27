@@ -507,7 +507,9 @@ partial class Center {
             if(d.ShowDialog()==true)CloudRun(()=>{
                 var zip=Request(account,"scheme",out _);
                 if(zip.Length==0)throw new IOException("云端暂无方案");
-                File.WriteAllBytes(d.FileName,zip);return "";
+                if(zip.Length<4 || zip[0]!=0x50 || zip[1]!=0x4b || zip[2]!=3 || zip[3]!=4)
+                    throw new InvalidDataException("云端方案不是有效的 ZIP 文件");
+                WriteStream(d.FileName,true,stream=>stream.Write(zip,0,zip.Length));return "";
             });
         }));
         Add(box,Text("剪贴板    ·    同一账号的两端填相同口令，至少 8 个字符，建议用多个不相关的词。也支持旧版随机密钥。",13,Muted),14);

@@ -82,7 +82,12 @@ partial class Center {
         Add(actions,Btn("导出词表",()=>{
             string id=Selected();
             var d=new Microsoft.Win32.SaveFileDialog{FileName=id+".tsv",Filter="伏羲词表|*.tsv"};
-            if(d.ShowDialog()==true)File.Copy(Tables().First(x=>Path.GetFileNameWithoutExtension(x)==id),d.FileName,true);
+            if(d.ShowDialog()!=true)return;
+            var source=Tables().First(x=>Path.GetFileNameWithoutExtension(x)==id);
+            if(string.Equals(Path.GetFullPath(source),Path.GetFullPath(d.FileName),StringComparison.OrdinalIgnoreCase))return;
+            WriteStream(d.FileName,true,stream=>{
+                using(var input=File.OpenRead(source))input.CopyTo(stream);
+            });
         }));
         Add(p,Text("支持伏羲 TSV 和 Rime 词表。更改后重新打开使用伏羲的应用即可生效。",13,Muted),16);
     }

@@ -115,12 +115,17 @@ partial class Center : Window {
     }
     void Write(string file,string value)=>WriteStaged(file,true,output=>output.Write(value));
     void WriteStaged(string file,bool replace,Action<TextWriter> emit){
+        WriteStream(file,replace,stream=>{
+            using(var output=new StreamWriter(stream,utf8,16384,true))emit(output);
+        });
+    }
+    static void WriteStream(string file,bool replace,Action<Stream> emit){
         string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
         bool created=false;
         try{
             using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                 created=true;
-                using(var output=new StreamWriter(stream,utf8,16384))emit(output);
+                emit(stream);
             }
             if(replace&&File.Exists(file))File.Replace(tmp,file,null);else File.Move(tmp,file);
             created=false;
@@ -247,6 +252,10 @@ partial class Center : Window {
                 WriteStaged(probe,true,w=>ConvertTable(new[]{"a\t甲\tfull\t1","bad"},false,w));
                 throw new Exception("Invalid row accepted");
             }catch(Exception ex)when(ex.Message=="请检查第 2 行"){}
+            try{
+                WriteStream(probe,true,stream=>{stream.WriteByte(42);throw new IOException("interrupted");});
+                throw new Exception("Interrupted export reported success");
+            }catch(IOException ex)when(ex.Message=="interrupted"){}
             if(!File.ReadAllText(probe).StartsWith("nihao") ||
                 Directory.GetFiles(Path.GetTempPath(),Path.GetFileName(probe)+".*.tmp").Length!=0)
                 throw new Exception("Failed import left partial data");
