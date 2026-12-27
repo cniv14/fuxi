@@ -120,8 +120,9 @@ partial class Center {
         }
     }
     bool exchanging;
-    async void Transfer(string path,string mode){
-        if(exchanging||string.IsNullOrEmpty(path))return;
+    async void Transfer(string path,string mode,bool automatic=false){
+        if(string.IsNullOrEmpty(path))return;
+        if(automatic ? (exchanging || signingIn) : CloudBusy())return;
         exchanging=true;
         try{
             await System.Threading.Tasks.Task.Run(()=>{
@@ -145,12 +146,14 @@ partial class Center {
             using(var pick=new System.Windows.Forms.FolderBrowserDialog()){
                 if(pick.ShowDialog()!=System.Windows.Forms.DialogResult.OK)return;
                 if(!Confirm("在此目录明文同步个人词库？请只选择自己的私有目录。"))return;
+                // The folder dialog runs a nested dispatcher. A timer may have started a transfer.
+                if(CloudBusy())return;
                 Write(LinkFile,pick.SelectedPath);ShowPage(5);Transfer(Linked,"folder");
             }
         },true),0,8);
         if(Linked!=""){
             Add(row,Btn("立即同步",()=>Transfer(Linked,"folder")),0,8);
-            Add(row,Btn("断开",()=>{File.Delete(LinkFile);ShowPage(5);}));
+            Add(row,Btn("断开",()=>{if(CloudBusy())return; File.Delete(LinkFile);ShowPage(5);}));
         }
         var q=Card(content,"离线交换");
         Add(q,Text("支持拼音、五笔 86、英语的词频、自造词、候选优先级和忘记操作。重复导入同一文件不会重复计数。",14,Muted),9);
@@ -167,7 +170,8 @@ partial class Center {
     }
     void StartSync(){
         var poll=new DispatcherTimer{Interval=TimeSpan.FromMinutes(1)};
-        poll.Tick+=(s,e)=>Transfer(Linked,"folder");poll.Start();
-        Transfer(Linked,"folder");
+        poll.Tick+=(s,e)=>Transfer(Linked,"folder",true);poll.Start();
+        Closed+=(s,e)=>poll.Stop();
+        Transfer(Linked,"folder",true);
     }
 }
