@@ -1,0 +1,5 @@
+{"api":2,"id":"petals","version":1,"pattern":{
+  "marks":{" ":"✿","↵":"☆","a":"●","letters:abc":"✦"},
+  "pressedMarks":{" ":"♥","↵":"★","a":"✿","letters:abc":"★"},
+  "tint":"#CC4376"
+}}

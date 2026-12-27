@@ -14,18 +14,21 @@ import java.util.zip.ZipFile
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class PackCaps(val face:Int,val pressed:Int,val ink:Int,val radius:Int,
-                            val marks:Map<String,String>,val icons:Map<String,android.graphics.Bitmap>)
+internal data class PackStyle(val face:Int,val pressed:Int,val ink:Int,val radius:Int,val pressedInk:Int)
+internal data class PackPattern(val marks:Map<String,String>,val icons:Map<String,android.graphics.Bitmap>,
+                               val pressedMarks:Map<String,String>,val tint:Int?)
+internal data class PackCaps(val base:PackStyle,val styles:Map<String,PackStyle>,val pattern:PackPattern)
 internal data class PackEffect(val shape:String,val duration:Int,val reach:Int)
 internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
     val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap(),val document:String?=null)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
-                                val caps:PackCaps?,val wall:PackWall?) {
-    val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},wall?.let{"背景"})
+                                val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?) {
+    val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},wall?.let{"背景"})
 }
 
 internal object ResourcePacks {
     private val targets=linkedMapOf("full" to "布局","minimal26" to "极简26","minimal9" to "极简九宫","numbers" to "数字页")
+    private val components=linkedMapOf("键帽" to "keys","图案" to "pattern","背景" to "background")
     private const val MB=1048576L
     private val path=Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(json|png|jpg|mp4|html|css|js)")
     private val slot=Regex("[a-z][a-z0-9_-]{0,39}-[1-9][0-9]{0,8}")
@@ -38,9 +41,9 @@ internal object ResourcePacks {
         prefs(c).edit().putString(part,pack?.dir?.name).apply()
     }
     fun installed(c:Context)=root(c).listFiles().orEmpty().filter { slot.matches(it.name) }.sortedBy { it.name }
-    fun remove(c:Context,dir:File) {
+    @Synchronized fun remove(c:Context,dir:File) {
         require(dir.parentFile==root(c) && slot.matches(dir.name))
-        for(part in targets.values+listOf("键帽","背景")) if(selected(c,part)==dir.name) choose(c,part,null)
+        for(part in targets.values+components.keys) if(selected(c,part)==dir.name) choose(c,part,null)
         cache.remove(dir)
         check(dir.deleteRecursively()) { "删除未完成" }
     }
@@ -81,6 +84,7 @@ internal object ResourcePacks {
                 var left=32*MB
                 for(e in z.entries()) {
                     require(path.matches(e.name) && !e.isDirectory) { "文件名或类型不支持" }
+                    require(e.method==java.util.zip.ZipEntry.STORED || e.method==java.util.zip.ZipEntry.DEFLATED)
                     val target=File(stage,e.name)
                     val max=when(target.extension){"mp4"->32*MB;"png","jpg"->6*MB;else->32768L}
                     require(!target.exists() && e.size in 1L..minOf(left,max)) { "重复文件或大小不合法" }
@@ -99,7 +103,7 @@ internal object ResourcePacks {
     // Strict JSON with bounded nesting and unique object keys.
     private fun parse(file:File):JSONObject {
         require(file.length() in 1L..32768L) { "缺少 pack.json 或清单过大" }
-        return JsonReader(file.reader()).use { r ->
+        return JsonReader(file.readBytes().decodeToString(throwOnInvalidSequence=true).reader()).use { r ->
             fun value(depth:Int):Any {
                 require(depth<=8)
                 return when(r.peek()){
@@ -188,7 +192,8 @@ internal object ResourcePacks {
         val m=parse(File(dir,"pack.json"))
         val api=m.get("api") as Int
         require(api in 1..2) { "仅支持资源包 API 1 和 2" }
-        m.only("api","id","version",if(api==1)"layout" else "pages","keys","background")
+        if(api==1)m.only("api","id","version","layout","keys","background")
+        else m.only("api","id","version","pages",*components.values.toTypedArray())
         val title=m.str("id")+"-"+(m.get("version") as Int)
         require(slot.matches(title) && m.str("id").matches(Regex("[a-z][a-z0-9_-]{0,39}")) && (m.get("version") as Int)>0)
         val used=mutableSetOf("pack.json")
@@ -204,10 +209,9 @@ internal object ResourcePacks {
             require(group.length()>0)
             for((target,name) in targets)if(group.has(target))pages[name]=layout(group.getJSONObject(target),target)
         }
-        val caps=if(m.has("keys")) m.getJSONObject("keys").let { k ->
-            k.only("face","pressed","ink","radius","marks","icons")
+        val decoded=mutableMapOf<String,android.graphics.Bitmap>()
+        fun pattern(k:JSONObject):PackPattern {
             val icons=if(k.has("icons")) k.getJSONObject("icons") else JSONObject()
-            val decoded=mutableMapOf<String,android.graphics.Bitmap>()
             val art=icons.keys().asSequence().associate { key ->
                 val name=icons.str(key)
                 action(key) to decoded.getOrPut(name){
@@ -221,12 +225,35 @@ internal object ResourcePacks {
                     requireNotNull(BitmapFactory.decodeFile(png.path))
                 }
             }
-            val marks=if(k.has("marks")) k.getJSONObject("marks") else JSONObject()
-            PackCaps(color(k.str("face")),color(k.str("pressed")),color(k.str("ink")),
-                (k.get("radius") as Int).also { require(it in 0..24) },
-                marks.keys().asSequence().associate { action(it) to marks.str(it).also { mark ->
-                    require(mark.matches(Regex("[★☆♥◆●▲✦☀☁♫✓✿]")))
-                } },art)
+            fun marks(field:String):Map<String,String> {
+                if(!k.has(field))return emptyMap()
+                val values=k.getJSONObject(field)
+                return values.keys().asSequence().associate { action(it) to values.str(it).also { mark ->
+                    require(mark.matches(Regex("[★☆♥◆●▲✦☀☁♫✓✿]"))) { "不支持的装饰字符" }
+                } }
+            }
+            return PackPattern(marks("marks"),art,marks("pressedMarks"),if(k.has("tint"))color(k.str("tint")) else null)
+        }
+        val decoration=if(m.has("pattern"))m.getJSONObject("pattern").let { k ->
+            k.only("marks","icons","pressedMarks","tint")
+            pattern(k).also { require(it.marks.isNotEmpty() || it.icons.isNotEmpty() || it.pressedMarks.isNotEmpty()) { "图案包为空" } }
+        } else null
+        val caps=if(m.has("keys"))m.getJSONObject("keys").let { k ->
+            if(api==1)k.only("face","pressed","ink","radius","marks","icons")
+            else k.only("face","pressed","ink","radius","marks","icons","pressedInk","styles")
+            fun style(o:JSONObject):PackStyle {
+                val ink=color(o.str("ink"))
+                return PackStyle(color(o.str("face")),color(o.str("pressed")),ink,
+                    (o.get("radius") as Int).also { require(it in 0..24) },
+                    if(o.has("pressedInk"))color(o.str("pressedInk")) else ink)
+            }
+            val selectors=if(k.has("styles"))k.getJSONObject("styles") else JSONObject()
+            val styles=selectors.keys().asSequence().associate { key ->
+                val fields=selectors.getJSONObject(key)
+                fields.only("face","pressed","ink","radius","pressedInk")
+                action(key) to style(fields)
+            }
+            PackCaps(style(k),styles,pattern(k))
         } else null
         fun rules(script:File):Map<String,PackEffect>{
             val rule=Regex("""fx\.on\("(press|release|show|resize|theme|compose|idle)","(pulse|ring|spark)"(?:,([1-9][0-9]{2,3}),([1-9][0-9]?|100))?\);""")
@@ -282,7 +309,7 @@ internal object ResourcePacks {
             }
         } else null
         require(used==dir.list()?.toSet()) { "包内有未引用的文件" }
-        return ResourcePack(dir,title,pages,caps,wall).also { require(it.parts.isNotEmpty()) }
+        return ResourcePack(dir,title,pages,caps,decoration,wall).also { require(it.parts.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri){
@@ -291,16 +318,20 @@ internal object ResourcePacks {
         require(stage.deleteRecursively() && stage.mkdir())
         try {
             val m=JSONObject().put("api",2).put("id","mix-"+java.util.UUID.randomUUID().toString().take(12)).put("version",1)
+            fun chosen(part:String):ResourcePack? {
+                if(selected(c,part)==null)return null
+                return requireNotNull(active(c,part)?.takeIf { part in it.parts }) { "已选组件不可用：$part" }
+            }
             val pages=JSONObject()
             for((target,part) in targets){
-                val pack=active(c,part) ?: continue
+                val pack=chosen(part) ?: continue
                 val src=parse(File(pack.dir,"pack.json"))
                 pages.put(target,if(src.has("layout"))src.getJSONObject("layout") else src.getJSONObject("pages").getJSONObject(target))
             }
             if(pages.length()>0)m.put("pages",pages)
             val files=mutableMapOf<File,String>()
-            for((part,key) in listOf("键帽" to "keys","背景" to "background")){
-                val pack=active(c,part) ?: continue
+            for((part,key) in components){
+                val pack=chosen(part) ?: continue
                 val src=parse(File(pack.dir,"pack.json")).getJSONObject(key)
                 fun transfer(obj:JSONObject,field:String){
                     if(!obj.has(field))return
@@ -314,7 +345,7 @@ internal object ResourcePacks {
                     }
                     obj.put(field,alias)
                 }
-                if(key=="keys")src.optJSONObject("icons")?.let { icons ->
+                if(key!="background")src.optJSONObject("icons")?.let { icons ->
                     for(k in icons.keys().asSequence().toList())transfer(icons,k)
                 } else {
                     for(field in listOf("src","html","css","js"))transfer(src,field)

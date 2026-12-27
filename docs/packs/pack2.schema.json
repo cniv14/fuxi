@@ -22,6 +22,11 @@
       "required": [
         "background"
       ]
+    },
+    {
+      "required": [
+        "pattern"
+      ]
     }
   ],
   "properties": {
@@ -91,6 +96,18 @@
               "✓",
               "✿"
             ]
+          }
+        },
+        "pressedInk": {
+          "$ref": "#/$defs/color"
+        },
+        "styles": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/action"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/style"
           }
         }
       }
@@ -366,6 +383,101 @@
           ]
         }
       }
+    },
+    "pattern": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "marks": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/action"
+          },
+          "additionalProperties": {
+            "enum": [
+              "★",
+              "☆",
+              "♥",
+              "◆",
+              "●",
+              "▲",
+              "✦",
+              "☀",
+              "☁",
+              "♫",
+              "✓",
+              "✿"
+            ]
+          }
+        },
+        "pressedMarks": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/action"
+          },
+          "additionalProperties": {
+            "enum": [
+              "★",
+              "☆",
+              "♥",
+              "◆",
+              "●",
+              "▲",
+              "✦",
+              "☀",
+              "☁",
+              "♫",
+              "✓",
+              "✿"
+            ]
+          }
+        },
+        "icons": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/action"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,47}[.]png$"
+          }
+        },
+        "tint": {
+          "$ref": "#/$defs/color"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "marks"
+          ],
+          "properties": {
+            "marks": {
+              "minProperties": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "pressedMarks"
+          ],
+          "properties": {
+            "pressedMarks": {
+              "minProperties": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "icons"
+          ],
+          "properties": {
+            "icons": {
+              "minProperties": 1
+            }
+          }
+        }
+      ]
     }
   },
   "$defs": {
@@ -535,6 +647,35 @@
           "type": "number",
           "minimum": 0,
           "maximum": 4
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "face",
+        "pressed",
+        "ink",
+        "radius"
+      ],
+      "properties": {
+        "face": {
+          "$ref": "#/$defs/color"
+        },
+        "pressed": {
+          "$ref": "#/$defs/color"
+        },
+        "ink": {
+          "$ref": "#/$defs/color"
+        },
+        "radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24
+        },
+        "pressedInk": {
+          "$ref": "#/$defs/color"
         }
       }
     }

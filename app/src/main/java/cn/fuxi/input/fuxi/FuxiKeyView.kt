@@ -310,7 +310,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 }
 
-internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false,private val caps:PackCaps?=null) {
+internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false,private val palette:PackCaps?=null,private val pattern:PackPattern?=null) {
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
     val skin=KeyboardSkin(prefs,simple)
@@ -349,17 +349,19 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
     }
     // KeyPainter is recreated when the input view starts, including after a theme change.
     private val simpleTones=if(simple) IntArray(8,prefs::simpleColor) else IntArray(0)
+    private fun styleFor(key:Key)=palette?.let { it.styles[key.main] ?: it.base }
     private fun simpleKey(canvas:Canvas,key:Key,title:String,w:Float,h:Float,pressed:Boolean) {
         val x=w/2
         val light=key.main==" " || key.main.startsWith("letters:") ||
             (key.main.length==1 && (key.main[0].isLetterOrDigit() || key.main[0] in "，。."))
         val gap=2*d
-        val r=(caps?.radius ?: 6)*d
+        val caps=styleFor(key)
+        val r=minOf((caps?.radius ?: 6)*d,w*.5f,h*.5f)
         paint.color=simpleTones[6]
         canvas.drawRoundRect(gap,4*d,w-gap,h-2*d,r,r,paint)
         paint.color=caps?.let { if(pressed) it.pressed else it.face } ?: when { pressed->simpleTones[5]; light->skin.surface; else->simpleTones[3] }
         canvas.drawRoundRect(gap,3*d,w-gap,h-3*d,r,r,paint)
-        val ink=caps?.ink ?: skin.ink
+        val ink=caps?.let { if(pressed)it.pressedInk else it.ink } ?: skin.ink
         val icon=if(key.caption.isEmpty())icons[key.main] else null
         if(icon!=null){
             val radius=minOf(12*d,w*.31f,h*.26f).toInt()
@@ -386,7 +388,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
                 width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="",
                 stickX:Float=0f,stickY:Float=0f,digitMenu:Boolean=false) {
         drawBase(canvas,key,mainText,upText,downText,width,height,isPressed,shifted,swipe,stickX,stickY,digitMenu)
-        val style=caps ?: return
+        val style=pattern ?: palette?.pattern ?: return
         if(key.main=="Spacer")return
         style.icons[key.main]?.let { icon ->
             val size=minOf(16*d,width*.24f,height*.24f)
@@ -396,8 +398,9 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
             decoration.color=Color.WHITE
             canvas.drawBitmap(icon,null,badge,decoration)
         }
-        val mark=style.marks[key.main] ?: return
-        decoration.color=style.ink
+        val pressed=isPressed || (shifted && key.main=="⇧")
+        val mark=(if(pressed)style.pressedMarks[key.main] else null) ?: style.marks[key.main] ?: return
+        decoration.color=style.tint ?: styleFor(key)?.let { if(pressed)it.pressedInk else it.ink } ?: skin.ink
         decoration.textSize=minOf(11*d,width*.2f,height*.2f)
         canvas.drawText(mark,4*d,height-6*d,decoration)
     }
@@ -412,6 +415,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         val cx=w/2
         val cy=h/2
         val gap=minOf(2.65f*d,w*.077f,h*.07f)
+        val caps=styleFor(key)
         val radius=minOf(caps?.radius?.times(d) ?: corner,w*.27f,h*.27f)
         val pushed=isPressed || (key.main=="⇧" && shifted)
         val colored=pushed || key.main=="↵"
@@ -494,7 +498,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         fun draw(text:String,x:Float,y:Float,size:Float,bright:Boolean=false) {
             if(text.isEmpty()) return
             paint.color=when {
-                caps!=null -> caps.ink
+                caps!=null -> if(pushed)caps.pressedInk else caps.ink
                 bright || (colored && (!bare || pushed)) -> skin.onPrimary
                 y==cy || key.main in listOf("分词","锁定") -> fg
                 else -> skin.muted
@@ -544,7 +548,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
             }
             icon!=null -> {
                 val r=minOf(main*.58f,w*.32f)
-                icon.setTint(if(colored && (!bare || pushed)) skin.onPrimary else glyphTint(if(arrow) mainText else key.main))
+                icon.setTint(caps?.let { if(pushed)it.pressedInk else it.ink } ?: if(colored && (!bare || pushed)) skin.onPrimary else glyphTint(if(arrow) mainText else key.main))
                 icon.setBounds((cx-r).toInt(),(cy-r).toInt(),(cx+r).toInt(),(cy+r).toInt())
                 icon.draw(canvas)
             }

@@ -1,0 +1,7 @@
+{"api":2,"id":"contrast","version":1,"keys":{
+  "face":"#F4F6FC","pressed":"#202850","ink":"#141831","pressedInk":"#FFFFFF","radius":8,
+  "styles":{
+    "↵":{"face":"#2857AD","pressed":"#11376B","ink":"#FFFFFF","radius":16},
+    "⌫":{"face":"#FFE3DD","pressed":"#9F3019","ink":"#762317","pressedInk":"#FFFFFF","radius":5}
+  }
+}}

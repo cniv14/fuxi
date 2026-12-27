@@ -1010,7 +1010,7 @@ class ControlCenter : ComponentActivity() {
     private fun previewResource(pack:ResourcePack,part:String=pack.pages.keys.firstOrNull().orEmpty()){
         val scene=LiquidScene(this)
         val page=pack.pages[part] ?: CustomLayout.default.letters
-        val painter=KeyPainter(this,part.startsWith("极简"),pack.caps)
+        val painter=KeyPainter(this,part.startsWith("极简"),pack.caps,pack.pattern)
         val sample=object:View(this@ControlCenter){
             private var slots=emptyList<Slot>()
             private var touched:Position?=null
