@@ -10,6 +10,8 @@ import android.view.HapticFeedbackConstants
 
 internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key,private val usage:KeyUsage,numeric:Boolean) : View(board.context) {
     private val d = resources.displayMetrics.density
+    private val tapOnly=board.simple && key.main!="Stick"
+    private val touchSlop=if(tapOnly) ViewConfiguration.get(context).scaledTouchSlop else 0
     private val digit=if(numeric) key.main.singleOrNull()?.digitToIntOrNull() else null
     private var startX = 0f
     private var startY = 0f
@@ -72,7 +74,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             } else if (key.main == "⌫" && !key.hasWheel) {
                 held = true
                 board.action("⌫")
-                postDelayed(this, 65)
+                if(isPressed) postDelayed(this, 65)
             } else if (key.hasWheel && !key.cursor) {
                 held = true
                 val letters=key.main.startsWith("letters:") && key.more==key.main.drop(8)
@@ -105,7 +107,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 
     private fun track(event: MotionEvent) {
-        if(board.simple && key.main!="Stick") return
+        if(tapOnly) return
         val dx = event.x - startX
         val dy = event.y - startY
         if(languageHold && maxOf(abs(dx),abs(dy))>8*d) {
@@ -187,6 +189,16 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if(key.main=="Spacer") return true
+        // Minimal keys have no swipe action. Leaving the key cancels even an
+        // active delete repeat. Check UP too, since MOVE may be coalesced.
+        if(tapOnly && isPressed && (event.actionMasked==MotionEvent.ACTION_MOVE ||
+                event.actionMasked==MotionEvent.ACTION_UP) &&
+            (event.x < -touchSlop || event.x >= width+touchSlop ||
+             event.y < -touchSlop || event.y >= height+touchSlop)) {
+            flashUntil=0
+            cancel()
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 matrix?.close();matrix=null
