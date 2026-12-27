@@ -1752,6 +1752,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var nextModelId=""
     private var nextModel:NextTransformer?=null
     private var nextJob:Job?=null
+    // Ignore the selection update caused by our own commit during the initial delay.
+    // Once reading starts, the snapshot and any pending results belong to this caret.
+    private var nextSnapshotActive=false
     private var nextContext=""
     private var nextWords=emptyList<String>()
     private var nextStamp=0L
@@ -1762,14 +1765,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun forgetNext(){
         removeCallbacks(expireNext)
         nextJob?.cancel()
+        nextJob=null
+        nextSnapshotActive=false
         nextWords=emptyList()
         nextContext=""
     }
     fun editorCaretMoved(){
-        if(nextWords.isNotEmpty()){
-            forgetNext()
-            if(!composing && !group && isShown)render()
-        }
+        if(!nextSnapshotActive)return
+        val visible=nextWords.isNotEmpty()
+        forgetNext()
+        if(visible && !composing && !group && isShown)render()
     }
     private fun nextAfter(value:String){
         val now=SystemClock.elapsedRealtime()
@@ -1784,26 +1789,34 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             // Wait for the editor to apply commitText. Never request monitoring.
             kotlinx.coroutines.delay(32)
             if(!personal || composing || connection!==ime.currentInputConnection)return@launch
+            nextSnapshotActive=true
+            val suffix=value.takeLast(10)
             val snapshot=withContext(Dispatchers.IO){
                 try {
                     val e=connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest().apply {
                         hintMaxChars=65536
                         hintMaxLines=2048
                     },0)
-                    val t=e?.text?.toString()
-                    if(t!=null && e.selectionStart in 0..t.length && e.selectionStart==e.selectionEnd &&
-                        t.regionMatches(e.selectionStart-minOf(value.length,10),value,maxOf(0,value.length-10),minOf(value.length,10))){
-                        val cursor=e.selectionStart
-                        t.substring(maxOf(0,cursor-32768),cursor) to t.substring(cursor,minOf(t.length,cursor+32768))
+                    if(e!=null && e.selectionStart!=e.selectionEnd)return@withContext null
+                    val t=e?.text
+                    val cursor=e?.selectionStart ?: -1
+                    if(t!=null && cursor in suffix.length..t.length &&
+                        t.regionMatches(cursor-suffix.length,suffix,0,suffix.length)){
+                        // Some editors ignore hintMaxChars. Copy only the window used by the model.
+                        t.subSequence(maxOf(0,cursor-32768),cursor).toString() to
+                            t.subSequence(cursor,cursor+minOf(32768,t.length-cursor)).toString()
                     }else{
-                        connection.getTextBeforeCursor(8192,0)?.toString().orEmpty() to
-                            connection.getTextAfterCursor(8192,0)?.toString().orEmpty()
+                        val before=connection.getTextBeforeCursor(8192,0)
+                        // An empty prefix is a real position, unlike an unavailable editor API.
+                        if(before!=null && before.isEmpty())return@withContext null
+                        (before?.takeLast(8192)?.toString() ?: context) to
+                            connection.getTextAfterCursor(8192,0)?.take(8192)?.toString().orEmpty()
                     }
-                }catch(_:Exception){"" to ""}
-            }
+                }catch(_:Exception){context to ""}
+            } ?: return@launch
             if(!personal || composing || connection!==ime.currentInputConnection)return@launch
-            val left=snapshot.first.ifEmpty{context}
-            if(!left.endsWith(value.takeLast(10)) || left.takeLast(32).none{it in '一'..'鿿'})return@launch
+            val left=snapshot.first
+            if(!left.endsWith(suffix) || left.takeLast(32).none{it in '一'..'鿿'})return@launch
             val id=prefs.string("next_model","large")
             val model=nextModel.takeIf { nextModelId==id }
             val result=withContext(Dispatchers.Default){

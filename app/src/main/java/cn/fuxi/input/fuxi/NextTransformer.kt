@@ -203,6 +203,16 @@ internal class NextTransformer(bytes:ByteArray){
         // Topic words can reappear far from the caret.
         val pre=candidates.entries.filter{it.key.length>1 && it.value>=peak-6f}.sortedByDescending{it.value}.take(40)
         for((w,s) in pre)if(w.length>1 && (text.contains(w)||right.contains(w)))candidates[w]=s+.65f
-        return candidates.entries.sortedWith(compareByDescending<Map.Entry<String,Float>>{it.value}.thenBy{it.key}).take(8).map{it.key}
+        // Keep the worst of the eight visible candidates at the head.
+        val order=compareByDescending<Map.Entry<String,Float>> { it.value }.thenBy { it.key }
+        val best=java.util.PriorityQueue<Map.Entry<String,Float>>(8,java.util.Collections.reverseOrder(order))
+        for(entry in candidates.entries){
+            if(best.size<8) best.add(entry)
+            else if(order.compare(entry,best.element())<0){
+                best.poll()
+                best.add(entry)
+            }
+        }
+        return best.sortedWith(order).map { it.key }
     }
 }
