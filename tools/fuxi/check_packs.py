@@ -48,7 +48,8 @@ class PackContracts(unittest.TestCase):
                 refs = {bg[k] for k in ("src", "html", "css", "js") if k in bg}
                 if "feedback" in bg:
                     refs.add(bg["feedback"]["js"])
-                refs.update(doc.get("keys", {}).get("icons", {}).values())
+                for component in ("keys","pattern"):
+                    refs.update(doc.get(component, {}).get("icons", {}).values())
                 self.assertEqual(set(files), refs | {"pack.json"})
                 self.assertTrue(all(literal("path").fullmatch(n) for n in files))
                 with zipfile.ZipFile(io.BytesIO(archive(files.items()))) as z:
@@ -113,6 +114,18 @@ class PackContracts(unittest.TestCase):
         self.assertLess(export.index("read(stage,true)"), export.index("openOutputStream"))
         for key in ("keyboard_presets","key_layout","filesDir"):
             self.assertNotIn(key,export)
+
+    def test_patterns(self):
+        painter=(SRC/"FuxiKeyView.kt").read_text()
+        board=(SRC/"FuxiKeyboard.kt").read_text()
+        self.assertIn('selected("图案")?.pattern', board)
+        for needle in ("styles[key.main]", "pattern ?: palette?.pattern", "pressedMarks[key.main]",
+                       "it.pressedInk", "style.icons[key.main]"):
+            self.assertIn(needle, painter)
+        for needle in ('"图案" to "pattern"', 'targets.values+components.keys', 'for((part,key) in components)',
+                       'if(key!="background")', 'val pack=chosen(part) ?: continue'):
+            self.assertIn(needle,KOTLIN)
+        self.assertLess(KOTLIN.index("val expected=checkDirectory(zip)"),KOTLIN.index("ZipFile(zip).use"))
 
     def test_wiring(self):
         self.assertLess(KOTLIN.index("crc==e.crc"), KOTLIN.index("read(stage,true)"))

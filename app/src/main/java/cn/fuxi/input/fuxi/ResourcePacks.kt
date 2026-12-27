@@ -70,6 +70,56 @@ internal object ResourcePacks {
         }
         return crc.value
     }
+    // Bound central-directory work before ZipFile allocates its entry index. These
+    // tiny, flat packs never need split volumes, self-extractors or ZIP64.
+    private fun checkDirectory(file:File)=java.io.RandomAccessFile(file,"r").use { input ->
+        fun u16()=input.readUnsignedByte() or (input.readUnsignedByte() shl 8)
+        fun u32()=u16().toLong() or (u16().toLong() shl 16)
+        val size=input.length()
+        require(size>=22 && u32()==0x04034b50L) { "不是完整的资源包 ZIP" }
+        val tail=ByteArray(minOf(size,65557L).toInt())
+        input.seek(size-tail.size)
+        input.readFully(tail)
+        val end=(tail.size-22 downTo 0).firstOrNull { i ->
+            tail[i]==80.toByte() && tail[i+1]==75.toByte() && tail[i+2]==5.toByte() && tail[i+3]==6.toByte()
+        } ?: error("ZIP 缺少结束目录")
+        val stop=size-tail.size+end
+        input.seek(stop+4)
+        require(u16()==0 && u16()==0) { "不支持分卷 ZIP" }
+        val count=u16()
+        require(count in 1..12 && count==u16()) { "需要 1–12 个文件" }
+        val length=u32()
+        val offset=u32()
+        require(stop+22+u16()==size && offset+length==stop && length<=4*MB) { "ZIP 目录长度错误" }
+        input.seek(offset)
+        val names=mutableSetOf<String>()
+        repeat(count){
+            require(input.filePointer+46<=stop && u32()==0x02014b50L)
+            input.seek(input.filePointer+4)
+            require(u16() and 1==0) { "不支持加密 ZIP" }
+            input.seek(input.filePointer+18)
+            val n=u16()
+            val skip=u16()+u16()
+            require(n in 1..53)
+            input.seek(input.filePointer+8)
+            val local=u32()
+            val bytes=ByteArray(n).also { input.readFully(it) }
+            val name=bytes.toString(Charsets.US_ASCII)
+            require(path.matches(name) && names.add(name)) { "文件名不合法或重复" }
+            val next=input.filePointer+skip
+            require(local+30+n<=offset && next<=stop)
+            input.seek(local)
+            require(u32()==0x04034b50L)
+            input.seek(local+26)
+            require(u16()==n)
+            val extra=u16()
+            require(local+30+n+extra<offset && bytes.contentEquals(ByteArray(n).also { input.readFully(it) })) { "ZIP 本地文件名不匹配" }
+            input.seek(next)
+        }
+        require(input.filePointer==stop)
+        count
+    }
+
     @Synchronized fun install(c:Context,uri:Uri) {
         require(uri.scheme=="content")
         val base=root(c)
@@ -79,8 +129,9 @@ internal object ResourcePacks {
         try {
             require(stage.deleteRecursively() && stage.mkdir())
             requireNotNull(c.contentResolver.openInputStream(uri)).use { copy(it,zip,34*MB) }
+            val expected=checkDirectory(zip)
             ZipFile(zip).use { z ->
-                require(z.size() in 1..12) { "需要 1–12 个根目录文件" }
+                require(z.size()==expected) { "需要 1–12 个根目录文件" }
                 var left=32*MB
                 for(e in z.entries()) {
                     require(path.matches(e.name) && !e.isDirectory) { "文件名或类型不支持" }

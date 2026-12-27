@@ -1,0 +1,123 @@
+"""Standard-library fixtures for the creator CLI. Only writes to temporary directories."""
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import warnings
+import zipfile
+
+from pack import DOC, pack, read_files, validate
+
+
+class Creator(unittest.TestCase):
+    def setUp(self):
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp=Path(directory.name)
+
+    def test_roundtrip_and_determinism(self):
+        for example in sorted((DOC/"examples").iterdir()):
+            with self.subTest(example=example.name):
+                files=read_files(example)
+                a=self.tmp/(example.name+".zip")
+                b=a.with_suffix(".copy")
+                pack(files,a)
+                pack(dict(reversed(list(files.items()))),b)
+                self.assertEqual(a.read_bytes(),b.read_bytes())
+                self.assertEqual(read_files(a),files)
+                self.assertEqual(validate(read_files(a)),validate(files))
+                with self.assertRaises(FileExistsError):
+                    pack(files,a)
+
+    def test_directory_offsets(self):
+        # Model the classic ZIP offsets used before Android ZipFile indexing.
+        files=read_files(DOC/"examples/aurora")
+        for method in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED):
+            path=self.tmp/f"{method}.zip"
+            with zipfile.ZipFile(path,"w",method) as z:
+                z.comment=b"creator"
+                for name,data in files.items():
+                    z.writestr(name,data)
+            data=path.read_bytes()
+            stop=data.rindex(b"PK\x05\x06")
+            count,length,offset=struct.unpack_from("<HII",data,stop+10)
+            self.assertEqual(offset+length,stop)
+            for _ in range(count):
+                self.assertEqual(data[offset:offset+4],b"PK\x01\x02")
+                n,extra,comment=struct.unpack_from("<HHH",data,offset+28)
+                local=struct.unpack_from("<I",data,offset+42)[0]
+                name=data[offset+46:offset+46+n]
+                self.assertEqual(struct.unpack_from("<H",data,local+26)[0],n)
+                self.assertEqual(data[local+30:local+30+n],name)
+                offset+=46+n+extra+comment
+            self.assertEqual(offset,stop)
+            self.assertEqual(read_files(path),files)
+            path.write_bytes(data.replace(b"pack.json",b"oops.json",1))
+            with self.assertRaises(zipfile.BadZipFile):
+                read_files(path)
+
+    def test_archive_boundaries(self):
+        path=self.tmp/"bad.zip"
+        for names in [[],["../pack.json"],["/pack.json"],["pack.json","pack.json"],["a\\b.png"],
+                      ["pack.json"]+[f"{i}.js" for i in range(12)]]:
+            with warnings.catch_warnings(),zipfile.ZipFile(path,"w") as z:
+                warnings.simplefilter("ignore",UserWarning)
+                for name in names:
+                    z.writestr(name,b"{}")
+            with self.assertRaises(ValueError):
+                read_files(path)
+        with zipfile.ZipFile(path,"w",zipfile.ZIP_DEFLATED) as z:
+            z.writestr("pack.json",b"x"*32769)
+        with self.assertRaises(ValueError):
+            read_files(path)
+        with zipfile.ZipFile(path,"w") as z:
+            z.writestr("pack.json",b"sample")
+        for data in [path.read_bytes().replace(b"sample",b"tamper"),b"PK\x03\x04",path.read_bytes()[:-8]]:
+            path.write_bytes(data)
+            with self.assertRaises((ValueError,zipfile.BadZipFile)):
+                read_files(path)
+
+    def test_references_and_markup(self):
+        files=read_files(DOC/"examples/aurora")
+        for changes in [{"scene.js":b'fetch("https://example.invalid")'},{"scene.js":files["scene.js"]*2},
+                        {"scene.css":b"@import url(x)"},{"scene.html":b"<script/>"},{"extra.png":b"x"},
+                        {"pack.json":b'{"api":1,"api":1,"id":"a","version":1,"layout":{"preset":"nine"}}'}]:
+            with self.assertRaises(ValueError):
+                validate({**files,**changes})
+        del files["scene.js"]
+        with self.assertRaises(ValueError):
+            validate(files)
+        tide=read_files(DOC/"examples/tide")
+        tide["tide.html"]+=b" "
+        with self.assertRaisesRegex(ValueError,"unreviewed"):
+            validate(tide)
+
+    def test_manifest_boundaries(self):
+        base={"api":2,"id":"demo","version":1}
+        for change in [{"pattern":{"tint":"#cc0000"}},{"pages":{"minimal9":{"preset":"qwerty"}}},
+                       {"pages":{"numbers":{"rows":[{"keys":["1","⌫","ABC","↵"]}]}}},
+                       {"pattern":{"marks":{"Paste":"★"}}},{"pattern":{"icons":{"a":"../t.png"}}},
+                       {"api":1,"pages":{"full":{"preset":"nine"}}}]:
+            with self.assertRaises(ValueError):
+                validate({"pack.json":json.dumps({**base,**change}).encode()})
+        demo=json.loads((DOC/"examples/contrast/pack.json").read_text(encoding="utf-8"))
+        demo["keys"]["styles"]["↵"]["radius"]=25
+        with self.assertRaises(ValueError):
+            validate({"pack.json":json.dumps(demo).encode()})
+
+    def test_invalid_media(self):
+        for name,data,kind in [("x.mp4",b"\0\0\0\x0cftypisom","video"),
+                               ("x.png",b"\x89PNG\r\n\x1a\n","image"),("x.jpg",b"\xff\xd8\xff","image")]:
+            doc={"api":2,"id":"demo","version":1,"background":{"type":kind,"src":name}}
+            with self.assertRaises(ValueError):
+                validate({"pack.json":json.dumps(doc).encode(),name:data})
+
+    def test_symlink(self):
+        (self.tmp/"pack.json").symlink_to(DOC/"examples/pages/pack.json")
+        with self.assertRaises(ValueError):
+            read_files(self.tmp)
+
+
+if __name__=="__main__":
+    unittest.main()
