@@ -223,12 +223,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     // Android still owns system shortcuts and Back. Only route physical keys
     // while our input view is visible, and never retain an event across fields.
-    private val pressed=mutableMapOf<Int,Int>()
+    private val pressed=mutableMapOf<Pair<Int,Int>,Int>()
     fun hardware(event:KeyEvent):Boolean {
-        if(!nativeInput || event.deviceId<0 || event.isMetaPressed || !prefs.flag("native_hardware",false)) return false
+        if(!nativeInput || event.deviceId<0) return false
         val key=event.keyCode
         val released=event.action==KeyEvent.ACTION_UP
-        val code=if(released) pressed.remove(key) ?: return false else when(key) {
+        // Meta can be pressed after a handled DOWN. Only intercept the matching
+        // UP in that case, leaving new system shortcuts to Android.
+        val physical=event.deviceId to key
+        if(!released && (event.isMetaPressed || !prefs.flag("native_hardware",false))) return false
+        val code=if(released) pressed.remove(physical) ?: return false else when(key) {
             KeyEvent.KEYCODE_DEL -> 0xff08
             KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER -> 0xff0d
             KeyEvent.KEYCODE_TAB -> 0xff09
@@ -250,7 +254,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             (if(event.isAltPressed) 8 else 0)
         if(released) nativeSend(code,mask or RimeSession.RELEASE)
         else {
-            pressed[key]=code
+            pressed[physical]=code
             val down=KeyEvent(event)
             nativeSend(code,mask) {
                 ime.currentInputConnection?.let { ic ->
