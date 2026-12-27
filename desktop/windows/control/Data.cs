@@ -99,6 +99,7 @@ partial class Center {
             WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize};
         Add(form,Text("使用小写字母、数字、连字符或下划线，以字母开头。",13));
         var input=Add(form,Edit("",366),12);
+        System.Windows.Automation.AutomationProperties.SetName(input,"方案 ID");
         var confirm=Add(form,Btn("导入",()=>prompt.DialogResult=true,true),12);confirm.IsDefault=true;
         if(prompt.ShowDialog()!=true)return;
         string id=input.Text.Trim().ToLowerInvariant();
@@ -140,6 +141,7 @@ partial class Center {
         Tiles(content,"选词累计",Count("choices","sum(count)"),"不同选词",Count("choices"),"自造词",Count("phrases"),"优先级",Count("priorities"));
         var query=Card(content);var tools=Add(query,Stack(true));
         var field=Add(tools,Edit("",155),0,8);field.ToolTip="文字或编码";
+        System.Windows.Automation.AutomationProperties.SetName(field,"查询词库，输入文字或编码");
         var only=new CheckBox{Content="只看自造词",VerticalAlignment=VerticalAlignment.Center};
         var table=List(query,"词条 编码 方案 选词 组合 优先级",220,145,164,114,70,70,80);
         async void Lookup(){

@@ -193,6 +193,7 @@ partial class Center : Window {
             Add(row,new TextBlock{Text=icons[i],FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=17,VerticalAlignment=VerticalAlignment.Center},0,13);
             Add(row,new TextBlock{Text=pages[i],FontSize=15});
             nav[i]=Add(links,Btn(row,()=>ShowPage(idx)),4);nav[i].Height=47;nav[i].HorizontalContentAlignment=HorizontalAlignment.Left;
+            System.Windows.Automation.AutomationProperties.SetName(nav[i],pages[i]);
         }
         var body=new DockPanel{Margin=new Thickness(26,18,22,14)};root.Children.Add(body);
         var head=new DockPanel{Height=42,Margin=new Thickness(0,0,4,5)};DockPanel.SetDock(head,Dock.Top);body.Children.Add(head);
@@ -271,6 +272,8 @@ partial class Center : Window {
         if(Count("priorities")!="0")throw new Exception("Priority reset failed");
         for(int i=0;i<nav.Length;i++){
             if(nav[i]==null)continue;
+            if(System.Windows.Automation.AutomationProperties.GetName(nav[i])!=pages[i])
+                throw new Exception("Missing navigation accessibility name");
             ShowPage(i);UpdateLayout();
             var bmp=new RenderTargetBitmap((int)ActualWidth,(int)ActualHeight,96,96,PixelFormats.Pbgra32);
             bmp.Render(this);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));

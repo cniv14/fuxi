@@ -72,6 +72,7 @@ partial class Center {
             var row=Add(grid,Stack(true),10);
             Add(row,Text(item.Item2)).Width=90;
             var entry=Add(row,Edit(Get(item.Item1),65));entry.ToolTip=item.Item3+" – "+item.Item4;
+            System.Windows.Automation.AutomationProperties.SetName(entry,item.Item2);
             entry.TextChanged+=(s,e)=>Set(item.Item1,entry.Text);
         }
         var fonts=Add(c,new UniformGrid{Columns=3},14);
@@ -79,6 +80,7 @@ partial class Center {
         foreach(var field in new[]{"code_font 编码字体","text_font 整句字体","menu_font 候选字体"}){
             var k=field.Split(' ');var col=Add(fonts,Stack(),0,10);Add(col,Text(k[1],13,Muted));
             var combo=Add(col,new ComboBox{ItemsSource=names,SelectedItem=Get(k[0]),Padding=new Thickness(6),MaxDropDownHeight=280},5);
+            System.Windows.Automation.AutomationProperties.SetName(combo,k[1]);
             combo.SelectionChanged+=(s,e)=>{if(combo.SelectedItem!=null)Set(k[0],combo.SelectedItem.ToString());};
         }
         var colors=Add(c,new UniformGrid{Columns=5},5);

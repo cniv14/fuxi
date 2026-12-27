@@ -39,6 +39,7 @@ partial class Center {
         var c=Card(content);var top=Add(c,new DockPanel());
         Right(top,Text($"{rows.Select(x=>x[0]).Distinct().Count()} 天活跃    {sums[4]:N0} 次上屏    {sums[3]:N0} 码    {sums[7]:N0} 次回删",13,Muted));
         var m=new ComboBox{ItemsSource=new[]{"上屏汉字","活跃字速","平均码长"},SelectedIndex=metric,Width=113,Padding=new Thickness(7),HorizontalAlignment=HorizontalAlignment.Left};
+        System.Windows.Automation.AutomationProperties.SetName(m,"统计指标");
         top.Children.Add(m);m.SelectionChanged+=(s,e)=>{metric=m.SelectedIndex;ShowPage(4);};
         var chart=Add(c,new UniformGrid{Columns=n,Rows=1,Height=121},8);
         var values=Enumerable.Range(0,n).Select(i=>metric==0?counts[i,2]:metric==1?60000.0*counts[i,6]/Math.Max(1,counts[i,5]):1.0*counts[i,3]/Math.Max(1,counts[i,2])).ToArray();

@@ -415,12 +415,15 @@ partial class Center {
         }
         Add(panel,Text("服务器地址    ·    默认 HTTPS，支持域名或 IP:端口，例如 192.0.2.41:8788",13,Muted),10);
         var host=Add(panel,new TextBox{Text=account[0],Padding=new Thickness(6)},4);
+        System.Windows.Automation.AutomationProperties.SetName(host,"服务器地址");
         Add(panel,Text("账号",13,Muted),10);
         var user=Add(panel,new TextBox{Text=account[1],Padding=new Thickness(6)},4);
+        System.Windows.Automation.AutomationProperties.SetName(user,"账号");
         InputMethod.SetIsInputMethodEnabled(host,false);
         InputMethod.SetIsInputMethodEnabled(user,false);
         Add(panel,Text("登录密码    ·    与剪贴板密钥分开",13,Muted),10);
         var pass=Add(panel,new PasswordBox{Padding=new Thickness(6)},4);
+        System.Windows.Automation.AutomationProperties.SetName(pass,"登录密码");
         var feedback=Add(panel,Text(account[0]==""?"":"已保存登录信息。仅更换账号或密码时需要重新登录。",13,Muted),8);
         var row=Add(panel,Stack(true),10);
         async void Login(){
@@ -515,6 +518,7 @@ partial class Center {
         Add(box,Text("剪贴板    ·    同一账号的两端填相同口令，至少 8 个字符，建议用多个不相关的词。也支持旧版随机密钥。",13,Muted),14);
         if(account[3]!="")Add(box,Text("校验码  "+ClipCheck(account[3])+"    ·    两端一致后分别开启同步。换密钥后先手动发送新文本。",13,Jade),8);
         var key=Add(box,new PasswordBox{Padding=new Thickness(6)},8);
+        System.Windows.Automation.AutomationProperties.SetName(key,"剪贴板同步口令");
         row=Add(box,Stack(true),8);
         Add(row,Btn("保存密钥",()=>{
             if(CloudBusy())return;
