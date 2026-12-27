@@ -19,12 +19,13 @@ internal data class PackCaps(val face:Int,val pressed:Int,val ink:Int,val radius
 internal data class PackEffect(val shape:String,val duration:Int,val reach:Int)
 internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
     val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap())
-internal data class ResourcePack(val dir:File,val title:String,val page:KeyPage?,
+internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
                                 val caps:PackCaps?,val wall:PackWall?) {
-    val parts get()=listOfNotNull(page?.let{"布局"},caps?.let{"键帽"},wall?.let{"背景"})
+    val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},wall?.let{"背景"})
 }
 
 internal object ResourcePacks {
+    private val targets=linkedMapOf("full" to "布局","minimal26" to "极简26","minimal9" to "极简九宫","numbers" to "数字页")
     private const val MB=1048576L
     private val path=Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(json|png|jpg|mp4|html|css|js)")
     private val slot=Regex("[a-z][a-z0-9_-]{0,39}-[1-9][0-9]{0,8}")
@@ -39,7 +40,7 @@ internal object ResourcePacks {
     fun installed(c:Context)=root(c).listFiles().orEmpty().filter { slot.matches(it.name) }.sortedBy { it.name }
     fun remove(c:Context,dir:File) {
         require(dir.parentFile==root(c) && slot.matches(dir.name))
-        for(part in listOf("布局","键帽","背景")) if(selected(c,part)==dir.name) choose(c,part,null)
+        for(part in targets.values+listOf("键帽","背景")) if(selected(c,part)==dir.name) choose(c,part,null)
         cache.remove(dir)
         check(dir.deleteRecursively()) { "删除未完成" }
     }
@@ -137,11 +138,20 @@ internal object ResourcePacks {
             s.matches(Regex("[a-z0-9.,!?@_+-]|letters:(abc|def|ghi|jkl|mno|pqrs|tuv|wxyz)"))) { "不支持的按键动作" }
         return s
     }
-    private fun layout(o:JSONObject):KeyPage {
+    private fun layout(o:JSONObject,target:String):KeyPage {
         o.only("preset","rows")
         if(o.has("preset")){
             require(!o.has("rows"))
-            return when(o.str("preset")){
+            val preset=o.str("preset")
+            if(target=="numbers"){
+                require(preset=="numbers")
+                return CustomLayout.default.numbers
+            }
+            if(target.startsWith("minimal")){
+                require(preset==if(target=="minimal9") "nine" else "qwerty")
+                return CustomLayout.forInput("",true,target=="minimal9").letters
+            }
+            return when(preset){
                 "nine"->CustomLayout.nine.letters
                 "qwerty"->CustomLayout.default.letters
                 else->error("未知布局")
@@ -158,19 +168,27 @@ internal object ResourcePacks {
                 val raw=keys.get(j)
                 val k=if(raw is String) JSONObject().put("tap",raw) else raw as JSONObject
                 k.only("tap","up","down","hold","width","before")
-                val tap=action(k.str("tap"))
+                val tap=if(target=="numbers" && k.str("tap")=="ABC") "ABC" else action(k.str("tap"))
                 fun gesture(name:String)=if(k.has(name)) action(k.str(name)) else ""
                 Key(tap,gesture("up"),gesture("down"),k.size("width",1f),tap.substringAfter("letters:",""),
                     hold=gesture("hold"),before=k.size("before",0f))
             },row.size("inset",0f),row.size("weight",1f))
         })
-        require(page.rows.flatMap { it.keys }.map { it.main }.containsAll(listOf("⌫"," ","↵","123"))) { "缺少退格、空格、回车或数字切换" }
+        val taps=page.rows.flatMap { it.keys }.map { it.main }
+        if(target=="numbers"){
+            require(taps.containsAll(("0123456789".map { it.toString() }+listOf("⌫","↵","ABC")))) { "数字页必须有十个数字、ABC、回车和退格" }
+            return page
+        }
+        if(target=="minimal26")require(('a'..'z').all { it.toString() in taps })
+        if(target=="minimal9")require(listOf("abc","def","ghi","jkl","mno","pqrs","tuv","wxyz").all { "letters:"+it in taps })
+        require(taps.containsAll(listOf("⌫"," ","↵","123"))) { "缺少退格、空格、回车或数字切换" }
         return page
     }
     fun read(dir:File,verify:Boolean=false):ResourcePack {
         val m=parse(File(dir,"pack.json"))
-        m.only("api","id","version","layout","keys","background")
-        require(m.get("api")==1) { "仅支持资源包 API 1" }
+        val api=m.get("api") as Int
+        require(api in 1..2) { "仅支持资源包 API 1 和 2" }
+        m.only("api","id","version",if(api==1)"layout" else "pages","keys","background")
         val title=m.str("id")+"-"+(m.get("version") as Int)
         require(slot.matches(title) && m.str("id").matches(Regex("[a-z][a-z0-9_-]{0,39}")) && (m.get("version") as Int)>0)
         val used=mutableSetOf("pack.json")
@@ -178,7 +196,14 @@ internal object ResourcePacks {
             require(path.matches(name) && name.substringAfterLast('.') in ext && used.add(name)) { "资源引用错误" }
             return File(dir,name).also { require(it.isFile) { "资源缺失" } }
         }
-        val page=if(m.has("layout")) layout(m.getJSONObject("layout")) else null
+        val pages=linkedMapOf<String,KeyPage>()
+        if(m.has("layout"))pages["布局"]=layout(m.getJSONObject("layout"),"full")
+        if(m.has("pages")){
+            val group=m.getJSONObject("pages")
+            group.only(*targets.keys.toTypedArray())
+            require(group.length()>0)
+            for((target,name) in targets)if(group.has(target))pages[name]=layout(group.getJSONObject(target),target)
+        }
         val caps=if(m.has("keys")) m.getJSONObject("keys").let { k ->
             k.only("face","pressed","ink","radius","marks","icons")
             val icons=if(k.has("icons")) k.getJSONObject("icons") else JSONObject()
@@ -250,8 +275,61 @@ internal object ResourcePacks {
             }
         } else null
         require(used==dir.list()?.toSet()) { "包内有未引用的文件" }
-        return ResourcePack(dir,title,page,caps,wall).also { require(it.parts.isNotEmpty()) }
+        return ResourcePack(dir,title,pages,caps,wall).also { require(it.parts.isNotEmpty()) }
     }
+    // Export only selected pack components. Never enumerate editor, profile or skin files.
+    @Synchronized fun export(c:Context,uri:Uri){
+        require(uri.scheme=="content")
+        val stage=File(root(c),".export")
+        require(stage.deleteRecursively() && stage.mkdir())
+        try {
+            val m=JSONObject().put("api",2).put("id","mix-"+java.util.UUID.randomUUID().toString().take(12)).put("version",1)
+            val pages=JSONObject()
+            for((target,part) in targets){
+                val pack=active(c,part) ?: continue
+                val src=parse(File(pack.dir,"pack.json"))
+                pages.put(target,if(src.has("layout"))src.getJSONObject("layout") else src.getJSONObject("pages").getJSONObject(target))
+            }
+            if(pages.length()>0)m.put("pages",pages)
+            val files=mutableMapOf<File,String>()
+            for((part,key) in listOf("键帽" to "keys","背景" to "background")){
+                val pack=active(c,part) ?: continue
+                val src=parse(File(pack.dir,"pack.json")).getJSONObject(key)
+                fun transfer(obj:JSONObject,field:String){
+                    if(!obj.has(field))return
+                    val name=obj.str(field)
+                    require(path.matches(name))
+                    val file=File(pack.dir,name)
+                    val alias=files.getOrPut(file){
+                        val dest=File(stage,"asset${files.size}.${file.extension}")
+                        file.copyTo(dest)
+                        dest.name
+                    }
+                    obj.put(field,alias)
+                }
+                if(key=="keys")src.optJSONObject("icons")?.let { icons ->
+                    for(k in icons.keys().asSequence().toList())transfer(icons,k)
+                } else {
+                    for(field in listOf("src","html","css","js"))transfer(src,field)
+                    src.optJSONObject("feedback")?.let { transfer(it,"js") }
+                }
+                m.put(key,src)
+            }
+            require(m.length()>3) { "请先启用资源包组件" }
+            File(stage,"pack.json").writeText(m.toString())
+            val entries=requireNotNull(stage.listFiles())
+            require(entries.size<=12 && entries.sumOf { it.length() }<=32*MB) { "组合超出单包限制，请减少组件" }
+            read(stage,true)
+            java.util.zip.ZipOutputStream(requireNotNull(c.contentResolver.openOutputStream(uri,"wt"))).use { z ->
+                for(file in entries){
+                    z.putNextEntry(java.util.zip.ZipEntry(file.name))
+                    file.inputStream().use { it.copyTo(z) }
+                    z.closeEntry()
+                }
+            }
+        } finally { stage.deleteRecursively() }
+    }
+
     private fun validateMedia(f:File){
         if(f.extension=="mp4"){
             val mm=MediaMetadataRetriever()

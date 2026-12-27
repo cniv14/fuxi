@@ -14,6 +14,7 @@ SRC = ROOT / "app/src/main/java/cn/fuxi/input/fuxi"
 KOTLIN = (SRC / "ResourcePacks.kt").read_text()
 SCHEMA = json.loads((DOC / "pack.schema.json").read_text())
 VALIDATOR = Draft202012Validator(SCHEMA)
+V2 = Draft202012Validator(json.loads((DOC / "pack2.schema.json").read_text()))
 
 
 def literal(name):
@@ -39,7 +40,7 @@ class PackContracts(unittest.TestCase):
         for manifest in samples:
             with self.subTest(example=manifest.parent.name):
                 doc = json.loads(manifest.read_text())
-                VALIDATOR.validate(doc)
+                (V2 if doc["api"]==2 else VALIDATOR).validate(doc)
                 self.assertTrue(literal("slot").fullmatch(f"{doc['id']}-{doc['version']}"))
                 files = {p.name: p.read_bytes() for p in manifest.parent.iterdir()}
                 bg = doc.get("background", {})
@@ -91,7 +92,7 @@ class PackContracts(unittest.TestCase):
         for forbidden in ("WebView", "evaluateJavascript", "addJavascriptInterface", "java.net", "ClipboardManager", "InputConnection"):
             self.assertNotIn(forbidden, surface + KOTLIN)
         keyboard = (SRC / "FuxiKeyboard.kt").read_text()
-        for fragment in ('selected("布局")','selected("键帽")','if(privateField) null','scene.composition(composing)'):
+        for fragment in ('applyPackPages(nine)','active(ime,"数字页")','selected("键帽")','if(privateField) null','scene.composition(composing)'):
             self.assertIn(fragment, keyboard)
         control = (SRC.parents[1] / "ControlCenter.kt").read_text()
         for fragment in ('pick("pack_in")','ResourcePacks.install(this,uri)','previewResource(pack)','ResourcePacks.choose','ResourcePacks.remove'):

@@ -517,6 +517,7 @@ class ControlCenter : ComponentActivity() {
         else -> "正在导出…"
     },kind!="import") {
         when(kind) {
+            "pack_out" -> ResourcePacks.export(this,uri)
             "pack_in" -> ResourcePacks.install(this,uri)
             "skin_out" -> SkinPack.export(this,uri)
             "skin_in","wall_in","wall_folder","wall_pano" -> SkinPack.load(this,uri,kind)
@@ -929,10 +930,12 @@ class ControlCenter : ComponentActivity() {
     }
 
     private fun resourceCards(){
-        card("组合资源包 · API 1"){
-            note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局只替换完整模式字母页，背景仅用于完整模式普通输入框。键帽两种模式通用。")
+        card("组合资源包 · API 1 / 2"){
+            note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局、极简26、极简九宫分别替换对应字母页，数字页通用，背景仅用于完整模式普通输入框。键帽两种模式通用。")
             note("画布只接受 fx.on 声明，不执行任意网页脚本。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
             button("导入资源包 ZIP"){ pick("pack_in") }
+            button("导出当前组合 ZIP"){ pick("pack_out","Fuxi-Mix.zip") }
+            note("只导出已启用的包组件和引用素材，不包含编辑器布局、词库及其他设置。")
         }
         val token=generation
         loadingSections++
@@ -962,8 +965,8 @@ class ControlCenter : ComponentActivity() {
         card(dir.name){
             if(parts==null)note("资源损坏或版本不兼容，建议删除后重新导入")
             else {
-                line {
-                    for(part in parts){
+                for(group in parts.chunked(3))line {
+                    for(part in group){
                         val on=ResourcePacks.selected(this@ControlCenter,part)==dir.name
                         button(if(on) "✓ $part" else part,on){
                             if(on){
@@ -976,7 +979,13 @@ class ControlCenter : ComponentActivity() {
                         }
                     }
                 }
-                button("预览此包 · 点击试触"){ load { pack -> previewResource(pack) } }
+                button("预览此包 · 点击试触"){ load { pack ->
+                    val pages=pack.pages.keys.toList()
+                    if(pages.size<=1)previewResource(pack)
+                    else AlertDialog.Builder(this@ControlCenter).setItems(pages.toTypedArray()){ _,i ->
+                        previewResource(pack,pages[i])
+                    }.show()
+                } }
             }
             button("删除此版本",red=true){
                 confirm("删除 ${dir.name} 并停用其已选组件？"){
@@ -986,10 +995,10 @@ class ControlCenter : ComponentActivity() {
         }
     }
 
-    private fun previewResource(pack:ResourcePack){
+    private fun previewResource(pack:ResourcePack,part:String=pack.pages.keys.firstOrNull().orEmpty()){
         val scene=LiquidScene(this)
-        val page=pack.page ?: CustomLayout.default.letters
-        val painter=KeyPainter(this,false,pack.caps)
+        val page=pack.pages[part] ?: CustomLayout.default.letters
+        val painter=KeyPainter(this,part.startsWith("极简"),pack.caps)
         val sample=object:View(this@ControlCenter){
             private var slots=emptyList<Slot>()
             private var touched:Position?=null

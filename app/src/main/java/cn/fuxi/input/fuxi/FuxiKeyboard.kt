@@ -377,7 +377,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         simple=prefs.flag("minimal_keyboard",false)
         layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
         fun selected(part:String)=ResourcePacks.active(ime,part)
-        if(!simple) selected("布局")?.page?.let { layout=layout.copy(letters=it) }
+        applyPackPages(prefs.flag("minimal_nine",false))
         painter=KeyPainter(ime,simple,selected("键帽")?.caps)
         packWall=if(privateField) null else selected("背景")?.wall
         canAnimate=!simple && supports(info)&&!prefs.flag("private",false)
@@ -2047,9 +2047,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             },{ if(searchPanel!=null) leaveSearch() else returnToMain() })
     }
 
+    private fun applyPackPages(nine:Boolean){
+        val part=if(!simple)"布局" else if(nine)"极简九宫" else "极简26"
+        ResourcePacks.active(ime,part)?.pages?.get(part)?.let { layout=layout.copy(letters=it) }
+        ResourcePacks.active(ime,"数字页")?.pages?.get("数字页")?.let { layout=layout.copy(numbers=it) }
+    }
+
     private fun chooseSimple(nine:Boolean) {
         prefs.set("minimal_nine",nine)
         layout=CustomLayout.forInput("",true,nine)
+        applyPackPages(nine)
         panel=false
         editing=false
         numbers=false
@@ -2139,12 +2146,13 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val exit={ panel=false; buildRows(); render() }
         val view=if(simple && kind in listOf("tools","Layouts")) simplePanel(kind=="Layouts",exit)
         else if(kind=="Layouts") LayoutPicker(ime,prefs,
-            if(ResourcePacks.selected(ime,"布局")==null) layout else CustomLayout.read(prefs.string("key_layout")),{ chosen ->
+            if(ResourcePacks.selected(ime,"布局")==null && ResourcePacks.selected(ime,"数字页")==null) layout else CustomLayout.read(prefs.string("key_layout")),{ chosen ->
             editing=false
             numbers=false
             screen=null
             ResourcePacks.choose(ime,"布局",null)
             layout=chosen
+            applyPackPages(false)
             updateBackground()
             exit()
         },exit)
