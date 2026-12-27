@@ -20,6 +20,7 @@ internal class ArrowMatrix(private val key:View,private val insert:(String)->Uni
         elevation=6*d
         inputMethodMode=PopupWindow.INPUT_METHOD_NOT_NEEDED
     }
+    private val pos=IntArray(2)
     private var selected=-1
     private var entered=false
     fun open() {
@@ -33,7 +34,6 @@ internal class ArrowMatrix(private val key:View,private val insert:(String)->Uni
                 setOnClickListener { choose(index) }
             },GridLayout.LayoutParams().apply { width=size;height=size })
         }
-        val pos=IntArray(2)
         key.getLocationOnScreen(pos)
         val left=(pos[0]+key.width/2-size*3/2).coerceIn(0,(key.resources.displayMetrics.widthPixels-size*3).coerceAtLeast(0))
         window.isClippingEnabled=false
@@ -42,7 +42,6 @@ internal class ArrowMatrix(private val key:View,private val insert:(String)->Uni
     }
     fun move(e:MotionEvent) {
         if(!window.isShowing || !grid.isLaidOut) return
-        val pos=IntArray(2)
         grid.getLocationOnScreen(pos)
         val x=e.rawX-pos[0]
         val y=e.rawY-pos[1]

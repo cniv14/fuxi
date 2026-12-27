@@ -2284,16 +2284,17 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         },if(letters) 1f else 2.5f)
     }
 
+    private val groupFrom=IntArray(2)
+    private val groupTo=IntArray(2)
     fun trackGroup(source: View, x: Float, y: Float) {
         if (!group) return
-        val from = IntArray(2)
-        val to = IntArray(2)
+        val from = groupFrom
+        val to = groupTo
         source.getLocationOnScreen(from)
         strip.getLocationOnScreen(to)
         val tx = x + from[0] - to[0]
         val ty = y + from[1] - to[1]
-        val next = if (ty in -dp(12).toFloat()..strip.height.toFloat())
-            (0 until strip.childCount).map { strip.getChildAt(it) }.find { tx >= it.left && tx < it.right }
+        val next = if (ty >= -dp(12) && ty <= strip.height) strip.childAtX(tx)
         else null
         if (highlighted == next) return
         highlighted?.background = tile(if(simple) boardTone(0) else 0xad18284c.toInt())

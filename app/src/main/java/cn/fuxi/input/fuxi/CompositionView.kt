@@ -8,6 +8,15 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.*
 
+// Keep visual child order, including overlaps and gaps, without building a list per MOVE.
+internal fun LinearLayout.childAtX(x:Float):View? {
+    for(i in 0 until childCount) {
+        val child=getChildAt(i)
+        if(x>=child.left && x<child.right) return child
+    }
+    return null
+}
+
 internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val interactive:Boolean=false, private val wheelPreview:Boolean=false, guideDemo:Boolean=false,private val simple:Boolean=false) : LinearLayout(context) {
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
@@ -303,6 +312,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         }
     }
 
+    private val glidePosition=IntArray(2)
     private fun View.candidate(word:Segment,pick:(Segment)->Unit) {
         tap { pick(word) }
         if(!interactive && !wheelPreview) return
@@ -341,12 +351,11 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                         parent.requestDisallowInterceptTouchEvent(true)
                     }
                     if(choosing) {
-                        val pos=IntArray(2)
+                        val pos=glidePosition
                         lower.line.getLocationOnScreen(pos)
                         val finger=e.rawX-pos[0]
                         hover(if(e.rawY<pos[1] || e.rawY>pos[1]+height+dp(100)) null else
-                            (0 until lower.line.childCount).map { lower.line.getChildAt(it) }
-                                .firstOrNull { finger>=it.left && finger<it.right })
+                            lower.line.childAtX(finger))
                     } else wheel?.move(e)
                 }
                 MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
