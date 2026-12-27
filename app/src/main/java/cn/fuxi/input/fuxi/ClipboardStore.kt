@@ -68,6 +68,9 @@ internal class ClipboardStore private constructor(private val app:Context):
             val manager=app.getSystemService(ClipboardManager::class.java)
             try {
                 val current=manager.primaryClip
+                // Pin changes and remote sync have no incoming snapshot to compare.
+                // Leave sensitive system clips untouched even for these updates.
+                if(current?.markedSensitive()==true) return@launch
                 val ours=current?.description?.label?.toString()==MIRROR_LABEL
                 val text=current?.takeIf { it.itemCount==1 }?.getItemAt(0)?.text?.toString()
                 val stale=incoming!=null && !ours && current.textItems()!=incoming

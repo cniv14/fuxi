@@ -11,11 +11,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 
+internal fun android.content.ClipData.markedSensitive()=Build.VERSION.SDK_INT>=24 &&
+    description.extras?.getBoolean("android.content.extra.IS_SENSITIVE",false)==true
+
 // Never resolve URIs or coerce non-text data. This also handles multi-item clips.
 internal fun android.content.ClipData?.textItems():List<String> {
     val clip=this
-    return if(clip==null || Build.VERSION.SDK_INT>=24 &&
-        clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE",false)==true) emptyList()
+    return if(clip==null || clip.markedSensitive()) emptyList()
     else (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString() }.filter { it.isNotBlank() }
 }
 
