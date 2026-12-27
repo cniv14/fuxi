@@ -110,7 +110,7 @@ partial class Center : Window {
         }
         if(!config.ContainsKey("model_gpu"))config["model_gpu"]="1";
         if(!config.ContainsKey("student_version"))config["student_version"]="";
-        if(!config.ContainsKey("english_case"))config["english_case"]="0";
+        RepairAppearance(config);
         changed=false;
     }
     void Write(string file,string value)=>WriteStaged(file,true,output=>output.Write(value));
@@ -245,6 +245,10 @@ partial class Center : Window {
             if(parts.Length!=keys.Length+1 || parts.Skip(1).Any(hex=>!Regex.IsMatch(hex,"^[0-9a-fA-F]{6}$")))
                 throw new Exception("Invalid palette: "+parts[0]);
         }
+        var legacy=new Dictionary<string,string>{{"menu_size","8"},{"accent","#abcdef"},{"background","bad"},{"english_case","6"}};
+        RepairAppearance(legacy);
+        if(legacy["menu_size"]!="8" || legacy["accent"]!="#abcdef" || legacy["background"]!="#1e1e20" ||
+           legacy["english_case"]!="4" || legacy["code_font"]!="Consolas")throw new Exception("Legacy UI settings mismatch");
         CheckCloudCrypto();
         var probe=Path.Combine(Path.GetTempPath(),"fuxi-"+Guid.NewGuid().ToString("N")+".tsv");
         try{

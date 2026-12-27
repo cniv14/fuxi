@@ -3,7 +3,7 @@ partial class Center {
     static readonly string[] labels="整句背景 菜单背景 菜单文字 选中底色 强调色 五笔 拼音 英语 原文".Split(' ');
     static readonly Tuple<string,string,int,int>[] sizes={
         Tuple.Create("code_size","编码字号",8,40),Tuple.Create("text_size","整句字号",10,60),
-        Tuple.Create("menu_size","候选字号",10,40),Tuple.Create("menu_rows","每页候选数",3,12),
+        Tuple.Create("menu_size","候选字号",8,40),Tuple.Create("menu_rows","每页候选数",3,12),
         Tuple.Create("gap","词组间距",0,60),Tuple.Create("radius","圆角",0,40)};
     static readonly string[] themes={
         "潮汐 152934 192f3b eff7fa 254955 60e1c7 efc486 72e4ce 9abdff a9bfca",
@@ -14,6 +14,26 @@ partial class Center {
         "墨绿 1e1e20 262629 f5f5f5 345c56 6ec8aa f0b060 6edcb4 82aaff c6c6c6",
         "白瓷 f8f7f3 ffffff 233038 d9ece6 008064 92500b 00705b 2d53a3 526372",
         "靛蓝 181b2a 22263b f3f5fc 3b4974 91a6ee a0deca a2b9fa d0d8ec c6c6c6"};
+    // Mirror UiConfig for keys missing from older ui.ini files. Only Save writes to disk.
+    static void RepairAppearance(Dictionary<string,string> values){
+        var fallback=themes[5].Split(' ');
+        for(int i=0;i<keys.Length;i++){
+            if(!values.TryGetValue(keys[i],out var color)||!Regex.IsMatch(color,"^#[0-9A-Fa-f]{6}$"))
+                values[keys[i]]="#"+fallback[i+1];
+        }
+        foreach(var key in new[]{"text_font","menu_font","code_font"}){
+            if(!values.TryGetValue(key,out var font)||string.IsNullOrWhiteSpace(font))
+                values[key]=key=="code_font"?"Consolas":"Microsoft YaHei UI";
+        }
+        var defaults=new[]{12,22,20,8,16,12};
+        for(int i=0;i<sizes.Length;i++){
+            var item=sizes[i];
+            if(!values.TryGetValue(item.Item1,out var raw)||!int.TryParse(raw,out var n)||n<item.Item3||n>item.Item4)
+                values[item.Item1]=defaults[i].ToString(CultureInfo.InvariantCulture);
+        }
+        if(!values.TryGetValue("english_case",out var mode)||!int.TryParse(mode,out var code))code=0;
+        values["english_case"]=Math.Min(4,Math.Max(0,code)).ToString(CultureInfo.InvariantCulture);
+    }
     int demo;
     void Preview(){
         var c=Card(content);var header=Add(c,new DockPanel());
