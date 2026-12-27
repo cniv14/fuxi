@@ -800,6 +800,12 @@ fun main(args: Array<String>) = runBlocking {
         check(CustomLayout.read(bad)==layout)
         check(runCatching { CustomLayout.imported(bad) }.isFailure)
     }
+    val validPresets=org.json.JSONObject().put("测试",art.encode())
+    CustomLayout.checkRestore(org.json.JSONObject().put("key_layout",""),validPresets)
+    for(key in listOf("checked","private","minimal_keyboard","key_layout")) {
+        check(runCatching { CustomLayout.checkRestore(org.json.JSONObject().put(key,1),validPresets) }.isFailure)
+    }
+    check(runCatching { CustomLayout.checkRestore(org.json.JSONObject(),org.json.JSONObject().put("bad","{}")) }.isFailure)
     val iconPage=letters.replace(top,pictured.copy(caption=pictured.image,main="text:"+pictured.image))
     val remappedArt=art.copy(screens=mapOf("user" to iconPage)).remapIcons(mapOf(pictured.image to "1".repeat(32)))
     check(remappedArt.letters[top].image=="1".repeat(32))

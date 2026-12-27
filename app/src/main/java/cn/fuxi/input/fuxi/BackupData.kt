@@ -98,7 +98,7 @@ internal class BackupData(private val app:Context) {
                                     require(size in 0..16*1024*1024)
                                     val bytes=ByteArray(size).also { input.readFully(it) }
                                     if(type==Cursor.FIELD_TYPE_BLOB) insert.bindBlob(i,bytes)
-                                    else insert.bindString(i,bytes.decodeToString())
+                                    else insert.bindString(i,bytes.decodeToString(throwOnInvalidSequence=true))
                                 }
                                 else -> error("备份数据类型错误")
                             }
@@ -136,16 +136,20 @@ internal class BackupData(private val app:Context) {
 
     fun restore(stage:File,config:Boolean=false) {
         if(config) BackupArchive.checkMetadata(stage)
-        val info=if(config) JSONObject(File(stage,"config.json").readText()).also {
+        fun record(name:String)=File(stage,name).inputStream().use { input ->
+            JSONObject(java.io.InputStreamReader(input,Charsets.UTF_8.newDecoder()).readText())
+        }
+        val info=if(config) record("config.json").also {
             require(it.getString("format")=="cn.fuxi.settings.1") { "请选择伏羲配置 ZIP" }
         } else null
+        val next=record("settings")
+        val layouts=record("presets")
+        CustomLayout.checkRestore(next,layouts)
         if(config) {
             for(name in listOf("native_rime","rime")) {
                 for(root in SchemeUpdate.packages(File(stage,name))) SchemeUpdate.prepareRestore(root)
             }
         }
-        val next=JSONObject(File(stage,"settings").readText())
-        val layouts=JSONObject(File(stage,"presets").readText())
         val before=settings(prefs)
         val oldLayouts=settings(presets)
         val old=File(stage,"old").apply { check(mkdir()) }

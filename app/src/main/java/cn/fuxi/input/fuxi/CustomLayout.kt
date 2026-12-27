@@ -222,6 +222,27 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
         val classic=CustomLayout(default.letters,initial(FuxiLayout.classicNumbers))
         fun read(value:String)=parse(value,false)
         fun imported(value:String)=parse(value,true)
+
+        fun checkRestore(settings:JSONObject,presets:JSONObject) {
+            for(key in listOf("key_layout","last_layout")) if(settings.has(key)) {
+                val value=settings.get(key)
+                require(value is String) { "布局设置格式错误" }
+                if(value.isNotEmpty()) imported(value)
+            }
+            for(name in presets.keys()) {
+                val value=presets.get(name)
+                require(value is String) { "布局预设格式错误" }
+                imported(value)
+            }
+            if(settings.has("checked")) {
+                val modes=settings.get("checked")
+                require(modes is JSONArray && (0 until modes.length()).all { modes.get(it) is String }) { "方案列表格式错误" }
+            }
+            for(key in listOf("minimal_keyboard","minimal_nine","private","pure_rime")) {
+                require(!settings.has(key) || settings.get(key) is Boolean) { "键盘开关格式错误" }
+            }
+        }
+
         private fun parse(value:String,strict:Boolean):CustomLayout {
             if(!strict && value.isEmpty()) return default
             return try {
