@@ -810,7 +810,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                         val learned=if(learn) profile.rows("SELECT word FROM words WHERE scheme='english' AND custom!=2 "+
                             "AND word LIKE ? AND length(word)>?+0 GROUP BY word ORDER BY sum(n) DESC LIMIT 24",
                             code+"%",code.length.toString()).map { it.first() } else emptyList()
-                        return@withContext englishChoices(code,learned,englishDictionary,priorities)
+                        return@withContext englishChoices(code,learned,englishDictionary.candidates(code),priorities)
                     }
                     suspend fun decode(value:String,options:List<String>):Choices {
                         val raw=files.lookup(value,selected,prefs,options)
@@ -1146,8 +1146,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private val englishDictionary by lazy {
         ime.resources.openRawResource(cn.fuxi.R.raw.fuxi_english).bufferedReader().useLines { lines ->
-            lines.map { it.substringBefore('\t') to (it.substringAfterLast('\t').toDoubleOrNull() ?: 0.0) }
+            val ranked=lines.map { it.substringBefore('\t') to (it.substringAfterLast('\t').toDoubleOrNull() ?: 0.0) }
                 .sortedBy { it.second }.map { it.first }.toList()
+            EnglishPrefixes(ranked)
         }
     }
 

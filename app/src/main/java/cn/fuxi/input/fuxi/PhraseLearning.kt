@@ -65,6 +65,17 @@ internal fun personalize(code:String,base:Choices,learned:List<Learned>,spans:Li
     return base.copy(sentence=sentence,words=(sentence.take(1)+whole.map { it.part }+base.words).distinctBy { it.text to it.code })
 }
 
+// Group after frequency sorting so a prefix lookup preserves ties and casing.
+// One-character queries usually fill the menu near the top of the ranked list.
+internal class EnglishPrefixes(private val ranked:List<String>) {
+    private val pairs=ranked.groupBy { it.take(2).lowercase() }
+    fun candidates(code:String):List<String> {
+        val prefix=code.take(2)
+        if(prefix.length<2 || prefix.any { it !in 'a'..'z' && it !in 'A'..'Z' }) return ranked
+        return pairs[prefix.lowercase()].orEmpty()
+    }
+}
+
 // Keep the typed prefix verbatim, including mixed case, even in full-width mode.
 internal fun englishChoices(code:String, learned:List<String>, dictionary:List<String>, priorities:Priorities):Choices {
     val typed=Segment(code,code,"english")

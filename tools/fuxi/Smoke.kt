@@ -228,6 +228,12 @@ fun main(args: Array<String>) = runBlocking {
     check(CodeDraft("nihao",2).erase().insert("i").move(10)==CodeDraft("nihao",5))
     val en=englishChoices("Fu",listOf("FuXi","FuXi","符"),listOf("future","other"),Priorities(emptyMap()))
     check(en.words.map { it.text }==listOf("Fu","FuXi","Future") && en.words.all { it.scheme=="english" })
+    val rankedEnglish=listOf("FuXi","fun","future","out","FUTURE","fuzzy","Other")
+    val prefixesEnglish=EnglishPrefixes(rankedEnglish)
+    for(code in listOf("F","fu","FU","FuT","zz","ou")) {
+        fun complete(words:List<String>)=englishChoices(code,listOf("FuXi"),words,Priorities(emptyMap()))
+        check(complete(prefixesEnglish.candidates(code))==complete(rankedEnglish))
+    }
     val history=SettingsHistory(-1)
     history.open(3,840)
     history.open(5,153)
