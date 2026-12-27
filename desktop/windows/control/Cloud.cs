@@ -96,6 +96,8 @@ partial class Center {
         if(Patch("h\ns\tc\tw\t2\n","1\nh\ns\tc\tw\t1\n","h\ns\tc\tw\t2\n")!="h\ns\tc\tw\t2\n" ||
            Patch("h\na\n","1\nh\nb\n","out\na\nb\nc\n")!="out\nc\n" ||
            Patch("h\na\n","0\nh\na\n","h\na\n")!="")throw new Exception("word delta");
+        if(Patch("h\na\n","1\n","new\na\nb\n")!="new\nb\n" ||
+           Patch("h\na\n","0\n","h\na\n")!="h\na\n")throw new Exception("Empty delta base");
         CheckSyncRoot();
         var k=RandomBytes(32);
         var c=ClipCrypt(true,k,Strict.GetBytes("伏羲"));
@@ -212,24 +214,49 @@ partial class Center {
     sealed class RevisionConflict:IOException {
         public RevisionConflict():base("其他设备刚更新，请稍后重试"){}
     }
+    static string SnapshotHeader(string snapshot){
+        int end=snapshot.IndexOf('\n');
+        return end<0?snapshot:snapshot.Substring(0,end);
+    }
+    static IEnumerable<string> SnapshotRows(string snapshot,int headers=1){
+        using(var reader=new StringReader(snapshot)){
+            for(int i=0;i<headers;i++)reader.ReadLine();
+            string row;
+            while((row=reader.ReadLine())!=null)if(row.Length>0)yield return row;
+        }
+    }
     static string Patch(string before,string reply,string merged){
         if(!reply.StartsWith("1\n")&&!reply.StartsWith("0\n"))throw new IOException("请升级 Ubuntu 同步服务");
         if(reply=="1\n" && merged==before)return "";
-        var known=new HashSet<string>(reply.Substring(2).Split('\n').Skip(1),StringComparer.Ordinal);
+        var known=new HashSet<string>(SnapshotRows(reply,2),StringComparer.Ordinal);
         if(reply[0]=='1'){
-            string Key(string line)=>string.Join("\t",line.Split('\t').Take(3));
-            var replaced=new HashSet<string>(known.Select(Key),StringComparer.Ordinal);
-            known.UnionWith(before.Split('\n').Skip(1).Where(line=>!replaced.Contains(Key(line))));
+            string Key(string line){
+                int end=-1;
+                for(int i=0;i<3;i++){
+                    end=line.IndexOf('\t',end+1);
+                    if(end<0)return line;
+                }
+                return line.Substring(0,end);
+            }
+            if(known.Count==0)known.UnionWith(SnapshotRows(before));
+            else{
+                var replaced=new HashSet<string>(known.Select(Key),StringComparer.Ordinal);
+                known.UnionWith(SnapshotRows(before).Where(line=>!replaced.Contains(Key(line))));
+            }
         }
-        var lines=merged.Split('\n');
-        var changed=lines.Skip(1).Where(line=>line.Length>0&&!known.Contains(line)).ToArray();
-        return changed.Length==0?"":lines[0]+"\n"+string.Join("\n",changed)+"\n";
+        var changed=new StringBuilder();
+        foreach(var row in SnapshotRows(merged)){
+            if(known.Contains(row))continue;
+            if(changed.Length==0)changed.Append(SnapshotHeader(merged)).Append('\n');
+            changed.Append(row).Append('\n');
+        }
+        return changed.ToString();
     }
     string SyncWords(string[] a){
         for(int attempt=0;;attempt++){
             string before="";
             Transaction(db=>{before=Execute(db,"SELECT snapshot FROM fx_state WHERE id=1").FirstOrDefault()?[0]??"";});
-            var reply=Strict.GetString(Request(a,"delta",out var rev,null,before.Length==0?"0":before.Split('\n')[0]));
+            var reply=Strict.GetString(Request(a,"delta",out var rev,null,before.Length==0?"0":SnapshotHeader(before)));
             if(!reply.StartsWith("0\n")&&!reply.StartsWith("1\n"))throw new IOException("无效的增量响应");
             string merged=Exchange(reply.Substring(2));
             var patch=Patch(before,reply,merged);
