@@ -46,8 +46,8 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     private val compact=prefs.flag("clip_compact",false)
     private val font=prefs.number("clip_size",15)
     private val pager=LinearLayout(context)
-    private val accent=prefs.color(4)
-    private val ink=prefs.color(2)
+    private val accent=skin.accent
+    private val ink=skin.ink
     private val bar=LinearLayout(context)
     var query=""
         private set

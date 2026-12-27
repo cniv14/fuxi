@@ -414,7 +414,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 }
             }
         }
-        else if(simple) scene.setBackgroundColor(0xffe5e8ed.toInt())
+        else if(simple) scene.setBackgroundColor(painter.skin.base)
         else scene.background=painter.skin.backdrop()
     }
 
@@ -1288,9 +1288,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(h<dp(if(heightDp==228) 132 else 102)) { toast("键盘上方空间不足");return false }
         val frame=FrameLayout(ime).apply {
             background=GradientDrawable().apply {
-                setColor(prefs.color(0) or Color.BLACK)
+                setColor(boardTone(0) or Color.BLACK)
                 cornerRadius=dp(16).toFloat()
-                setStroke(dp(1),prefs.color(3))
+                setStroke(dp(1),boardTone(3))
             }
             clipToOutline=true
             setPadding(dp(4),dp(4),dp(4),dp(4))
@@ -1340,7 +1340,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val label=TextView(ime).apply {
             text=SpeechProtocol.names[id]+if(held==null) " · 正在录音" else if(id==0) " · 松开识别" else " · 松开发送识别"
             gravity=Gravity.CENTER
-            setTextColor(prefs.color(2));textSize=16f
+            setTextColor(boardTone(2));textSize=16f
             setPadding(dp(10),0,dp(10),0)
         }
         val wave=SignalView(ime)
@@ -1350,7 +1350,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         box.addView(controls,LayoutParams(-1,dp(42)))
         fun button(title:String,run:()->Unit) {
             controls.addView(textButton(title,15f,run).apply {
-                setTextColor(prefs.color(2));background=tile(prefs.color(3))
+                setTextColor(boardTone(2));background=tile(boardTone(3))
             },LayoutParams(0,-1,1f).apply {setMargins(dp(3),0,dp(3),0)})
         }
         fun cancel() { controls.removeAllViews();button("取消") { closeFloat() } }
@@ -1405,7 +1405,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val edit=runCatching { PolishEdit.capture(ic) }.getOrElse { toast(it.message ?: "无法读取选区");return }
         var contextOn=false
         val content=LinearLayout(ime).apply { orientation=VERTICAL;setPadding(dp(8),dp(3),dp(8),dp(5)) }
-        val text=TextView(ime).apply { setTextColor(prefs.color(2));textSize=16f;setPadding(dp(10),dp(6),dp(10),dp(6)) }
+        val text=TextView(ime).apply { setTextColor(boardTone(2));textSize=16f;setPadding(dp(10),dp(6),dp(10),dp(6)) }
         val holder=android.widget.ScrollView(ime).apply { addView(text) }
         val wave=SignalView(ime).apply { visibility=GONE }
         val controls=LinearLayout(ime)
@@ -1415,7 +1415,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(!showFloat(content,228)) return
         fun button(name:String,click:()->Unit) {
             controls.addView(textButton(name,14f,click).apply {
-                setTextColor(prefs.color(2));background=tile(prefs.color(3))
+                setTextColor(boardTone(2));background=tile(boardTone(3))
                 setSingleLine()
                 androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
                     this,10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
@@ -1708,19 +1708,19 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
 
     private fun button(view: View, weight: Float = 1f,active:Boolean=false) {
-        val color=if(active) prefs.color(4) else prefs.color(2)
+        val color=if(active) boardTone(4) else boardTone(2)
         when(view) {
             is TextView -> view.setTextColor(color)
             is ImageView -> view.setColorFilter(color)
         }
-        view.background=tile(if(active) prefs.color(3) else prefs.color(0))
+        view.background=tile(if(active) boardTone(3) else boardTone(0))
         strip.addView(view, LayoutParams(0, -1, weight).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
     }
 
     private fun tool(view:View,weight:Float=1f,active:Boolean=false) {
         val skin=painter.skin
         val n=strip.childCount
-        val color=if(simple) 0xff39414b.toInt() else if(active) skin.accent else skin.colors[n.coerceIn(skin.colors.indices)]
+        val color=if(simple) { if(active) skin.accent else skin.ink } else if(active) skin.accent else skin.colors[n.coerceIn(skin.colors.indices)]
         if(view is TextView) {
             view.setTextColor(color)
             view.includeFontPadding=false
@@ -1880,7 +1880,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             "Clipboard" -> icon(R.drawable.ic_clipboard,"剪贴板，长按常用语",{ action("Phrases") }) { action(item) }
             "Phrases" -> icon(R.drawable.ic_phrases,"常用语") { action(item) }
             "tools" -> if(simple) icon(R.drawable.ic_fx_squares,"工具") { openPanel("tools") }
-            "Layouts" -> if(simple) icon(R.drawable.ic_layout,"选择键盘") { openPanel("Layouts") }
+            "Layouts" -> if(simple) icon(R.drawable.ic_layout,"选择键盘，长按切换 26 键或九宫格",{
+                chooseSimple(!prefs.flag("minimal_nine",false))
+                toast(if(prefs.flag("minimal_nine",false)) "九宫格" else "26 键")
+            }) { openPanel("Layouts") }
                 else icon(R.drawable.ic_layout,"切换或新建布局") { action(item) }
             "theme" -> if(editing) tool(textButton("返回",13f) { returnToMain() },active=true)
                 else icon(R.drawable.ic_baseline_palette_24,"主题") { ime.settings(0) }
@@ -2028,23 +2031,21 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         render()
     }
 
+    private fun boardTone(i:Int)=if(simple) prefs.simpleColor(i) else prefs.color(i)
+
     private fun simplePanel(layouts:Boolean,exit:()->Unit):View {
         val grid=LinearLayout(ime).apply { orientation=VERTICAL }
         val nine=prefs.flag("minimal_nine",false)
         fun row()=LinearLayout(ime).also { grid.addView(it,LayoutParams(-1,0,1f)) }
         fun LinearLayout.cell(label:String,drawable:Int,selected:Boolean=false,click:()->Unit){
-            val ink=if(selected) 0xff2466b5.toInt() else 0xff303841.toInt()
+            val ink=if(selected) painter.skin.accent else painter.skin.ink
             addView(TextView(ime).apply {
                 text=label
                 textSize=14f
                 gravity=Gravity.CENTER
                 setTextColor(ink)
                 isSelected=selected
-                background=GradientDrawable().apply {
-                    cornerRadius=dp(9).toFloat()
-                    setColor(if(selected) 0xffedf5ff.toInt() else Color.WHITE)
-                    if(selected)setStroke(dp(1),ink)
-                }
+                background=painter.skin.toolbar(0,resources.displayMetrics.density,selected)
                 val image=ime.getDrawable(drawable)?.mutate()
                 image?.setBounds(0,0,dp(22),dp(22))
                 image?.setTint(ink)
@@ -2124,7 +2125,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         else if(kind=="Unicode") HexPanel(ime,prefs,::literal,{ ime.handleBackspaceDirectly() },exit)
         else PalettePanel(ime,prefs,kind=="Emoji",personal,::literal,
             { typing.key(it) },
-            { if(it=="⌫") ime.handleBackspaceDirectly() else ime.handleReturnKey() },exit)
+            { if(it=="⌫") ime.handleBackspaceDirectly() else ime.handleReturnKey() },exit,
+            toggleSymbols=if(direct) null else ({ setWidth(true) }))
         rows.addView(view,LayoutParams(-1,-1))
     }
 
@@ -2277,11 +2279,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             (0 until strip.childCount).map { strip.getChildAt(it) }.find { tx >= it.left && tx < it.right }
         else null
         if (highlighted == next) return
-        highlighted?.background = tile(0xad18284c.toInt())
+        highlighted?.background = tile(if(simple) boardTone(0) else 0xad18284c.toInt())
         highlighted = next
         val hint=strip.getChildAt(strip.childCount-1) as? TextView
         if(hint!=null) hint.text=if(next===hint) "×" else next?.contentDescription ?: "×"
-        next?.background = tile(0xff28776d.toInt())
+        next?.background = tile(if(simple) boardTone(5) else 0xff28776d.toInt())
     }
 
     fun releaseGroup() {

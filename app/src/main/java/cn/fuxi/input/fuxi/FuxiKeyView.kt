@@ -288,7 +288,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
 internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false) {
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
-    val skin=KeyboardSkin(prefs)
+    val skin=KeyboardSkin(prefs,simple)
     private val liquid=prefs.flag("liquid",false)
     private val glass=prefs.number("glass",36).coerceIn(15,85)*255/100
     private val corner=prefs.number("radius",9)*d
@@ -322,17 +322,19 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         if(id.length!=32 || id.any { it !in "0123456789abcdef" }) return null
         return assets.get(id) ?: BitmapFactory.decodeFile(java.io.File(imageRoot,"$id.png").path)?.also { assets.put(id,it) }
     }
+    // KeyPainter is recreated when the input view starts, including after a theme change.
+    private val simpleTones=if(simple) IntArray(8,prefs::simpleColor) else IntArray(0)
     private fun simpleKey(canvas:Canvas,key:Key,title:String,w:Float,h:Float,pressed:Boolean) {
         val x=w/2
         val light=key.main==" " || key.main.startsWith("letters:") ||
-            (key.main.length==1 && (key.main[0].isLetterOrDigit() || key.main in listOf("，","。",".")))
+            (key.main.length==1 && (key.main[0].isLetterOrDigit() || key.main[0] in "，。."))
         val gap=2*d
         val r=6*d
-        paint.color=0xffb4bac2.toInt()
+        paint.color=simpleTones[6]
         canvas.drawRoundRect(gap,4*d,w-gap,h-2*d,r,r,paint)
-        paint.color=when { pressed->0xffacbbcf.toInt(); light->Color.WHITE; else->0xffccd2db.toInt() }
+        paint.color=when { pressed->simpleTones[5]; light->skin.surface; else->simpleTones[3] }
         canvas.drawRoundRect(gap,3*d,w-gap,h-3*d,r,r,paint)
-        val ink=0xff22272e.toInt()
+        val ink=skin.ink
         val icon=if(key.caption.isEmpty())icons[key.main] else null
         if(icon!=null){
             val radius=minOf(12*d,w*.31f,h*.26f).toInt()
@@ -348,7 +350,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
             if(width>w-7*d)paint.textSize*=(w-7*d).coerceAtLeast(d)/width
             canvas.drawText(value,x,y-(paint.ascent()+paint.descent())/2,paint)
         }
-        if(key.up.isNotEmpty())text(key.up,h*.22f,10f,0xff646d78.toInt())
+        if(key.up.isNotEmpty())text(key.up,h*.22f,10f,simpleTones[7])
         text(title,h*(if(key.up.isEmpty()) .5f else .61f),
             if(key.main==" ") 13f else if(title.length==1) 21f else 16f,ink)
     }

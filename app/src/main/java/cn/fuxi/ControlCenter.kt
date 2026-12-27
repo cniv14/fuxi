@@ -286,7 +286,6 @@ class ControlCenter : ComponentActivity() {
         when(page) {
             0 -> appearance()
             1 -> {
-                keyboardMode()
                 card("键盘设计") {
                     item("动态皮肤","液态玻璃、轮盘与皮肤包") { go(0) }
                     item("布局编辑器","按键、页面、工具栏、背景图与预设") { openEditor() }
@@ -327,7 +326,8 @@ class ControlCenter : ComponentActivity() {
             Triple("候选栏设置","轮盘 滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
             Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
-            Triple("自定义键盘","极简模式 完整模式 工具栏 背景图 按键 九宫格 编辑 预设",1),
+            Triple("极简模式","简洁模式 极简模式 暗夜模式 完整模式",-1),
+            Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
             Triple("插件管理","插件 APK 安装 更新 卸载 壁纸 MPKG 语音",19),
             Triple("主题外观","键帽 无边框 文字加粗 粗体 实时反色 十字光标",0),
             Triple("语音与 AI 润色","听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
@@ -403,6 +403,7 @@ class ControlCenter : ComponentActivity() {
                 button("切换到伏羲输入法",true) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
             }
         }
+        keyboardMode()
         card("输入与智能") {
             item("输入方案","方案管理 · 编码反查 · 模型推理") { go(2) }
             item("本地模型","选择模型 · GPU 加速 · 导入个人模型") { go(14) }
@@ -1474,8 +1475,23 @@ class ControlCenter : ComponentActivity() {
     }
     private fun keyboardMode() {
         card("键盘模式") {
-            toggle("极简模式","minimal_keyboard",false)
-            note("开启后点工具栏的键盘图标选择 26 键或九宫格。长按带小标的按键输入数字或符号。关闭即恢复完整模式和原有布局。下次打开键盘时生效。")
+            toggle("极简模式","minimal_keyboard",false,true)
+            if(p.flag("minimal_keyboard",false)) {
+                val nine=p.flag("minimal_nine",false)
+                line(4) {
+                    button("26 键",!nine) { p.set("minimal_nine",false);show() }
+                    button("九宫格",nine) { p.set("minimal_nine",true);show() }
+                }
+                val mode=p.number("minimal_theme",0)
+                line(4) {
+                    listOf("跟随系统","浅色","暗夜").forEachIndexed { index,title ->
+                        button(title,mode==index) { p.set("minimal_theme",index);show() }
+                    }
+                }
+            }
+            note(if(p.flag("minimal_keyboard",false))
+                "长按工具栏键盘图标切换布局。长按符号或表情收藏，再次长按取消。设置在下次打开键盘时生效。"
+                else "使用简洁键帽和工具栏，可独立设置布局与明暗外观。完整模式的布局和主题会保留。")
         }
     }
 

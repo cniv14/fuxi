@@ -55,6 +55,30 @@ internal class FuxiPrefs(private val context: Context) {
     val wordWheel get()=string("word_wheel").split(",").mapNotNull { name ->
         WordAction.entries.firstOrNull { it.name==name }
     }.distinct().takeIf { it.size>=2 } ?: WordAction.entries
+    val minimalDark get()=when(number("minimal_theme",0)) {
+        1 -> false
+        2 -> true
+        else -> context.systemNight
+    }
+    fun simpleColor(i:Int):Int = if(minimalDark) when(i) {
+        0 -> 0xff16191f.toInt()
+        1 -> 0xff30353e.toInt()
+        2 -> 0xfff2f5fa.toInt()
+        3 -> 0xff242931.toInt()
+        4 -> 0xff98c8ff.toInt()
+        5 -> 0xff465873.toInt()
+        6 -> 0xff0c0e12.toInt()
+        else -> 0xffb7c1cf.toInt()
+    } else when(i) {
+        0 -> 0xffe5e8ed.toInt()
+        1 -> Color.WHITE
+        2 -> 0xff22272e.toInt()
+        3 -> 0xffccd2db.toInt()
+        4 -> 0xff2165b6.toInt()
+        5 -> 0xffacbbcf.toInt()
+        6 -> 0xffb4bac2.toInt()
+        else -> 0xff596372.toInt()
+    }
     val night get()=flag("auto_dark") && context.systemNight
     fun themeKey(key:String)=if(night) "night/$key" else key
     fun theme()=ThemeSpec(colors.indices.map(::color),number(themeKey("gradient"),65))

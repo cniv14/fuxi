@@ -11,11 +11,12 @@ import android.widget.*
 internal class CompositionView(context:Context, private val p:FuxiPrefs,
     private val interactive:Boolean=false, private val wheelPreview:Boolean=false, guideDemo:Boolean=false,private val simple:Boolean=false) : LinearLayout(context) {
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+    private val simpleTones=if(simple) IntArray(5,p::simpleColor) else IntArray(0)
     private fun tone(index:Int)=if(!simple)p.color(index) else when(index){
-        0,1 -> 0xffe5e8ed.toInt()
-        3 -> 0xffffffff.toInt()
-        4 -> 0xff2165b6.toInt()
-        else -> 0xff22272e.toInt()
+        0,1 -> simpleTones[0]
+        3 -> simpleTones[1]
+        4 -> simpleTones[4]
+        else -> simpleTones[2]
     }
     private val invert=!simple && p.flag("inverse_keys",false) && android.os.Build.VERSION.SDK_INT>=29
     private fun pane(key:String,index:Int,radius:Int):GradientDrawable{
