@@ -105,13 +105,6 @@ internal data class TypingEntry(val time:Long,val source:String,val mode:TypingM
 /** One counter per visible slot, separated by keyboard page and layout. */
 internal data class KeyUsage(val kind:String,val slot:String)
 
-internal fun KeyPage.usageKind(page:KeyboardPage):String {
-    val fingerprint=rows.joinToString("\n") { row -> row.keys.joinToString("|") { "${it.main.length}:${it.main}" } }
-    val geometry=boxes?.joinToString("|",prefix="\n") { "${it.x},${it.y},${it.w},${it.h}" }.orEmpty()
-    val bytes=java.security.MessageDigest.getInstance("SHA-256").digest((fingerprint+geometry).toByteArray())
-    return "key/${page.name}/"+bytes.take(12).joinToString("") { "%02x".format(it) }
-}
-
 internal data class HeatPage(val title:String,val keys:KeyPage,val page:KeyboardPage) {
     val kind get()=keys.usageKind(page)
 }

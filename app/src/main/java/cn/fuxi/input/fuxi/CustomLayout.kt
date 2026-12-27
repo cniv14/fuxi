@@ -19,6 +19,23 @@ internal data class KeyPage(val rows:List<KeyRow>,val boxes:List<KeyBox>?=null) 
             it.keys.all { k -> k.width in .5f..8f && k.before in 0f..4f && k.main.isNotEmpty() } })
     }
 
+    // Page edits produce a new instance. Keep the persisted heatmap ID stable
+    // across rebuilds without serializing and hashing the same keys each time.
+    private val usageId by lazy {
+        val fingerprint=rows.joinToString("\n") { row -> row.keys.joinToString("|") { "${it.main.length}:${it.main}" } }
+        val geometry=boxes?.joinToString("|",prefix="\n") { "${it.x},${it.y},${it.w},${it.h}" }.orEmpty()
+        val bytes=java.security.MessageDigest.getInstance("SHA-256").digest((fingerprint+geometry).toByteArray())
+        val hex="0123456789abcdef"
+        buildString(24) {
+            for(i in 0 until 12) {
+                val value=bytes[i].toInt() and 255
+                append(hex[value ushr 4])
+                append(hex[value and 15])
+            }
+        }
+    }
+    fun usageKind(page:KeyboardPage)="key/${page.name}/$usageId"
+
     operator fun get(pos:Position) = rows[pos.row].keys[pos.column]
     fun change(r:Int,row:KeyRow)=copy(rows=rows.toMutableList().apply { set(r,row) })
     fun replace(pos:Position,key:Key):KeyPage {
