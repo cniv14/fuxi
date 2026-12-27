@@ -934,26 +934,53 @@ class ControlCenter : ComponentActivity() {
             note("画布只接受 fx.on 声明，不执行任意网页脚本。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
             button("导入资源包 ZIP"){ pick("pack_in") }
         }
-        for(dir in ResourcePacks.installed(this)){
-            val pack=runCatching { ResourcePacks.read(dir) }.getOrNull()
-            card(dir.name){
-                if(pack==null)note("资源损坏或版本不兼容，建议删除后重新导入")
-                else {
-                    line {
-                        for(part in pack.parts){
-                            val on=ResourcePacks.selected(this@ControlCenter,part)==dir.name
-                            button(if(on) "✓ $part" else part,on){
-                                ResourcePacks.choose(this@ControlCenter,part,if(on)null else pack)
+        val token=generation
+        loadingSections++
+        lifecycleScope.launch {
+            val entries=withContext(Dispatchers.IO){
+                ResourcePacks.installed(this@ControlCenter).map { dir ->
+                    dir to runCatching { ResourcePacks.read(dir).parts }.getOrNull()
+                }
+            }
+            if(generation!=token)return@launch
+            for((dir,parts) in entries)resourceCard(dir,parts)
+            loadingSections--
+            restorePosition()
+        }
+    }
+
+    private fun resourceCard(dir:File,parts:List<String>?){
+        fun load(action:(ResourcePack)->Unit){
+            val token=generation
+            lifecycleScope.launch {
+                val pack=withContext(Dispatchers.IO){ runCatching { ResourcePacks.read(dir) }.getOrNull() }
+                if(generation!=token)return@launch
+                if(pack==null || !dir.isDirectory)toast("资源缺失或损坏，请重新导入")
+                else action(pack)
+            }
+        }
+        card(dir.name){
+            if(parts==null)note("资源损坏或版本不兼容，建议删除后重新导入")
+            else {
+                line {
+                    for(part in parts){
+                        val on=ResourcePacks.selected(this@ControlCenter,part)==dir.name
+                        button(if(on) "✓ $part" else part,on){
+                            if(on){
+                                ResourcePacks.choose(this@ControlCenter,part,null)
+                                show()
+                            }else load { pack ->
+                                ResourcePacks.choose(this@ControlCenter,part,pack)
                                 show()
                             }
                         }
                     }
-                    button("预览此包 · 点击试触"){ previewResource(pack) }
                 }
-                button("删除此版本",red=true){
-                    confirm("删除 ${dir.name} 并停用其已选组件？"){
-                        work("正在移除资源包…"){ ResourcePacks.remove(this@ControlCenter,dir) }
-                    }
+                button("预览此包 · 点击试触"){ load { pack -> previewResource(pack) } }
+            }
+            button("删除此版本",red=true){
+                confirm("删除 ${dir.name} 并停用其已选组件？"){
+                    work("正在移除资源包…"){ ResourcePacks.remove(this@ControlCenter,dir) }
                 }
             }
         }
@@ -964,20 +991,27 @@ class ControlCenter : ComponentActivity() {
         val page=pack.page ?: CustomLayout.default.letters
         val painter=KeyPainter(this,false,pack.caps)
         val sample=object:View(this@ControlCenter){
+            private var slots=emptyList<Slot>()
+            private var touched:Position?=null
+            override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+                slots=page.slots(w,h)
+            }
             override fun onDraw(canvas:Canvas){
-                for(slot in page.slots(width,height)){
+                for(slot in slots){
                     val key=page.rows[slot.pos.row].keys[slot.pos.column]
                     canvas.save()
                     canvas.translate(slot.left.toFloat(),slot.top.toFloat())
                     painter.drawKey(canvas,key,key.caption.ifEmpty { Bindings.face(key.main,emptyMap()) },
-                        key.up,key.down,slot.right-slot.left,slot.bottom-slot.top,isPressed)
+                        key.up,key.down,slot.right-slot.left,slot.bottom-slot.top,slot.pos==touched)
                     canvas.restore()
                 }
             }
             override fun onTouchEvent(e:android.view.MotionEvent):Boolean {
                 scene.touch(e)
-                isPressed=e.actionMasked==android.view.MotionEvent.ACTION_DOWN ||
-                    e.actionMasked==android.view.MotionEvent.ACTION_MOVE
+                touched=if(e.actionMasked==android.view.MotionEvent.ACTION_DOWN ||
+                    e.actionMasked==android.view.MotionEvent.ACTION_MOVE) slots.firstOrNull {
+                        e.x>=it.left && e.x<it.right && e.y>=it.top && e.y<it.bottom
+                    }?.pos else null
                 invalidate()
                 if(e.actionMasked==android.view.MotionEvent.ACTION_UP)performClick()
                 return true

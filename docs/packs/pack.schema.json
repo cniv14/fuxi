@@ -19,11 +19,11 @@
       }},
     "background":{"oneOf":[
       {"type":"object","additionalProperties":false,"required":["type","id"],"properties":{
-        "type":{"const":"solid"},"id":{"enum":["cube4","solid4","solid6","solid8","solid12","solid20"]}}},
+        "type":{"const":"solid"},"feedback":{"$ref":"#/$defs/feedback"},"id":{"enum":["cube4","solid4","solid6","solid8","solid12","solid20"]}}},
       {"type":"object","additionalProperties":false,"required":["type","src"],"properties":{
-        "type":{"const":"image"},"src":{"$ref":"#/$defs/image"}}},
+        "type":{"const":"image"},"feedback":{"$ref":"#/$defs/feedback"},"src":{"$ref":"#/$defs/image"}}},
       {"type":"object","additionalProperties":false,"required":["type","src"],"properties":{
-        "type":{"const":"video"},"src":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,47}[.]mp4$"}}},
+        "type":{"const":"video"},"feedback":{"$ref":"#/$defs/feedback"},"src":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,47}[.]mp4$"}}},
       {"type":"object","additionalProperties":false,"required":["type","html","css","js"],"properties":{
         "type":{"const":"canvas"},"src":{"$ref":"#/$defs/image"},
         "html":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,47}[.]html$"},
@@ -32,6 +32,8 @@
     ]}
   },
   "$defs":{
+    "feedback":{"type":"object","additionalProperties":false,"required":["js","accent"],"properties":{
+      "js":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,47}[.]js$"},"accent":{"$ref":"#/$defs/color"}}},
     "image":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,47}[.](jpg|png)$"},
     "color":{"type":"string","pattern":"^#[a-fA-F0-9]{6}$"},
     "action":{"type":"string","pattern":"^([a-z0-9.,!?@_+-]|letters:(abc|def|ghi|jkl|mno|pqrs|tuv|wxyz)|⌫|⇧|↵| |123|符号|language|分词|锁定|，|。|Spacer)$"},

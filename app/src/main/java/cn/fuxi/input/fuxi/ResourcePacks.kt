@@ -16,8 +16,9 @@ import org.json.JSONObject
 
 internal data class PackCaps(val face:Int,val pressed:Int,val ink:Int,val radius:Int,
                             val marks:Map<String,String>,val icons:Map<String,android.graphics.Bitmap>)
+internal data class PackEffect(val shape:String,val duration:Int,val reach:Int)
 internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
-    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,String> = emptyMap())
+    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap())
 internal data class ResourcePack(val dir:File,val title:String,val page:KeyPage?,
                                 val caps:PackCaps?,val wall:PackWall?) {
     val parts get()=listOfNotNull(page?.let{"布局"},caps?.let{"键帽"},wall?.let{"背景"})
@@ -32,6 +33,7 @@ internal object ResourcePacks {
     fun selected(c:Context,part:String)=prefs(c).getString(part,null)
     fun choose(c:Context,part:String,pack:ResourcePack?) {
         require(pack==null || part in pack.parts && pack.dir.isDirectory)
+        if(pack!=null)cache.put(pack.dir,pack)
         prefs(c).edit().putString(part,pack?.dir?.name).apply()
     }
     fun installed(c:Context)=root(c).listFiles().orEmpty().filter { slot.matches(it.name) }.sortedBy { it.name }
@@ -201,18 +203,36 @@ internal object ResourcePacks {
                     require(mark.matches(Regex("[★☆♥◆●▲✦☀☁♫✓✿]")))
                 } },art)
         } else null
+        fun rules(script:File):Map<String,PackEffect>{
+            val rule=Regex("""fx\.on\("(press|release|show|resize|theme|compose|idle)","(pulse|ring|spark)"(?:,([1-9][0-9]{2,3}),([1-9][0-9]?|100))?\);""")
+            val effects=mutableMapOf<String,PackEffect>()
+            for(line in script.readLines()){
+                val match=rule.matchEntire(line.trim()) ?: error("仅支持 fx.on 视觉事件")
+                val (_,event,shape,time,reach)=match.groupValues
+                val effect=PackEffect(shape,time.toIntOrNull() ?: 650,reach.toIntOrNull() ?: 55)
+                require(effect.duration in 120..3000 && effect.reach in 5..100) { "动效参数超出范围" }
+                require(effects.put(event,effect)==null) { "同一事件只能声明一次" }
+            }
+            return effects
+        }
         val wall=if(m.has("background")) m.getJSONObject("background").let { b ->
             val type=b.str("type")
+            fun feedback(wall:PackWall):PackWall {
+                if(!b.has("feedback"))return wall
+                val fx=b.getJSONObject("feedback")
+                fx.only("accent","js")
+                return wall.copy(accent=color(fx.str("accent")),effects=rules(asset(fx.str("js"),"js")))
+            }
             when(type){
                 "solid"->{
-                    b.only("type","id")
-                    PackWall(type,b.str("id").also { require(it in SolidMesh.choices) })
+                    b.only("type","id","feedback")
+                    feedback(PackWall(type,b.str("id").also { require(it in SolidMesh.choices) }))
                 }
                 "image","video"->{
-                    b.only("type","src")
+                    b.only("type","src","feedback")
                     val f=if(type=="video") asset(b.str("src"),"mp4") else asset(b.str("src"),"jpg","png")
                     if(verify) validateMedia(f)
-                    PackWall(type,media=f)
+                    feedback(PackWall(type,media=f))
                 }
                 "canvas"->{
                     b.only("type","html","css","js","src")
@@ -221,12 +241,7 @@ internal object ResourcePacks {
                     val css=asset(b.str("css"),"css").readText().trim()
                     val palette=Regex(""":root\{--base:(#[a-fA-F0-9]{6});--accent:(#[a-fA-F0-9]{6});}""").matchEntire(css)
                         ?: error("画布配色不兼容")
-                    val rule=Regex("""fx\.on\("(press|release|show|resize|theme|compose|idle)","(pulse|ring|spark)"\);""")
-                    val effects=mutableMapOf<String,String>()
-                    for(line in asset(b.str("js"),"js").readLines()){
-                        val match=rule.matchEntire(line.trim()) ?: error("仅支持 fx.on 视觉事件")
-                        require(effects.put(match.groupValues[1],match.groupValues[2])==null)
-                    }
+                    val effects=rules(asset(b.str("js"),"js"))
                     val image=if(b.has("src")) asset(b.str("src"),"jpg","png") else null
                     if(verify && image!=null)validateMedia(image)
                     PackWall(type,media=image,base=color(palette.groupValues[1]),accent=color(palette.groupValues[2]),effects=effects)

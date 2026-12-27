@@ -10,7 +10,7 @@
 (cd docs/packs/examples/aurora && zip -X ../aurora.zip pack.json scene.html scene.css scene.js)
 (cd docs/packs/examples/nine && zip -X ../nine.zip pack.json)
 (cd docs/packs/examples/stars && zip -X ../stars.zip pack.json)
-(cd docs/packs/examples/orbit && zip -X ../orbit.zip pack.json)
+(cd docs/packs/examples/orbit && zip -X ../orbit.zip pack.json touch.js)
 ```
 
 试试同时选 nine 的布局、stars 的键帽、aurora 的画布。再切换到 orbit 查看四维正一百二十胞体。保留原 ZIP 以便迁移。包文件放在应用私有 noBackupFilesDir/fxpacks，下设 id-version 目录，选择记录独立于原皮肤和配置。卸载或清除应用数据会丢失安装状态。旧皮肤 ZIP 与组合资源包使用各自的导入按钮。
@@ -45,7 +45,9 @@
 | compose | 候选预览显示状态切换 |
 | idle | 无其他动画时循环 |
 
-效果为 pulse（扩散圆）、ring（圆环）、spark（八向粒子）。原生绘制器在触摸点或画布中心绘制，坐标不传给资源文件。没有输入文字、候选词、键码或事件返回值。单效果约 650 ms，最新匹配的事件替换前一个，约 30 帧每秒，隐藏时停止刷新。未注册 idle 时静止不重绘。动画层位于原生按键下方，不参与输入分发。
+效果为 pulse（扩散圆）、ring（圆环）、spark（八向粒子）。原生绘制器在触摸点或画布中心绘制，坐标不传给资源文件。没有输入文字、候选词、键码或事件返回值。可选写法 `fx.on("press","ring",480,65);` 同时指定持续时间（120–3000 毫秒）和扩散距离（短边的 5–100%）。默认单效果 650 ms、扩散 55%，最新匹配的事件替换前一个，约 30 帧每秒，隐藏时停止刷新。未注册 idle 时静止不重绘。动画层位于原生按键下方，不参与输入分发。
+
+image、video、solid 背景也可添加 `"feedback":{"js":"touch.js","accent":"#FA994A"}` 字段，使用相同规则叠加触控动效，见 [orbit](examples/orbit)。背景本身不接收脚本指令。
 
 ## 扩展和验证
 

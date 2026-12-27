@@ -44,6 +44,8 @@ class PackContracts(unittest.TestCase):
                 files = {p.name: p.read_bytes() for p in manifest.parent.iterdir()}
                 bg = doc.get("background", {})
                 refs = {bg[k] for k in ("src", "html", "css", "js") if k in bg}
+                if "feedback" in bg:
+                    refs.add(bg["feedback"]["js"])
                 refs.update(doc.get("keys", {}).get("icons", {}).values())
                 self.assertEqual(set(files), refs | {"pack.json"})
                 self.assertTrue(all(literal("path").fullmatch(n) for n in files))
@@ -52,7 +54,13 @@ class PackContracts(unittest.TestCase):
                 if bg.get("type") == "canvas":
                     self.assertEqual(files[bg["html"]].decode().strip(), '<canvas id="fx"></canvas>')
                     self.assertTrue(literal("palette").fullmatch(files[bg["css"]].decode().strip()))
-                    events = [literal("rule").fullmatch(s)[1] for s in files[bg["js"]].decode().splitlines()]
+                script = bg.get("feedback", bg).get("js")
+                if script:
+                    matches = [literal("rule").fullmatch(s) for s in files[script].decode().splitlines()]
+                    events = [match[1] for match in matches]
+                    for match in matches:
+                        self.assertTrue(120 <= int(match[3] or 650) <= 3000)
+                        self.assertTrue(5 <= int(match[4] or 55) <= 100)
                     self.assertEqual(len(set(events)), len(events))
                 rows = doc.get("layout", {}).get("rows")
                 if rows:

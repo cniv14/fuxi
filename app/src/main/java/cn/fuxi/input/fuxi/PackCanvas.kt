@@ -15,7 +15,7 @@ internal class PackCanvas(context:Context,private val wall:PackWall):View(contex
         color=wall.accent
         strokeWidth=2*resources.displayMetrics.density
     }
-    private var effect=""
+    private var effect:PackEffect?=null
     private var start=0L
     private var x=0f
     private var y=0f
@@ -39,21 +39,22 @@ internal class PackCanvas(context:Context,private val wall:PackWall):View(contex
     override fun onWindowVisibilityChanged(visibility:Int){
         super.onWindowVisibilityChanged(visibility)
         if(visibility==VISIBLE && width>0)event("show")
-        else { effect="";start=0L }
+        else { effect=null;start=0L }
         invalidate()
     }
     override fun onDraw(canvas:Canvas){
         if(!isShown || windowVisibility!=VISIBLE)return
-        val t=((SystemClock.uptimeMillis()-start)/650f).coerceIn(0f,1f)
-        if(effect.isEmpty() || t>=1f){
+        val current=effect
+        val t=if(current==null)1f else ((SystemClock.uptimeMillis()-start).toFloat()/current.duration).coerceIn(0f,1f)
+        if(current==null || t>=1f){
             if("idle" !in wall.effects)return
             event("idle")
             return
         }
-        val r=(.04f+.55f*t)*minOf(width,height)
-        brush.alpha=((1-t)*if(effect=="pulse") 120 else 225).toInt()
-        brush.style=if(effect=="ring") Paint.Style.STROKE else Paint.Style.FILL
-        if(effect=="spark")repeat(8){ i ->
+        val r=(.04f+current.reach*.01f*t)*minOf(width,height)
+        brush.alpha=((1-t)*if(current.shape=="pulse") 120 else 225).toInt()
+        brush.style=if(current.shape=="ring") Paint.Style.STROKE else Paint.Style.FILL
+        if(current.shape=="spark")repeat(8){ i ->
             val a=i*Math.PI/4
             canvas.drawCircle(x+r*cos(a).toFloat(),y+r*sin(a).toFloat(),brush.strokeWidth*2,brush)
         } else canvas.drawCircle(x,y,r,brush)

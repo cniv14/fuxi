@@ -51,8 +51,9 @@ internal class LiquidScene(c:Context):FrameLayout(c){
     override fun onDetachedFromWindow(){end();super.onDetachedFromWindow()}
     fun touch(e:MotionEvent){
         when(e.actionMasked){
-            MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->canvasFx?.event("press",e.x,e.y)
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_UP,MotionEvent.ACTION_CANCEL->canvasFx?.event("release",e.x,e.y)
+            MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->canvasFx?.event("press",e.getX(e.actionIndex),e.getY(e.actionIndex))
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_UP->canvasFx?.event("release",e.getX(e.actionIndex),e.getY(e.actionIndex))
+            MotionEvent.ACTION_CANCEL->canvasFx?.event("release")
         }
         (background as? LiveWallpaper)?.touch(e)
         if(art.mode==1 && (e.actionMasked==0||e.actionMasked==2||e.actionMasked==5))
@@ -70,8 +71,8 @@ internal class LiquidScene(c:Context):FrameLayout(c){
             "canvas","image","video"->4
             else->SkinPack.mode(p)
         }
-        if(pack?.type=="canvas"){
-            setBackgroundColor(pack.base)
+        if(pack?.type=="canvas")setBackgroundColor(pack.base)
+        if(pack!=null && pack.effects.isNotEmpty()){
             canvasFx=PackCanvas(context,pack).also { addView(it,LayoutParams(-1,-1)) }
         }
         val live=when(mode){
@@ -94,6 +95,22 @@ internal class LiquidScene(c:Context):FrameLayout(c){
             val v=TextureView(context)
             video=v
             v.surfaceTextureListener=object:TextureView.SurfaceTextureListener{
+                private fun fit(mp:MediaPlayer,w:Int,h:Int){
+                    if(w<=0 || h<=0)return
+                    val ratio=(mp.videoWidth.coerceAtLeast(1).toFloat()/mp.videoHeight.coerceAtLeast(1))*h/w
+                    v.setTransform(Matrix().apply {
+                        if(p.flag("wall_fit",false))setScale(min(1f,ratio),min(1f,1f/ratio),w/2f,h/2f)
+                        else setScale(max(1f,ratio),max(1f,1f/ratio),w/2f,h/2f)
+                    })
+                }
+                private fun failed(mp:MediaPlayer){
+                    if(player!==mp)return
+                    prepared=false
+                    player=null
+                    mp.release()
+                    v.visibility=GONE
+                    playbackFailed()
+                }
                 override fun onSurfaceTextureAvailable(s:SurfaceTexture,w:Int,h:Int){
                     if(video!==v)return
                     val mp=MediaPlayer()
@@ -104,17 +121,20 @@ internal class LiquidScene(c:Context):FrameLayout(c){
                         mp.setVolume(0f,0f);mp.isLooping=true
                         mp.setOnPreparedListener {
                             if(player===it){
-                                val ratio=(it.videoWidth.coerceAtLeast(1).toFloat()/it.videoHeight.coerceAtLeast(1))*h/w
-                                v.setTransform(Matrix().apply{if(p.flag("wall_fit",false)) setScale(min(1f,ratio),min(1f,1f/ratio),w/2f,h/2f) else setScale(max(1f,ratio),max(1f,1f/ratio),w/2f,h/2f)})
-                                prepared=true
-                                if(windowVisibility==VISIBLE)it.start()
+                                try {
+                                    fit(it,v.width,v.height)
+                                    prepared=true
+                                    if(windowVisibility==VISIBLE)it.start()
+                                }catch(_:Exception){failed(it)}
                             }
                         }
-                        mp.setOnErrorListener { _,_,_-> if(video===v)playbackFailed();true }
+                        mp.setOnErrorListener { source,_,_-> failed(source);true }
                         file.inputStream().use { mp.setDataSource(it.fd,0L,file.length()) };mp.prepareAsync()
-                    }catch(_:Exception){mp.release();player=null;playbackFailed()}
+                    }catch(_:Exception){failed(mp)}
                 }
-                override fun onSurfaceTextureSizeChanged(s:SurfaceTexture,w:Int,h:Int){}
+                override fun onSurfaceTextureSizeChanged(s:SurfaceTexture,w:Int,h:Int){
+                    if(video===v && prepared)player?.let { fit(it,w,h) }
+                }
                 override fun onSurfaceTextureUpdated(s:SurfaceTexture){}
                 override fun onSurfaceTextureDestroyed(s:SurfaceTexture):Boolean{if(video===v){prepared=false;player?.release();player=null};return true}
             }
