@@ -60,11 +60,11 @@ Rows parse(const string& data,bool snapshot) {
     }
     Rows out;
     while(std::getline(input,line)) {
-        require(line.size()<=4096 && out.size()<200000);
+        require(!line.empty() && line.back()!='\t' && line.size()<=4096 && out.size()<200000);
         std::istringstream fields(line);
         std::vector<string> f;
         for(string v;std::getline(fields,v,'\t');) f.push_back(v);
-        require(snapshot? f.size()>=8 : f.size()==6);
+        require(snapshot? (f.size()>=8 && f.size()<=8+64) : f.size()==6);
         require(f[0]=="pinyin" || f[0]=="wubi86" || f[0]=="english");
         require(!f[1].empty() && f[1].size()<=64 && f[1].find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789`")==string::npos);
         require(!f[2].empty() && f[2].size()<=256);
@@ -79,7 +79,8 @@ Rows parse(const string& data,bool snapshot) {
             for(size_t j=8;j<f.size();++j) {
                 const auto d=f[j].substr(0,32);
                 require(id(d) && f[j].size()>33 && f[j][32]==':');
-                e.counters[d]=number(f[j].substr(33),1,1000000000);
+                // A device contributes exactly once. Never silently keep its last counter.
+                require(e.counters.emplace(d,number(f[j].substr(33),1,1000000000)).second);
             }
             int expected=e.n;
             e.sum(); require(expected==e.n);

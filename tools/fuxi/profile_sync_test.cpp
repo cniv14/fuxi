@@ -39,6 +39,15 @@ int main(){
         try {a.sync(bad);}catch(const std::exception&){failed=true;}
         assert(failed);
     }
+    const auto saved=a.state;
+    const auto counter="\t"+a.name+":1";
+    const auto row=k+"1\t0\t0\t0\t0"+counter;
+    for(const auto& body:{row+counter+"\n",row+"\t\n"}){
+        bool failed=false;
+        try {a.sync("FXSYNC1 "+fxs::checksum(body)+"\n"+body);}
+        catch(const std::invalid_argument&){failed=true;}
+        assert(failed && a.state==saved);
+    }
     Client c('c'),d('d');
     c.local="wubi86\twq\t你\t0\t0\t100\n";
     d.local="wubi86\twq\t人\t0\t0\t100\n";
