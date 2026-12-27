@@ -101,13 +101,19 @@ def delta(db,user,method,base,data,reply):
     db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT rev FROM objects WHERE owner=? AND slot='words'",(user,)).fetchone()
     rev = row[0] if row else 0
-    if row and method=="GET" and db.execute(
-            "SELECT 1 FROM versions WHERE owner=? AND rev=? AND header=?",(user,rev,base)).fetchone():
-        return reply(200,b"1\n",rev)
+    indexed = db.execute("SELECT header FROM versions WHERE owner=? AND rev=?",(user,rev)).fetchone() if row else None
+    if method=="GET" and indexed:
+        if indexed[0]==base:
+            return reply(200,b"1\n",rev)
+        match=db.execute("SELECT max(rev) FROM versions WHERE owner=? AND header=?",(user,base)).fetchone()[0]
+        if match is not None:
+            # The index belongs to this revision. Avoid fetching the full words BLOB.
+            diff=db.execute("SELECT line FROM changes WHERE owner=? AND rev>? ORDER BY k",(user,match))
+            return reply(200,b"1\n"+snapshot(v[0] for v in diff),rev)
     old = db.execute("SELECT data FROM objects WHERE owner=? AND slot='words'",(user,)).fetchone()[0] if row else b""
     header,_,body = old.partition(b"\n")
     # An older client may have replaced the full snapshot since the last delta.
-    if row and not db.execute("SELECT 1 FROM versions WHERE owner=? AND rev=?",(user,rev)).fetchone():
+    if row and not indexed:
         if header!=checksum(body):
             return reply(422)
         parsed=rows(body)
@@ -116,11 +122,8 @@ def delta(db,user,method,base,data,reply):
         db.executemany("INSERT INTO changes VALUES(?,?,?,?)",((user,b"\t".join(k),rev,v) for k,v in parsed.items()))
         db.execute("INSERT INTO versions VALUES(?,?,?)",(user,rev,header.decode()))
     if method=="GET":
-        match=db.execute("SELECT max(rev) FROM versions WHERE owner=? AND header=?",(user,base)).fetchone()[0]
-        if match is None:
-            return reply(200,b"0\n"+old,rev)
-        diff=db.execute("SELECT line FROM changes WHERE owner=? AND rev>? ORDER BY k",(user,match))
-        return reply(200,b"1\n"+(snapshot(v[0] for v in diff) if match<rev else b""),rev)
+        # A newly indexed legacy snapshot has no earlier retained revisions.
+        return reply(200,b"1\n" if row and header.decode()==base else b"0\n"+old,rev)
     if base!=str(rev):
         return reply(409)
     expected,_,patch=data.partition(b"\n")

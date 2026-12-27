@@ -1,5 +1,7 @@
 import base64
 import io
+import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 import sync
@@ -19,6 +21,28 @@ class SyncTest(unittest.TestCase):
             bad[index] = value
             with self.subTest(index=index, value=value), self.assertRaises(ValueError):
                 sync.rows(b"\t".join(bad))
+
+    def test_indexed_delta_skips_full_blob(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE objects(owner,slot,rev,data,PRIMARY KEY(owner,slot))")
+            def request(method, base, data=None):
+                with db:
+                    return sync.delta(db,"alice",method,base,data,lambda status,data=b"",rev=0:(status,data,rev))
+            first = b"english\ta\tA\t0\t0\t0\t0\t0"
+            second = b"english\tb\tB\t0\t0\t0\t0\t0"
+            one, two = sync.snapshot([first]), sync.snapshot([first,second])
+            self.assertEqual(request("PUT","0",one)[0], 200)
+            self.assertEqual(request("PUT","1",two.partition(b"\n")[0]+b"\n"+second+b"\n")[0], 200)
+            trace = []
+            db.set_trace_callback(trace.append)
+            base = one.partition(b"\n")[0].decode()
+            self.assertEqual(request("GET",base), (200,b"1\n"+sync.snapshot([second]),2))
+            self.assertFalse(any("SELECT DATA FROM OBJECTS" in sql.upper() for sql in trace))
+            self.assertEqual(request("GET","0"), (200,b"0\n"+two,2))
+            # A legacy full upload must invalidate the index even for a known base.
+            with db:
+                db.execute("UPDATE objects SET rev=3,data=?",(one,))
+            self.assertEqual(request("GET",two.partition(b"\n")[0].decode()), (200,b"0\n"+one,3))
 
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as temp:
