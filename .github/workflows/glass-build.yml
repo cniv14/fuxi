@@ -2,6 +2,7 @@ name: Glass ARM64 build
 on:
   push:
     branches: [dev/glass-backup, dev/glass-34-3-stats-backup]
+    paths-ignore: [.github/workflows/glass-sign.yml, .github/workflows/glass-build.yml]
 permissions:
   contents: read
 jobs:

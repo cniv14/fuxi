@@ -1,0 +1,88 @@
+name: Sign verified Glass 34.3 ARM64
+on:
+  push:
+    branches: [dev/glass-34-3-stats-backup]
+    paths: [.github/workflows/glass-sign.yml]
+
+# One immutable build from the successful Glass CI run 52106463221.
+# No repository checkout or Gradle execution in the protected signing job.
+permissions:
+  actions: read
+jobs:
+  sign:
+    if: github.repository == 'cniv14/fuxi' && github.ref == 'refs/heads/dev/glass-34-3-stats-backup'
+    environment: android-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CERT_SHA256: 64c117c06b4d21f6260168953a2f21e219ac7a1b18d7c6417bc9130e962780d9
+      APK: Fuxi-0.2.0-alpha.34-glass.3-1471f21-arm64-signed.apk
+    steps:
+      - name: Verify build provenance, archive digest and package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          api=repos/cniv14/fuxi/actions
+          sha=1471f21e495a105e2ed78e642ab78691ddeb2db4
+          test "$(gh api "$api/runs/52106463221" --jq '.conclusion + ":" + .head_sha')" = "success:$sha"
+          test "$(gh api "$api/artifacts/17975292113" --jq '.workflow_run.head_sha')" = "$sha"
+          gh api "$api/artifacts/17975292113/zip" > source.zip 2>/dev/null
+          echo '8b0c6b5ebb7684c8df3a4ad88285f80881d1865a0be6b60f98c4d47d2f9bda7b  source.zip' | sha256sum -c -
+          test "$(unzip -Z1 source.zip)" = app-release-unsigned.apk
+          unzip -p source.zip app-release-unsigned.apk > unsigned.apk
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.1.0'
+          fi
+          "$tools/aapt" dump badging unsigned.apk > before.txt
+          grep -Fq "package: name='cn.fuxi' versionCode='147' versionName='0.2.0-alpha.34-glass.3' " before.txt
+          grep -qx "native-code: 'arm64-v8a'" before.txt
+          if grep -q '^application-debuggable' before.txt; then exit 1; fi
+          "$tools/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
+      - name: Check original certificate and sign
+        shell: bash
+        env:
+          SIGN_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          STORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "$SIGN_ALIAS" && test -n "$STORE_B64" && test -n "$STORE_PASS" || exit 1
+          private=$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          printf '%s' "$STORE_B64" | tr -d '[:space:]' | base64 --decode > "$private/fuxi.p12"
+          unset STORE_B64
+          keytool -exportcert -keystore "$private/fuxi.p12" -alias "$SIGN_ALIAS" -storepass:env STORE_PASS \
+            -file "$private/public.der" >/dev/null 2>&1
+          test "$(sha256sum "$private/public.der" | cut -d' ' -f1)" = "$CERT_SHA256"
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" sign --ks "$private/fuxi.p12" \
+            --ks-key-alias "$SIGN_ALIAS" --ks-pass env:STORE_PASS --key-pass env:STORE_PASS \
+            --out "$APK" "$RUNNER_TEMP/aligned.apk" >/dev/null 2>&1
+      - name: Verify signed APK independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          "$tools/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/cert.txt"
+          test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/cert.txt")" = "$CERT_SHA256"
+          "$tools/zipalign" -c -P 16 4 "$APK"
+          "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/after.txt"
+          cmp "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
+          grep -E '^(package:|native-code:)' "$RUNNER_TEMP/after.txt"
+          echo "Verified signing certificate SHA-256 $CERT_SHA256"
+          sha256sum "$APK" | tee "$APK.sha256"
+      - name: Upload verified signed APK only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: glass-34-3-arm64-signed-1471f21
+          path: |
+            ${{ env.APK }}
+            ${{ env.APK }}.sha256
+          if-no-files-found: error
+          retention-days: 7
