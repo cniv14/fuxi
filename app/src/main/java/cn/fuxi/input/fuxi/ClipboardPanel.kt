@@ -193,10 +193,13 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     // A sync notification between DOWN and UP must not replace the row under the finger.
     private var interacting=false
     private var pendingRefresh=false
+    private var pendingRead=false
     private val delayedRefresh=Runnable {
-        if(!interacting && pendingRefresh && isAttachedToWindow) {
-            pendingRefresh=false
-            refresh(false)
+        if(!interacting && isAttachedToWindow) {
+            if(pendingRefresh) {
+                pendingRefresh=false
+                refresh(false)
+            } else if(pendingRead) render()
         }
     }
     override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
@@ -225,6 +228,8 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     override fun onDetachedFromWindow() {
         selection.clear()
         interacting=false
+        pendingRefresh=false
+        pendingRead=false
         removeCallbacks(delayedRefresh)
         removeCallbacks(lookup)
         generation++
@@ -243,10 +248,15 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         if(leavingPhrases) refresh() else render()
     }
     private fun render() {
+        removeCallbacks(lookup)
+        pendingRead=false
         val ticket=++generation
         if(!personal || phrases) { drawEntries(0,emptyList()); return }
         prefs.history.read(batch,pinnedOnly,query,category) { page,count,items ->
-            if(ticket==generation) {
+            // A query started before DOWN can finish while the user is holding a row.
+            // Requery after release instead of rebinding the touched position.
+            if(ticket==generation && interacting) pendingRead=true
+            else if(ticket==generation) {
                 batch=page
                 drawEntries(count,items)
             }
