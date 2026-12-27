@@ -91,6 +91,14 @@ internal enum class KeyboardPage(val title:String) { Letters("字母页"), Numbe
 internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edit:KeyPage=defaultEdit,
     val screens:Map<String,KeyPage> = emptyMap(),val toolbar:List<String> = ToolbarItems.defaults,
     val wallpaper:String="legacy") {
+    fun remapIcons(ids:Map<String,String>):CustomLayout {
+        if(ids.isEmpty()) return this
+        fun remap(page:KeyPage)=page.copy(rows=page.rows.map { row ->
+            row.copy(keys=row.keys.map { key -> ids[key.image]?.let { key.copy(image=it) } ?: key })
+        })
+        return copy(letters=remap(letters),numbers=remap(numbers),edit=remap(edit),
+            screens=screens.mapValues { remap(it.value) })
+    }
     fun links(id:String):Boolean {
         val action="page:$id"
         return action in toolbar || (listOf(letters,numbers,edit)+screens.filterKeys { it!=id }.values).any { page ->
@@ -212,8 +220,10 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
         }
         val nine=CustomLayout(KeyPage(FuxiLayout.nine.map { KeyRow(it) }),default.numbers)
         val classic=CustomLayout(default.letters,initial(FuxiLayout.classicNumbers))
-        fun read(value:String):CustomLayout {
-            if(value.isEmpty()) return default
+        fun read(value:String)=parse(value,false)
+        fun imported(value:String)=parse(value,true)
+        private fun parse(value:String,strict:Boolean):CustomLayout {
+            if(!strict && value.isEmpty()) return default
             return try {
                 val root=JSONObject(value)
                 fun page(name:String,source:JSONObject=root):KeyPage {
@@ -256,7 +266,10 @@ internal data class CustomLayout(val letters:KeyPage,val numbers:KeyPage,val edi
                 CustomLayout(if(migrated==previousStock || upgrade && migrated==stock) extended else migrated,
                     if(unchanged) default.numbers else numbers,if(prior && edit==previousEdit) defaultEdit else edit,
                     screens,ToolbarItems.read(root.optString("toolbar"),screens.keys),root.optString("wallpaper","legacy"))
-            } catch(_:Exception) { default }
+            } catch(e:Exception) {
+                if(strict) throw IllegalArgumentException("布局数据无效，未替换现有布局",e)
+                default
+            }
         }
     }
 }

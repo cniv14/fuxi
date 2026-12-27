@@ -180,13 +180,13 @@ internal object SkinPack {
                         else->edit.putString(k,obj.getString(k).take(1024))
                     }
                 }
-                var raw=obj.getString("layout")
-                val layout=CustomLayout.read(raw)
+                val layout=CustomLayout.imported(obj.getString("layout"))
+                val remapped=mutableMapOf<String,String>()
                 for(key in icons(layout)){
                     val img=File(tmp,"icons/$key.png")
                     if(img.exists()){
                         validate(img,1024);val next=id()
-                        stage(img,"key_icons/$next.png");raw=raw.replace(key,next)
+                        stage(img,"key_icons/$next.png");remapped[key]=next
                     }
                 }
                 val bg=File(tmp,"background.jpg")
@@ -203,7 +203,7 @@ internal object SkinPack {
                     else->""
                 }
                 if(obj.optInt("scene")==4&&!wall.exists())edit.putInt("scene",0)
-                edit.putString("key_layout",CustomLayout.read(raw).copy(wallpaper=name).encode())
+                edit.putString("key_layout",layout.remapIcons(remapped).copy(wallpaper=name).encode())
                 edit.remove("wall_live").remove("wall_file").remove("wall_video")
             }
             if(wall.exists() && kind!="wall_pano"){

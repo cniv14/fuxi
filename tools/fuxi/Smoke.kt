@@ -795,6 +795,15 @@ fun main(args: Array<String>) = runBlocking {
     val pictured=customKey.copy(image="0".repeat(32))
     val art=layout.copy(letters=letters.replace(top,pictured))
     check(CustomLayout.read(art.encode())==art)
+    check(CustomLayout.imported(art.encode())==art)
+    for(bad in listOf("","{","{}")) {
+        check(CustomLayout.read(bad)==layout)
+        check(runCatching { CustomLayout.imported(bad) }.isFailure)
+    }
+    val iconPage=letters.replace(top,pictured.copy(caption=pictured.image,main="text:"+pictured.image))
+    val remappedArt=art.copy(screens=mapOf("user" to iconPage)).remapIcons(mapOf(pictured.image to "1".repeat(32)))
+    check(remappedArt.letters[top].image=="1".repeat(32))
+    check(remappedArt.screens.getValue("user")[top]==iconPage[top].copy(image="1".repeat(32)))
     val oldPad=layout.copy(numbers=KeyPage(FuxiLayout.previousNumbers.map { KeyRow(it) }))
     check(CustomLayout.read(org.json.JSONObject(oldPad.encode()).put("version",5).toString())==layout)
     check(CustomLayout.read(org.json.JSONObject(art.encode()).put("version",5).toString())==art)
