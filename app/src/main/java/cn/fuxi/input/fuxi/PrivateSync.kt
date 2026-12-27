@@ -147,7 +147,9 @@ internal class PrivateSync(private val context:Context) {
                 else -> error("服务器响应 $status")
             }
             metadata?.invoke(conn.getHeaderField("X-Fuxi-Clip"))
-            return read(conn.inputStream,if(slot=="clip") 65564 else max) to conn.getHeaderField("X-Revision").orEmpty()
+            // The delta status line precedes a full-sized snapshot.
+            val limit=when(slot) { "clip" -> 65564; "delta" -> max+2; else -> max }
+            return read(conn.inputStream,limit) to conn.getHeaderField("X-Revision").orEmpty()
         } catch(_:javax.net.ssl.SSLPeerUnverifiedException) {
             error("证书与地址不匹配，请使用证书包含的 IP 或域名")
         } catch(_:javax.net.ssl.SSLException) {

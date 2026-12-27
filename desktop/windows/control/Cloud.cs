@@ -164,9 +164,11 @@ partial class Center {
                     throw new IOException("该地址未返回伏羲登录响应，请检查 /v1/account 反向代理");
                 if((slot=="delta"||slot=="clip") && !Regex.IsMatch(revision??"","^[0-9]+$"))throw new IOException("无效的词库版本");
                 using(var stream=r.GetResponseStream())using(var m=new MemoryStream()){
+                    int limit=slot=="clip"?65564:slot=="delta"?MaxSyncBytes+2:MaxSyncBytes;
+                    if(r.ContentLength>limit)throw new InvalidDataException("同步响应过大");
                     var b=new byte[16384];int n;
                     while((n=stream.Read(b,0,b.Length))>0){
-                        if(m.Length+n>33554432)throw new InvalidDataException("文件超过 32 MiB");
+                        if(m.Length+n>limit)throw new InvalidDataException("同步响应过大");
                         m.Write(b,0,n);
                     }
                     return m.ToArray();
@@ -501,8 +503,7 @@ partial class Center {
             var d=new Microsoft.Win32.OpenFileDialog{Filter="Rime ZIP|*.zip"};
             if(d.ShowDialog()!=true||!Confirm("替换云端方案 ZIP？"))return;
             CloudRun(()=>{
-                if(new FileInfo(d.FileName).Length>33554432)throw new IOException("ZIP 超过 32 MiB");
-                Request(account,"scheme",out _,File.ReadAllBytes(d.FileName));return "";
+                Request(account,"scheme",out _,ReadTransferFile(d.FileName,4));return "";
             });
         }),0,8);
         Add(row,Btn("下载方案",()=>{

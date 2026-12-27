@@ -257,6 +257,9 @@ partial class Center : Window {
                 WriteStream(probe,true,stream=>{stream.WriteByte(42);throw new IOException("interrupted");});
                 throw new Exception("Interrupted export reported success");
             }catch(IOException ex)when(ex.Message=="interrupted"){}
+            var converted=ReadPeer(probe);
+            if(!SameSnapshot(probe,converted) || SameSnapshot(probe,converted.Replace("好","吗")))
+                throw new Exception("Snapshot comparison failed");
             if(!File.ReadAllText(probe).StartsWith("nihao") ||
                 Directory.GetFiles(Path.GetTempPath(),Path.GetFileName(probe)+".*.tmp").Length!=0)
                 throw new Exception("Failed import left partial data");

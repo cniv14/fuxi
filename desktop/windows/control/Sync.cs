@@ -88,10 +88,36 @@ partial class Center {
     }
     string LinkFile=>Path.Combine(Build,"sync-folder.txt");
     string Linked=>File.Exists(LinkFile)?File.ReadAllText(LinkFile):"";
-    static string ReadPeer(string path){
-        var size=new FileInfo(path).Length;
-        if(size<10||size>33554432)throw new InvalidDataException("文件为空或超过 32 MiB");
-        return Strict.GetString(File.ReadAllBytes(path));
+    const int MaxSyncBytes=32*1024*1024;
+    static byte[] ReadTransferFile(string path,int minimum){
+        // Check and read through one handle, including on a synced network folder.
+        using(var stream=File.OpenRead(path)){
+            long size=stream.Length;
+            if(size<minimum || size>MaxSyncBytes)throw new InvalidDataException("文件为空、过短或超过 32 MiB");
+            var bytes=new byte[(int)size];
+            for(int offset=0;offset<bytes.Length;){
+                int n=stream.Read(bytes,offset,bytes.Length-offset);
+                if(n==0)throw new EndOfStreamException("读取时文件已变化，请重试");
+                offset+=n;
+            }
+            if(stream.ReadByte()!=-1)throw new IOException("读取时文件已变化，请重试");
+            return bytes;
+        }
+    }
+    static string ReadPeer(string path)=>Strict.GetString(ReadTransferFile(path,10));
+    static bool SameSnapshot(string path,string payload){
+        if(!File.Exists(path))return false;
+        var expected=Strict.GetBytes(payload);
+        using(var input=File.OpenRead(path)){
+            if(input.Length!=expected.Length)return false;
+            var block=new byte[32768];
+            int offset=0,n;
+            while((n=input.Read(block,0,block.Length))>0){
+                if(n>expected.Length-offset)return false;
+                for(int i=0;i<n;i++)if(block[i]!=expected[offset++])return false;
+            }
+            return offset==expected.Length;
+        }
     }
     bool exchanging;
     async void Transfer(string path,string mode){
@@ -103,7 +129,7 @@ partial class Center {
                 var target=mode=="folder"?Path.Combine(path,"Fuxi-Windows.fxs"):path;
                 if(mode=="folder"&&!Directory.Exists(path))throw new IOException("同步目录不可用");
                 var payload=Exchange(mode=="export" || mode=="folder"&&!File.Exists(source)?"":ReadPeer(source));
-                if(mode!="import" && (!File.Exists(target)||File.ReadAllText(target)!=payload))Write(target,payload);
+                if(mode!="import" && !SameSnapshot(target,payload))Write(target,payload);
             });
             status.Text="词库同步完成    ·    "+DateTime.Now.ToString("HH:mm:ss");
         }catch(Exception ex){status.Text="同步失败    ·    "+ex.Message;}
