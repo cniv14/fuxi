@@ -143,6 +143,7 @@ partial class Center : Window {
             Process.Start(new ProcessStartInfo(host){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=folder});
     }
     void ShowPage(int i){
+        lookupRevision++;
         current=i;tick=null;
         for(int j=0;j<nav.Length;j++){
             if(nav[j]==null)continue;
@@ -196,6 +197,7 @@ partial class Center : Window {
         DockPanel.SetDock(status,Dock.Bottom);body.Children.Add(status);status.Margin=new Thickness(0,10,0,0);
         scroll.Content=content;content.Margin=new Thickness(0,0,5,0);body.Children.Add(scroll);
         PreviewKeyDown+=(s,e)=>{if(e.Key==Key.S && Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;Save();}};
+        Closed+=(s,e)=>lookupRevision++;
         Closing+=(s,e)=>{if(changed){
             var choice=MessageBox.Show(this,"保存当前更改吗？",Caption,MessageBoxButton.YesNoCancel);
             e.Cancel=choice==MessageBoxResult.Cancel;

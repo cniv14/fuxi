@@ -126,6 +126,8 @@ partial class Center {
         if(!any)throw new Exception("词表没有可导入的内容");
     }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool WaitNamedPipe(string name,int ms);
+    // Written by the UI thread, observed by the dictionary scan worker.
+    volatile int lookupRevision;
     void Learning(){
         var p=Card(content);var settings=Add(p,Stack(true));
         Add(settings,Btn("双端同步",()=>ShowPage(5),true),0,22);
@@ -135,9 +137,8 @@ partial class Center {
         var field=Add(tools,Edit("",155),0,8);field.ToolTip="文字或编码";
         var only=new CheckBox{Content="只看自造词",VerticalAlignment=VerticalAlignment.Center};
         var table=List(query,"词条 编码 方案 选词 组合 优先级",220,145,164,114,70,70,80);
-        int request=0;
         async void Lookup(){
-            int rev=++request;
+            int rev=++lookupRevision;
             string term=field.Text.Trim();bool custom=only.IsChecked==true;
             try{
                 table.Items.Clear();
@@ -151,15 +152,16 @@ partial class Center {
                     var extra=await System.Threading.Tasks.Task.Run(()=>{
                         var matches=new List<string[]>();
                         foreach(var f in Tables())foreach(var l in File.ReadLines(f)){
+                            if(rev!=lookupRevision)return matches;
                             if(l.IndexOf(term,StringComparison.OrdinalIgnoreCase)<0)continue;
                             var a=l.Split('\t');
                             if(a.Length==4&&(a[0].Equals(term,StringComparison.OrdinalIgnoreCase)||a[1]==term))
                                 matches.Add(new[]{a[1],a[0],Path.GetFileNameWithoutExtension(f),"0","0",a[3]});
-                            if(matches.Count>=150)break;
+                            if(matches.Count>=150)return matches;
                         }
                         return matches;
                     });
-                    if(rev!=request||current!=3)return;
+                    if(rev!=lookupRevision||current!=3)return;
                     foreach(var e in extra){var found=rows.FindIndex(x=>x.Take(3).SequenceEqual(e.Take(3)));
                         if(found<0)rows.Add(e);else{e[3]=rows[found][3];e[4]=rows[found][4];rows[found]=e;}}
                 }
@@ -171,7 +173,7 @@ partial class Center {
                     levels.TryGetValue(string.Join("\t",a.Take(3)),out var level);
                     table.Items.Add(new[]{a[0],a[1],Label(a[2]),a[3],a[4],level=="100"?"置顶":level??"—",a[2]});
                 }
-            }catch(Exception ex){status.Text=ex.Message;}
+            }catch(Exception ex){if(rev==lookupRevision)status.Text=ex.Message;}
         }
         Add(tools,Btn("查询词库",Lookup,true),0,14);Add(tools,only,0,14);
         only.Click+=(s,e)=>Lookup();field.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Lookup();};
