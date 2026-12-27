@@ -252,7 +252,10 @@ partial class Center : Window {
                 throw new Exception("Failed import left partial data");
         }finally{File.Delete(probe);}
         Adjust("pinyin","ni","你","置顶");
+        Adjust("english","invalid","local\fonly","提高");
         var exported=Exchange("");
+        if(exported.Contains("local") || Count("priorities")!="2")throw new Exception("Control character handling failed");
+        Adjust("english","invalid","local\fonly","忘记");
         if(!exported.Contains("你") || Exchange(exported)!=exported)throw new Exception("Sync replay failed");
         Adjust("pinyin","ni","你","忘记");
         Exchange(exported);

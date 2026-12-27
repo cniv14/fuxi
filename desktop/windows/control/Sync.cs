@@ -49,7 +49,8 @@ partial class Center {
                 SELECT scheme,code,text,0,0,level FROM priorities)
                 WHERE scheme IN ('pinyin','wubi86','english') AND length(code) BETWEEN 1 AND 64
                 AND code NOT GLOB '*[^a-zA-Z0-9`]*' AND length(text)>0 AND length(cast(text AS blob))<=256
-                AND instr(text,char(9))=0 AND instr(text,char(10))=0 AND instr(text,char(13))=0 GROUP BY scheme,code,text");
+                AND instr(code,char(0))=0 AND instr(text,char(0))=0
+                AND text NOT GLOB ('*['||char(1)||'-'||char(31)||char(127)||']*') GROUP BY scheme,code,text");
             string current=string.Concat(rows.Select(r=>string.Join("\t",r)+"\n"));
             var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
             var ptr=MergeProfile(Arg(device),Arg(now),Arg(before),Arg(current),Arg(peer));

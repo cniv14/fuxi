@@ -70,7 +70,8 @@ internal object ProfileSync {
                         SELECT scheme,code,word,0,0,level FROM priorities)
                         WHERE scheme IN ('wubi86','pinyin','english') AND length(code) BETWEEN 1 AND 64
                         AND code NOT GLOB '*[^a-zA-Z0-9`]*' AND length(word)>0 AND length(cast(word AS blob))<=256
-                        AND instr(word,char(9))=0 AND instr(word,char(10))=0 AND instr(word,char(13))=0
+                        AND instr(code,char(0))=0 AND instr(word,char(0))=0
+                        AND word NOT GLOB ('*['||char(1)||'-'||char(31)||char(127)||']*')
                         GROUP BY scheme,code,word""",null).use { cur ->
                         while(cur.moveToNext()) {
                             for(i in 0..5) { if(i>0) append('\t'); append(cur.getString(i)) }
