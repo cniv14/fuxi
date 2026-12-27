@@ -310,7 +310,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 }
 
-internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false) {
+internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false,private val caps:PackCaps?=null) {
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
     val skin=KeyboardSkin(prefs,simple)
@@ -354,12 +354,12 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         val light=key.main==" " || key.main.startsWith("letters:") ||
             (key.main.length==1 && (key.main[0].isLetterOrDigit() || key.main[0] in "，。."))
         val gap=2*d
-        val r=6*d
+        val r=(caps?.radius ?: 6)*d
         paint.color=simpleTones[6]
         canvas.drawRoundRect(gap,4*d,w-gap,h-2*d,r,r,paint)
-        paint.color=when { pressed->simpleTones[5]; light->skin.surface; else->simpleTones[3] }
+        paint.color=caps?.let { if(pressed) it.pressed else it.face } ?: when { pressed->simpleTones[5]; light->skin.surface; else->simpleTones[3] }
         canvas.drawRoundRect(gap,3*d,w-gap,h-3*d,r,r,paint)
-        val ink=skin.ink
+        val ink=caps?.ink ?: skin.ink
         val icon=if(key.caption.isEmpty())icons[key.main] else null
         if(icon!=null){
             val radius=minOf(12*d,w*.31f,h*.26f).toInt()
@@ -380,7 +380,20 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
             if(key.main==" ") 13f else if(title.length==1) 21f else 16f,ink)
     }
 
+    private val decoration=Paint(Paint.ANTI_ALIAS_FLAG)
     fun drawKey(canvas:Canvas,key:Key,mainText:String,upText:String,downText:String,
+                width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="",
+                stickX:Float=0f,stickY:Float=0f,digitMenu:Boolean=false) {
+        drawBase(canvas,key,mainText,upText,downText,width,height,isPressed,shifted,swipe,stickX,stickY,digitMenu)
+        val style=caps ?: return
+        val mark=style.marks[key.main] ?: return
+        if(key.main=="Spacer")return
+        decoration.color=style.ink
+        decoration.textSize=minOf(11*d,width*.2f,height*.2f)
+        canvas.drawText(mark,4*d,height-6*d,decoration)
+    }
+
+    private fun drawBase(canvas:Canvas,key:Key,mainText:String,upText:String,downText:String,
                 width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="",
                 stickX:Float=0f,stickY:Float=0f,digitMenu:Boolean=false) {
         if(key.main=="Spacer") return
@@ -390,7 +403,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         val cx=w/2
         val cy=h/2
         val gap=minOf(2.65f*d,w*.077f,h*.07f)
-        val radius=minOf(corner,w*.27f,h*.27f)
+        val radius=minOf(caps?.radius?.times(d) ?: corner,w*.27f,h*.27f)
         val pushed=isPressed || (key.main=="⇧" && shifted)
         val colored=pushed || key.main=="↵"
         val special=key.main.length>1 || key.main in listOf("⌫","⇧"," ","+","-","*","/")
@@ -401,7 +414,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
             "+","-","*","/","Home","End" -> skin.colors[0]
             else -> skin.accent
         }
-        val face=if(isPressed && (key.main=="↵" || key.main=="⇧" && shifted))
+        val face=caps?.let { if(pushed) it.pressed else it.face } ?: if(isPressed && (key.main=="↵" || key.main=="⇧" && shifted))
             skin.mix(skin.primary,skin.onPrimary,.28f) else if(colored) skin.primary else skin.mix(skin.surface,if(special) color else skin.accent,if(special) .09f else .025f)
         val alpha=if(colored) 255 else if(liquid)glass else skin.opacity
         val top=skin.alpha(skin.mix(face,Color.WHITE,(if(skin.dark) .18f else .38f)*skin.depth),alpha)
@@ -472,6 +485,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         fun draw(text:String,x:Float,y:Float,size:Float,bright:Boolean=false) {
             if(text.isEmpty()) return
             paint.color=when {
+                caps!=null -> caps.ink
                 bright || (colored && (!bare || pushed)) -> skin.onPrimary
                 y==cy || key.main in listOf("分词","锁定") -> fg
                 else -> skin.muted

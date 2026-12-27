@@ -376,7 +376,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         titles=modes.associate { it.key to it.label }
         simple=prefs.flag("minimal_keyboard",false)
         layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
-        painter=KeyPainter(ime,simple)
+        fun selected(part:String)=ResourcePacks.active(ime,part)
+        if(!simple) selected("布局")?.page?.let { layout=layout.copy(letters=it) }
+        painter=KeyPainter(ime,simple,selected("键帽")?.caps)
+        packWall=if(privateField) null else selected("背景")?.wall
         canAnimate=!simple && supports(info)&&!prefs.flag("private",false)
         typing=if(direct) TypingMode() else prefs.typingMode
         nextDoubleClose=false
@@ -408,9 +411,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
     }
 
+    private var packWall:PackWall?=null
     private fun updateBackground() {
         if(canAnimate){
-            scene.begin(prefs,layout,ime.serviceScope)
+            scene.begin(prefs,layout,ime.serviceScope,packWall)
             scene.post {
                 if(canAnimate && scene.width>0 && scene.height>0){
                     val ratio=(1000f*scene.width/scene.height).toInt()
@@ -2134,10 +2138,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         rows.removeAllViews()
         val exit={ panel=false; buildRows(); render() }
         val view=if(simple && kind in listOf("tools","Layouts")) simplePanel(kind=="Layouts",exit)
-        else if(kind=="Layouts") LayoutPicker(ime,prefs,layout,{ chosen ->
+        else if(kind=="Layouts") LayoutPicker(ime,prefs,
+            if(ResourcePacks.selected(ime,"布局")==null) layout else CustomLayout.read(prefs.string("key_layout")),{ chosen ->
             editing=false
             numbers=false
             screen=null
+            ResourcePacks.choose(ime,"布局",null)
             layout=chosen
             updateBackground()
             exit()
@@ -2233,6 +2239,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(group) return
         draft?.let { drawDraft(it); return }
         keys.forEach { it.invalidate() }
+        scene.composition(composing)
         preview.visibility=if(composing) VISIBLE else GONE
         strip.visibility=if(composing) GONE else VISIBLE
         if(!composing) {

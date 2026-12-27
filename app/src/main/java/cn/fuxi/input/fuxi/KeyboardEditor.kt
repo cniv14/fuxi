@@ -124,6 +124,7 @@ class KeyboardEditor : ComponentActivity() {
                 fun saveLayout() {
                     if(draft.wallpaper!=saved.wallpaper)prefs.set("scene",0)
                     useLayout(prefs,draft,layoutChoices(this@KeyboardEditor,prefs))
+                    ResourcePacks.choose(this@KeyboardEditor,"布局",null)
                     message("已保存，下次打开键盘时生效")
                     finish()
                 }

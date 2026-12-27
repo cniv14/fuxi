@@ -1,0 +1,247 @@
+package cn.fuxi.input.fuxi
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.util.JsonReader
+import android.util.JsonToken
+import java.io.File
+import java.io.InputStream
+import java.util.zip.CRC32
+import java.util.zip.ZipFile
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class PackCaps(val face:Int,val pressed:Int,val ink:Int,val radius:Int,
+                            val marks:Map<String,String>)
+internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
+    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,String> = emptyMap())
+internal data class ResourcePack(val dir:File,val title:String,val page:KeyPage?,
+                                val caps:PackCaps?,val wall:PackWall?) {
+    val parts get()=listOfNotNull(page?.let{"布局"},caps?.let{"键帽"},wall?.let{"背景"})
+}
+
+internal object ResourcePacks {
+    private const val MB=1048576L
+    private val path=Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(json|png|jpg|mp4|html|css|js)")
+    private val slot=Regex("[a-z][a-z0-9_-]{0,39}-[1-9][0-9]{0,8}")
+    private fun root(c:Context)=File(c.noBackupFilesDir,"fxpacks").apply { mkdirs() }
+    private fun prefs(c:Context)=c.getSharedPreferences("fxpacks",0)
+    fun selected(c:Context,part:String)=prefs(c).getString(part,null)
+    fun choose(c:Context,part:String,pack:ResourcePack?) {
+        require(pack==null || part in pack.parts && pack.dir.isDirectory)
+        prefs(c).edit().putString(part,pack?.dir?.name).apply()
+    }
+    fun installed(c:Context)=root(c).listFiles().orEmpty().filter { slot.matches(it.name) }.sortedBy { it.name }
+    fun remove(c:Context,dir:File) {
+        require(dir.parentFile==root(c) && slot.matches(dir.name))
+        for(part in listOf("布局","键帽","背景")) if(selected(c,part)==dir.name) choose(c,part,null)
+        cache.remove(dir)
+        check(dir.deleteRecursively()) { "删除未完成" }
+    }
+    private val cache=android.util.LruCache<File,ResourcePack>(4)
+    fun active(c:Context,part:String):ResourcePack? {
+        val name=selected(c,part)?.takeIf { slot.matches(it) } ?: return null
+        val dir=File(root(c),name)
+        return cache.get(dir) ?: runCatching { read(dir).also { cache.put(dir,it) } }.getOrNull()
+    }
+
+    private fun copy(input:InputStream,file:File,limit:Long):Long {
+        val crc=CRC32()
+        val buffer=ByteArray(16384)
+        file.outputStream().use { output ->
+            var size=0L
+            while(true){
+                val n=input.read(buffer)
+                if(n<0)break
+                size+=n
+                require(size<=limit) { "资源超过限制" }
+                crc.update(buffer,0,n)
+                output.write(buffer,0,n)
+            }
+        }
+        return crc.value
+    }
+    @Synchronized fun install(c:Context,uri:Uri) {
+        require(uri.scheme=="content")
+        val base=root(c)
+        require(installed(c).size<32) { "最多安装 32 个版本" }
+        val zip=File.createTempFile("import",".zip",base)
+        val stage=File(base,".stage")
+        try {
+            require(stage.deleteRecursively() && stage.mkdir())
+            requireNotNull(c.contentResolver.openInputStream(uri)).use { copy(it,zip,34*MB) }
+            ZipFile(zip).use { z ->
+                require(z.size() in 1..12) { "需要 1–12 个根目录文件" }
+                var left=32*MB
+                for(e in z.entries()) {
+                    require(path.matches(e.name) && !e.isDirectory) { "文件名或类型不支持" }
+                    val target=File(stage,e.name)
+                    val max=when(target.extension){"mp4"->32*MB;"png","jpg"->6*MB;else->32768L}
+                    require(!target.exists() && e.size in 1L..minOf(left,max)) { "重复文件或大小不合法" }
+                    val crc=z.getInputStream(e).use { copy(it,target,e.size) }
+                    require(target.length()==e.size && crc==e.crc) { "资源校验失败" }
+                    left-=e.size
+                }
+            }
+            val pack=read(stage,true)
+            val dest=File(base,pack.title)
+            require(!dest.exists()) { "此版本已安装" }
+            check(stage.renameTo(dest)) { "安装失败" }
+        } finally { stage.deleteRecursively();zip.delete() }
+    }
+
+    // Strict JSON with bounded nesting and unique object keys.
+    private fun parse(file:File):JSONObject {
+        require(file.length() in 1L..32768L) { "缺少 pack.json 或清单过大" }
+        return JsonReader(file.reader()).use { r ->
+            fun value(depth:Int):Any {
+                require(depth<=8)
+                return when(r.peek()){
+                    JsonToken.BEGIN_OBJECT -> JSONObject().apply {
+                        r.beginObject()
+                        while(r.hasNext()){
+                            val key=r.nextName()
+                            require(!has(key))
+                            put(key,value(depth+1))
+                        }
+                        r.endObject()
+                    }
+                    JsonToken.BEGIN_ARRAY -> JSONArray().apply {
+                        r.beginArray()
+                        while(r.hasNext()) put(value(depth+1))
+                        r.endArray()
+                    }
+                    JsonToken.STRING -> r.nextString()
+                    JsonToken.NUMBER -> r.nextString().let { it.toIntOrNull() ?: it.toDouble().also { n->require(n.isFinite()) } }
+                    else -> error("清单值类型错误")
+                }
+            }
+            val obj=value(0) as JSONObject
+            require(r.peek()==JsonToken.END_DOCUMENT)
+            obj
+        }
+    }
+    private fun JSONObject.only(vararg names:String){
+        require(keys().asSequence().all { it in names }) { "未知资源包字段" }
+    }
+    private fun JSONObject.str(name:String,default:String="")=if(has(name)) get(name) as String else default
+    private fun JSONObject.size(name:String,default:Float)=if(has(name)) (get(name) as Number).toFloat() else default
+    private fun color(s:String)=Color.parseColor(s.also { require(it.matches(Regex("#[0-9a-fA-F]{6}"))) })
+    private fun action(s:String):String {
+        require(s in setOf("⌫","⇧","↵"," ","123","符号","language","分词","锁定","，","。","Spacer") ||
+            s.matches(Regex("[a-z0-9.,!?@_+-]|letters:(abc|def|ghi|jkl|mno|pqrs|tuv|wxyz)"))) { "不支持的按键动作" }
+        return s
+    }
+    private fun layout(o:JSONObject):KeyPage {
+        o.only("preset","rows")
+        if(o.has("preset")){
+            require(!o.has("rows"))
+            return when(o.str("preset")){
+                "nine"->CustomLayout.nine.letters
+                "qwerty"->CustomLayout.default.letters
+                else->error("未知布局")
+            }
+        }
+        val rows=o.getJSONArray("rows")
+        require(rows.length() in 1..7)
+        val page=KeyPage(List(rows.length()){ i ->
+            val row=rows.getJSONObject(i)
+            row.only("keys","weight","inset")
+            val keys=row.getJSONArray("keys")
+            require(keys.length() in 1..14)
+            KeyRow(List(keys.length()){ j ->
+                val raw=keys.get(j)
+                val k=if(raw is String) JSONObject().put("tap",raw) else raw as JSONObject
+                k.only("tap","up","down","hold","width","before")
+                val tap=action(k.str("tap"))
+                fun gesture(name:String)=if(k.has(name)) action(k.str(name)) else ""
+                Key(tap,gesture("up"),gesture("down"),k.size("width",1f),tap.substringAfter("letters:",""),
+                    hold=gesture("hold"),before=k.size("before",0f))
+            },row.size("inset",0f),row.size("weight",1f))
+        })
+        require(page.rows.flatMap { it.keys }.map { it.main }.containsAll(listOf("⌫"," ","↵","123"))) { "缺少退格、空格、回车或数字切换" }
+        return page
+    }
+    fun read(dir:File,verify:Boolean=false):ResourcePack {
+        val m=parse(File(dir,"pack.json"))
+        m.only("api","id","version","layout","keys","background")
+        require(m.get("api")==1) { "仅支持资源包 API 1" }
+        val title=m.str("id")+"-"+(m.get("version") as Int)
+        require(slot.matches(title) && m.str("id").matches(Regex("[a-z][a-z0-9_-]{0,39}")) && (m.get("version") as Int)>0)
+        val used=mutableSetOf("pack.json")
+        fun asset(name:String,vararg ext:String):File {
+            require(path.matches(name) && name.substringAfterLast('.') in ext && used.add(name)) { "资源引用错误" }
+            return File(dir,name).also { require(it.isFile) { "资源缺失" } }
+        }
+        val page=if(m.has("layout")) layout(m.getJSONObject("layout")) else null
+        val caps=if(m.has("keys")) m.getJSONObject("keys").let { k ->
+            k.only("face","pressed","ink","radius","marks")
+            val marks=if(k.has("marks")) k.getJSONObject("marks") else JSONObject()
+            PackCaps(color(k.str("face")),color(k.str("pressed")),color(k.str("ink")),
+                (k.get("radius") as Int).also { require(it in 0..24) },
+                marks.keys().asSequence().associate { action(it) to marks.str(it).also { mark ->
+                    require(mark.matches(Regex("[★☆♥◆●▲✦☀☁♫✓✿]")))
+                } })
+        } else null
+        val wall=if(m.has("background")) m.getJSONObject("background").let { b ->
+            val type=b.str("type")
+            when(type){
+                "solid"->{
+                    b.only("type","id")
+                    PackWall(type,b.str("id").also { require(it in SolidMesh.choices) })
+                }
+                "image","video"->{
+                    b.only("type","src")
+                    val f=if(type=="video") asset(b.str("src"),"mp4") else asset(b.str("src"),"jpg","png")
+                    if(verify) validateMedia(f)
+                    PackWall(type,media=f)
+                }
+                "canvas"->{
+                    b.only("type","html","css","js","src")
+                    val html=asset(b.str("html"),"html").readText().trim()
+                    require(html=="""<canvas id="fx"></canvas>""") { "仅支持 fx 画布" }
+                    val css=asset(b.str("css"),"css").readText().trim()
+                    val palette=Regex(""":root\{--base:(#[a-fA-F0-9]{6});--accent:(#[a-fA-F0-9]{6});}""").matchEntire(css)
+                        ?: error("画布配色不兼容")
+                    val rule=Regex("""fx\.on\("(press|release|show|resize|theme|compose|idle)","(pulse|ring|spark)"\);""")
+                    val effects=mutableMapOf<String,String>()
+                    for(line in asset(b.str("js"),"js").readLines()){
+                        val match=rule.matchEntire(line.trim()) ?: error("仅支持 fx.on 视觉事件")
+                        require(effects.put(match.groupValues[1],match.groupValues[2])==null)
+                    }
+                    val image=if(b.has("src")) asset(b.str("src"),"jpg","png") else null
+                    if(verify && image!=null)validateMedia(image)
+                    PackWall(type,media=image,base=color(palette.groupValues[1]),accent=color(palette.groupValues[2]),effects=effects)
+                }
+                else->error("未知背景类型")
+            }
+        } else null
+        require(used==dir.list()?.toSet()) { "包内有未引用的文件" }
+        return ResourcePack(dir,title,page,caps,wall).also { require(it.parts.isNotEmpty()) }
+    }
+    private fun validateMedia(f:File){
+        if(f.extension=="mp4"){
+            val mm=MediaMetadataRetriever()
+            try {
+                f.inputStream().use { input ->
+                    val header=ByteArray(12)
+                    require(input.read(header)==12 && String(header,4,4,Charsets.US_ASCII)=="ftyp")
+                    mm.setDataSource(input.fd,0L,f.length())
+                }
+                require(mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)=="video/mp4")
+                require(mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() in 1L..120000L)
+                for(key in listOf(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT))
+                    require(mm.extractMetadata(key)!!.toInt() in 1..1920)
+            } finally { mm.release() }
+        } else {
+            val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+            BitmapFactory.decodeFile(f.path,opts)
+            require(opts.outMimeType==(if(f.extension=="png") "image/png" else "image/jpeg") &&
+                opts.outWidth in 1..4096 && opts.outHeight in 1..4096 && opts.outWidth*opts.outHeight<=6000000)
+            requireNotNull(BitmapFactory.decodeFile(f.path,BitmapFactory.Options().apply { inSampleSize=4 })).recycle()
+        }
+    }
+}

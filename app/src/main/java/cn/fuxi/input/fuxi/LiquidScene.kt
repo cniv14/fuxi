@@ -20,7 +20,24 @@ internal class LiquidScene(c:Context):FrameLayout(c){
     private var video:TextureView?=null
     private var loading:Job?=null
     init { addView(media,LayoutParams(-1,-1));addView(art,LayoutParams(-1,-1)) }
+    private var canvasFx:PackCanvas?=null
+    private var prepared=false
+    private var composing=false
+    fun composition(active:Boolean){
+        if(active!=composing)canvasFx?.event("compose")
+        composing=active
+    }
+    override fun onWindowVisibilityChanged(visibility:Int){
+        super.onWindowVisibilityChanged(visibility)
+        if(prepared) player?.let { mp ->
+            runCatching { if(visibility==VISIBLE)mp.start() else if(mp.isPlaying)mp.pause() }
+        }
+    }
     fun end(){
+        prepared=false
+        composing=false
+        canvasFx?.let { removeView(it) }
+        canvasFx=null
         liveView?.let{it.stop();removeView(it)};liveView=null
         loading?.cancel();loading=null
         (background as? LiveWallpaper)?.stop()
@@ -33,6 +50,10 @@ internal class LiquidScene(c:Context):FrameLayout(c){
     }
     override fun onDetachedFromWindow(){end();super.onDetachedFromWindow()}
     fun touch(e:MotionEvent){
+        when(e.actionMasked){
+            MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->canvasFx?.event("press",e.x,e.y)
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_UP,MotionEvent.ACTION_CANCEL->canvasFx?.event("release",e.x,e.y)
+        }
         (background as? LiveWallpaper)?.touch(e)
         if(art.mode==1 && (e.actionMasked==0||e.actionMasked==2||e.actionMasked==5))
             art.splash(e.x,e.y)
@@ -40,28 +61,36 @@ internal class LiquidScene(c:Context):FrameLayout(c){
     private fun playbackFailed(){
         Toast.makeText(context,"壁纸播放失败，请改用 H.264 MP4 或 WebP",Toast.LENGTH_SHORT).show()
     }
-    fun begin(p:FuxiPrefs,layout:CustomLayout,scope:CoroutineScope){
+    fun begin(p:FuxiPrefs,layout:CustomLayout,scope:CoroutineScope,pack:PackWall?=null){
         end()
         val skin=KeyboardSkin(p)
         background=skin.backdrop()
-        val mode=SkinPack.mode(p)
+        val mode=when(pack?.type){
+            "solid"->2
+            "canvas","image","video"->4
+            else->SkinPack.mode(p)
+        }
+        if(pack?.type=="canvas"){
+            setBackgroundColor(pack.base)
+            canvasFx=PackCanvas(context,pack).also { addView(it,LayoutParams(-1,-1)) }
+        }
         val live=when(mode){
-            2->p.string("solid_id","cube4").takeIf { it in SolidMesh.choices } ?: "cube4"
+            2->pack?.solid ?: p.string("solid_id","cube4").takeIf { it in SolidMesh.choices } ?: "cube4"
             0,1->layout.wallpaper
             else->""
         }
         LiveWallpaper.create(this,skin,live)?.let { background=it }
         media.scaleType=if(p.flag("wall_fit",false)) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
         art.shade=p.number("wall_shade",26).coerceIn(0,80)*255/100
-        val file=if(mode==4)SkinPack.asset(context,p,"wall_file") else if(mode==2)null else layout.picture(context.filesDir)
+        val file=if(pack!=null)pack.media else if(mode==4)SkinPack.asset(context,p,"wall_file") else if(mode==2)null else layout.picture(context.filesDir)
         art.configure(mode,p,skin)
         if(file==null)return
         val liveId=p.string("wall_live")
-        if(mode==4 && liveId.isNotEmpty() && p.flag("run_live",true) &&
+        if(pack==null && mode==4 && liveId.isNotEmpty() && p.flag("run_live",true) &&
             FuxiPlugin.WALL.active(context,p)){
             liveView=PluginSurface(context,liveId).also { addView(it,1,LayoutParams(-1,-1)) }
         }
-        if(mode==4&&p.flag("wall_video",false)){
+        if(pack?.type=="video" || pack==null && mode==4&&p.flag("wall_video",false)){
             val v=TextureView(context)
             video=v
             v.surfaceTextureListener=object:TextureView.SurfaceTextureListener{
@@ -77,21 +106,23 @@ internal class LiquidScene(c:Context):FrameLayout(c){
                             if(player===it){
                                 val ratio=(it.videoWidth.coerceAtLeast(1).toFloat()/it.videoHeight.coerceAtLeast(1))*h/w
                                 v.setTransform(Matrix().apply{if(p.flag("wall_fit",false)) setScale(min(1f,ratio),min(1f,1f/ratio),w/2f,h/2f) else setScale(max(1f,ratio),max(1f,1f/ratio),w/2f,h/2f)})
-                                it.start()
+                                prepared=true
+                                if(windowVisibility==VISIBLE)it.start()
                             }
                         }
                         mp.setOnErrorListener { _,_,_-> if(video===v)playbackFailed();true }
-                        mp.setDataSource(file.path);mp.prepareAsync()
+                        file.inputStream().use { mp.setDataSource(it.fd,0L,file.length()) };mp.prepareAsync()
                     }catch(_:Exception){mp.release();player=null;playbackFailed()}
                 }
                 override fun onSurfaceTextureSizeChanged(s:SurfaceTexture,w:Int,h:Int){}
                 override fun onSurfaceTextureUpdated(s:SurfaceTexture){}
-                override fun onSurfaceTextureDestroyed(s:SurfaceTexture):Boolean{if(video===v){player?.release();player=null};return true}
+                override fun onSurfaceTextureDestroyed(s:SurfaceTexture):Boolean{if(video===v){prepared=false;player?.release();player=null};return true}
             }
             addView(v,0,LayoutParams(-1,-1))
         }else loading=scope.launch {
             val drawable=withContext(Dispatchers.IO){runCatching {
-                if(Build.VERSION.SDK_INT>=28&&mode==4) ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)){decoder,info,_->
+                if(pack!=null) android.graphics.drawable.BitmapDrawable(resources,requireNotNull(BitmapFactory.decodeFile(file.path,BitmapFactory.Options().apply { inSampleSize=2 })))
+                else if(Build.VERSION.SDK_INT>=28&&mode==4) ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)){decoder,info,_->
                     val dim=max(info.size.width,info.size.height)
                     if(dim>1440)decoder.setTargetSampleSize((dim+1439)/1440)
                 } else if(mode==4) android.graphics.drawable.BitmapDrawable(resources,BitmapFactory.decodeFile(file.path))

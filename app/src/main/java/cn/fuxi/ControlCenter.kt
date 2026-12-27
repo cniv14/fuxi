@@ -507,6 +507,7 @@ class ControlCenter : ComponentActivity() {
         })
     }
     private fun process(kind:String,uri:Uri)=work(when(kind) {
+        "pack_in" -> "正在校验资源包…"
         "skin_in","wall_in","wall_folder","wall_pano" -> "正在校验动态资源…"
         "config_in" -> "正在校验并恢复配置…"
         "import" -> "正在识别 ZIP 中的方案…"
@@ -516,6 +517,7 @@ class ControlCenter : ComponentActivity() {
         else -> "正在导出…"
     },kind!="import") {
         when(kind) {
+            "pack_in" -> ResourcePacks.install(this,uri)
             "skin_out" -> SkinPack.export(this,uri)
             "skin_in","wall_in","wall_folder","wall_pano" -> SkinPack.load(this,uri,kind)
             "config_in","config_out" -> ExternalData(this).config(uri,kind=="config_out")
@@ -926,6 +928,70 @@ class ControlCenter : ComponentActivity() {
         }
     }
 
+    private fun resourceCards(){
+        card("组合资源包 · API 1"){
+            note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局只替换完整模式字母页，背景仅用于完整模式普通输入框。键帽两种模式通用。")
+            note("画布只接受 fx.on 声明，不执行任意网页脚本。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
+            button("导入资源包 ZIP"){ pick("pack_in") }
+        }
+        for(dir in ResourcePacks.installed(this)){
+            val pack=runCatching { ResourcePacks.read(dir) }.getOrNull()
+            card(dir.name){
+                if(pack==null)note("资源损坏或版本不兼容，建议删除后重新导入")
+                else {
+                    line {
+                        for(part in pack.parts){
+                            val on=ResourcePacks.selected(this@ControlCenter,part)==dir.name
+                            button(if(on) "✓ $part" else part,on){
+                                ResourcePacks.choose(this@ControlCenter,part,if(on)null else pack)
+                                show()
+                            }
+                        }
+                    }
+                    button("预览此包 · 点击试触"){ previewResource(pack) }
+                }
+                button("删除此版本",red=true){
+                    confirm("删除 ${dir.name} 并停用其已选组件？"){
+                        work("正在移除资源包…"){ ResourcePacks.remove(this,dir) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun previewResource(pack:ResourcePack){
+        val scene=LiquidScene(this)
+        val page=pack.page ?: CustomLayout.default.letters
+        val painter=KeyPainter(this,false,pack.caps)
+        val sample=object:View(this@ControlCenter){
+            override fun onDraw(canvas:Canvas){
+                for(slot in page.slots(width,height)){
+                    val key=page.rows[slot.pos.row].keys[slot.pos.column]
+                    canvas.save()
+                    canvas.translate(slot.left.toFloat(),slot.top.toFloat())
+                    painter.drawKey(canvas,key,key.caption.ifEmpty { Bindings.face(key.main,emptyMap()) },
+                        key.up,key.down,slot.right-slot.left,slot.bottom-slot.top,isPressed)
+                    canvas.restore()
+                }
+            }
+            override fun onTouchEvent(e:android.view.MotionEvent):Boolean {
+                scene.touch(e)
+                isPressed=e.actionMasked==android.view.MotionEvent.ACTION_DOWN ||
+                    e.actionMasked==android.view.MotionEvent.ACTION_MOVE
+                invalidate()
+                if(e.actionMasked==android.view.MotionEvent.ACTION_UP)performClick()
+                return true
+            }
+        }
+        val frame=FrameLayout(this)
+        frame.addView(scene,FrameLayout.LayoutParams(-1,dp(230)))
+        frame.addView(sample,FrameLayout.LayoutParams(-1,dp(230)))
+        if(pack.wall!=null)scene.begin(p,CustomLayout.default,lifecycleScope,pack.wall)
+        else scene.setBackgroundColor(painter.skin.base)
+        AlertDialog.Builder(this).setTitle(pack.title).setView(frame).setPositiveButton("关闭",null)
+            .setOnDismissListener { scene.end() }.show()
+    }
+
     private fun dynamicSkin(){
         if(skinTab==1)card("分区玻璃"){
             toggle("键帽","liquid",false,true)
@@ -1018,6 +1084,7 @@ class ControlCenter : ComponentActivity() {
                 button("恢复配色"){p.store.edit().remove("wheel_bg").remove("wheel_fg").remove("wheel_highlight").apply();show()}
             }
         }
+        if(skinTab==4)resourceCards()
         if(skinTab==4)card("皮肤包"){
             note("包含日夜配色、当前布局与自定义按键、图标、轮盘设置和已导入的壁纸。分享前请确认资源许可和按键内容。")
             line {

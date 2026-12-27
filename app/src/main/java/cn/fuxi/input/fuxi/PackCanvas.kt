@@ -1,0 +1,62 @@
+package cn.fuxi.input.fuxi
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.os.SystemClock
+import android.view.View
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** One native animation at a time. No page, script runtime, callbacks or event history. */
+internal class PackCanvas(context:Context,private val wall:PackWall):View(context) {
+    private val brush=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color=wall.accent
+        strokeWidth=2*resources.displayMetrics.density
+    }
+    private var effect=""
+    private var start=0L
+    private var x=0f
+    private var y=0f
+    private var first=true
+
+    fun event(name:String,px:Float=width*.5f,py:Float=height*.5f){
+        effect=wall.effects[name] ?: return
+        x=px
+        y=py
+        start=SystemClock.uptimeMillis()
+        invalidate()
+    }
+    override fun onConfigurationChanged(config:Configuration){
+        super.onConfigurationChanged(config)
+        event("theme")
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+        event("resize")
+        if(first){first=false;event("show")}
+    }
+    override fun onWindowVisibilityChanged(visibility:Int){
+        super.onWindowVisibilityChanged(visibility)
+        if(visibility==VISIBLE && width>0)event("show")
+        else { effect="";start=0L }
+        invalidate()
+    }
+    override fun onDraw(canvas:Canvas){
+        if(!isShown || windowVisibility!=VISIBLE)return
+        val t=((SystemClock.uptimeMillis()-start)/650f).coerceIn(0f,1f)
+        if(effect.isEmpty() || t>=1f){
+            if("idle" !in wall.effects)return
+            event("idle")
+            return
+        }
+        val r=(.04f+.55f*t)*minOf(width,height)
+        brush.alpha=((1-t)*if(effect=="pulse") 120 else 225).toInt()
+        brush.style=if(effect=="ring") Paint.Style.STROKE else Paint.Style.FILL
+        if(effect=="spark")repeat(8){ i ->
+            val a=i*Math.PI/4
+            canvas.drawCircle(x+r*cos(a).toFloat(),y+r*sin(a).toFloat(),brush.strokeWidth*2,brush)
+        } else canvas.drawCircle(x,y,r,brush)
+        postInvalidateDelayed(34L)
+    }
+}
