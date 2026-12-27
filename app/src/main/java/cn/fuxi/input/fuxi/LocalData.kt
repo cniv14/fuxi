@@ -41,20 +41,31 @@ internal fun clipUpdate(top:String?,ours:Boolean,current:String?,stale:Boolean):
 
 internal data class ClipEntry(val text:String,val pinned:Boolean,val device:String="",val at:Long=0)
 internal data class ClipOrigin(val device:String,val at:Long)
+// Keep the existing UTF-16 budget without leaving an unpaired high surrogate.
+internal fun String.clipPrefix(limit:Int):String {
+    if(length<=limit) return this
+    return substring(0,if(limit>0 && this[limit-1].isHighSurrogate() && this[limit].isLowSurrogate()) limit-1 else limit)
+}
+
 internal object ClipKinds {
+    private val digits=Regex("[0-9]{4,8}")
+    private val phone=Regex("""\+?[\d ()-]{5,30}""")
     val names=listOf("全部","验证码","链接","邮箱","号码","其他")
     private val otp=Regex("""(?i)(?:验证码|校验码|动态码|动态口令|认证码|安全码|verification code|passcode|\botp\b|\bcode\b)[^\d\n]{0,18}(\d{4,8})(?!\d)""")
     private val reverse=Regex("""(?i)(?<!\d)(\d{4,8})[^\d\n]{0,20}(?:验证码|校验码|verification code|passcode|\botp\b|\bcode\b)""")
     fun code(value:String):String? {
-        val s=value.take(512).trim()
-        return s.takeIf { it.matches(Regex("[0-9]{4,8}")) }
+        // A longer number crossing the scan boundary must not become a short OTP.
+        val prefix=value.take(512)
+        val s=if(value.getOrNull(512)?.isDigit()==true && prefix.last().isDigit())
+            prefix.dropLastWhile { it.isDigit() }.trim() else prefix.trim()
+        return s.takeIf { value.length<=512 && it.matches(digits) }
             ?: (otp.find(s) ?: reverse.find(s))?.groupValues?.get(1)
     }
     fun kind(text:String)=when {
         code(text)!=null -> 1
         text.contains("https://",true)||text.contains("http://",true)||text.startsWith("www.",true) -> 2
         '@' in text && '.' in text -> 3
-        text.length<=32 && text.trim().matches(Regex("""\+?[\d ()-]{5,30}""")) -> 4
+        text.length<=32 && text.trim().matches(phone) -> 4
         else -> 5
     }
 }

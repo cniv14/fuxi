@@ -57,7 +57,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     fun type(value:String) {
         query=if(value=="⌫") {
             if(query.isEmpty()) "" else query.substring(0,query.offsetByCodePoints(query.length,-1))
-        } else (query+value).take(80)
+        } else (query+value).clipPrefix(80)
         batch=0; resetScroll=true
         generation++
         removeCallbacks(lookup)
@@ -150,7 +150,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 orientation=VERTICAL
                 gravity=Gravity.CENTER_VERTICAL
             }
-            lines.addView(label(prefix+value.take(180),font,if(selected || item.pinned) accent else ink).apply {
+            lines.addView(label(prefix+value.clipPrefix(180),font,if(selected || item.pinned) accent else ink).apply {
                 maxLines=if(compact) 1 else 2
             })
             if(item.at>0 && prefs.flag("clip_metadata")) {

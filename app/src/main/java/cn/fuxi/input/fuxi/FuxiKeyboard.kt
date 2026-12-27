@@ -1870,8 +1870,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             icon(R.drawable.ic_quick_insert,"粘贴新消息") { insert(tip.text) }
             val time=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date(tip.at))
             if(code!=null) tool(textButton(code,19f) { insert(code) },2.4f,true)
-            val title=if(code==tip.text) "验证码" else tip.text.take(24).replace('\n',' ')
-            tool(textButton(title+"\n"+tip.device.take(14)+" · "+time,12f) { insert(tip.text) }.apply {
+            val title=if(code==tip.text) "验证码" else tip.text.clipPrefix(24).replace('\n',' ')
+            tool(textButton(title+"\n"+tip.device.clipPrefix(14)+" · "+time,12f) { insert(tip.text) }.apply {
                 maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
             },4f)
             icon(R.drawable.ic_fx_squares,"剪贴板") { RecentClip.consume(tip);action("Clipboard") }
