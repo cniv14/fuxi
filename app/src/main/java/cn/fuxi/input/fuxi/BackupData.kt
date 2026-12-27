@@ -174,13 +174,7 @@ internal class BackupData(private val app:Context) {
                         db.execSQL("UPDATE sample_sizes SET mib=? WHERE kind=?",arrayOf<Any>(mib,kind))
                     }
                 }
-                for(name in BackupArchive.folders) {
-                    val root=File(app.filesDir,name)
-                    if(root.exists()) check(root.renameTo(File(old,name)))
-                    moved.add(name)
-                    val restored=File(stage,name)
-                    if(restored.exists()) check(restored.renameTo(root))
-                }
+                BackupArchive.installFolders(app.filesDir,stage,old,moved)
                 apply(presets,layouts)
                 apply(prefs,next)
                 clips.setTransactionSuccessful()

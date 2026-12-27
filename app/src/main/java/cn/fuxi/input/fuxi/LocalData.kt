@@ -112,6 +112,27 @@ internal fun KeyPage.usageKind(page:KeyboardPage):String {
     return "key/${page.name}/"+bytes.take(12).joinToString("") { "%02x".format(it) }
 }
 
+internal data class HeatPage(val title:String,val keys:KeyPage,val page:KeyboardPage) {
+    val kind get()=keys.usageKind(page)
+}
+
+internal fun CustomLayout.heatPages():List<HeatPage> {
+    val first=when(letters) {
+        CustomLayout.default.letters -> "全键盘"
+        CustomLayout.nine.letters -> "九宫格"
+        else -> "自定义"
+    }
+    val other=if(letters==CustomLayout.nine.letters) CustomLayout.default.letters else CustomLayout.nine.letters
+    return listOf(
+        HeatPage(first,letters,KeyboardPage.Letters),
+        HeatPage(if(other==CustomLayout.nine.letters) "九宫格" else "全键盘",other,KeyboardPage.Letters),
+        HeatPage("数字",numbers,KeyboardPage.Numbers),
+        HeatPage("编辑",edit,KeyboardPage.Edit),
+        HeatPage("极简 26 键",CustomLayout.forInput("",true).letters,KeyboardPage.Letters),
+        HeatPage("极简九宫格",CustomLayout.forInput("",true,true).letters,KeyboardPage.Letters)
+    )
+}
+
 internal fun Position.slotId()="$row/$column"
 
 /** Opaque sRGB colors shared by the keyboard and its legend. */

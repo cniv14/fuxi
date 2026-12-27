@@ -1,7 +1,7 @@
 name: Glass ARM64 build
 on:
   push:
-    branches: [dev/glass-backup]
+    branches: [dev/glass-backup, dev/glass-34-3-stats-backup]
 permissions:
   contents: read
 jobs:

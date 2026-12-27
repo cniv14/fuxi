@@ -51,7 +51,7 @@ class ControlCenter : ComponentActivity() {
     private var search=""
     private var custom=false
     private val timeline=Timeline()
-    private var heatTab=0
+    private var heatTab:Int?=null
     private val microphone=registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         toast(if(granted) "麦克风已授权" else "未授权，请在系统应用权限中允许使用麦克风")
         show()
@@ -2332,23 +2332,17 @@ class ControlCenter : ComponentActivity() {
     }
     private fun keyStatistics(range:Timeline.Range) {
         val layout=CustomLayout.read(p.string("key_layout"))
-        val other=if(layout.letters==CustomLayout.nine.letters) CustomLayout.default.letters else CustomLayout.nine.letters
-        val pages=listOf(layout.letters,other,layout.numbers,layout.edit)
-        val tab=listOf(KeyboardPage.Letters,KeyboardPage.Letters,KeyboardPage.Numbers,KeyboardPage.Edit)[heatTab]
-        val current=pages[heatTab]
-        val kind=current.usageKind(tab)
+        val pages=layout.heatPages()
+        val selectedTab=heatTab ?: if(p.flag("minimal_keyboard",false)) {
+            val active=CustomLayout.forInput("",true,p.flag("minimal_nine",false)).letters
+            pages.indexOfLast { it.keys==active }
+        } else 0
+        val current=pages[selectedTab].keys
+        val kind=pages[selectedTab].kind
         val titles=files.modes().associate { it.key to it.label }
         card("按键热力图") {
-            line {
-                val first=when(layout.letters) {
-                    CustomLayout.default.letters -> "全键盘"
-                    CustomLayout.nine.letters -> "九宫格"
-                    else -> "自定义"
-                }
-                val second=if(other==CustomLayout.nine.letters) "九宫格" else "全键盘"
-                listOf(first,second,"数字","编辑").forEachIndexed { i,name ->
-                    button(name,i==heatTab) { heatTab=i; show() }
-                }
+            for(group in pages.indices.chunked(4)) line {
+                for(i in group) button(pages[i].title,i==selectedTab) { heatTab=i; show() }
             }
             query(this,{ db.rows("SELECT label,sum(n) FROM ranks WHERE day>=? AND day<? AND kind=? GROUP BY label",
                 range.start,range.end,kind) }) { rows ->

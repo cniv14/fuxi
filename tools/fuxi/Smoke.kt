@@ -125,6 +125,41 @@ fun main(args: Array<String>) = runBlocking {
         File(source,media).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
         File(source,"sync_local").writeText("never export")
         File(source,"config.json").writeText("{}")
+        val predictor="predictors/custom.bin"
+        // Smallest valid FXT1 vocabulary, ten positions and two zero-weight attention blocks.
+        val vocab="伏羲输入法测"
+        val d=64
+        val block=8*d*d+11*d
+        val floats=(vocab.length+10)*d+2*block+(d+1)*vocab.length
+        val fxt1=java.nio.ByteBuffer.allocate(8+2*vocab.length+4*floats)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                put("FXT1".toByteArray());putInt(vocab.length)
+                vocab.forEach { putChar(it) }
+            }.array()
+        val fxt2=File("app/src/main/res/raw/fuxi_next.bin").readBytes()
+        fun install(stage:File,target:File):List<String> {
+            val old=File(stage,"old").apply { check(mkdir()) }
+            val moved=mutableListOf<String>()
+            BackupArchive.installFolders(target,stage,old,moved)
+            return moved
+        }
+        // Legacy archives contain no predictor entries, even when the destination has a model.
+        for(isConfig in listOf(false,true)) {
+            val legacy=File(tree,"legacy-$isConfig.zip")
+            val records=File(tree,"records-$isConfig").apply { mkdir() }
+            for(name in listOf("settings","presets","profile",if(isConfig)"config.json" else "clipboard"))
+                File(records,name).writeText(sample)
+            BackupArchive.pack(source,records,legacy,isConfig)
+            val stage=File(tree,"legacy-stage-$isConfig").apply { mkdir() }
+            BackupArchive.unpack(legacy,stage,isConfig)
+            val target=File(tree,"existing-$isConfig")
+            val local=File(target,predictor).apply { parentFile!!.mkdirs(); writeBytes(fxt1) }
+            check("predictors" !in install(stage,target))
+            check(local.readBytes().contentEquals(fxt1))
+            check(File(target,media).readBytes().contentEquals(bytes))
+        }
+        File(source,predictor).apply { parentFile!!.mkdirs(); writeBytes(fxt1) }
+        File(source,"predictors/second.bin").writeBytes(fxt2)
         val config=File(tree,"config.zip")
         val dest=File(tree,"config").apply { mkdir() }
         BackupArchive.pack(source,source,config,true)
@@ -150,6 +185,16 @@ fun main(args: Array<String>) = runBlocking {
         check(File(restore,"profile").readText()==sample && !File(restore,"sync_local").exists())
         check(File(restore,"models/test").readBytes().contentEquals(modelBytes))
         check(File(restore,"rime/test/source/test.schema.yaml").readText()=="schema: test")
+        for(stage in listOf(dest,restore)){
+            val clean=File(tree,"clean-"+stage.name).apply { check(mkdir()) }
+            check("predictors" in install(stage,clean))
+            for((path,expected) in listOf(predictor to fxt1,"predictors/second.bin" to fxt2)) {
+                val actual=File(clean,path).readBytes()
+                check(actual.contentEquals(expected))
+                NextTransformer(actual)
+            }
+        }
+        println("Predictor files restored from config and encrypted backup, legacy restores preserve local files OK")
         println("Portable archive, multi-block restore, wrong password, truncation, integrity and exclusions OK")
     }
     val packet=("00".repeat(12)+"cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
@@ -249,6 +294,18 @@ fun main(args: Array<String>) = runBlocking {
         check(simple.letters.rows.first().keys.joinToString("") { it.hold }=="1234567890")
         check(simple.toolbar.containsAll(listOf("tools","Layouts","hide")))
         check(CustomLayout.forInput(encoded,false,true)==saved)
+        for(full in listOf(CustomLayout.default,saved,CustomLayout.starter())) {
+            val views=full.heatPages()
+            check(views.take(4).map { it.keys }==listOf(full.letters,
+                if(full.letters==CustomLayout.nine.letters) CustomLayout.default.letters else CustomLayout.nine.letters,
+                full.numbers,full.edit))
+            val light=views.takeLast(2)
+            check(light.map { it.title }==listOf("极简 26 键","极简九宫格"))
+            check(light.map { it.keys }==listOf(simple.letters,nineKey.letters))
+            check(light.map { it.kind }==listOf(simple,nineKey).map { it.letters.usageKind(KeyboardPage.Letters) })
+            check(views.map { it.kind }.distinct().size==6)
+        }
+        println("Minimal keyboard heatmaps match recorded layout IDs and preserve existing pages OK")
         for(page in listOf(simple.letters,simple.numbers,nineKey.letters)) {
             check(page.rows.flatMap { it.keys }.all { !it.hasWheel && it.up==it.hold && it.down.isEmpty() })
             check(page.slots(320,200).all { it.left>=0 && it.right<=320 && it.right-it.left>=32 })

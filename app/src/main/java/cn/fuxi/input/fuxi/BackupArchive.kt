@@ -12,7 +12,7 @@ internal object BackupArchive {
     private const val BLOCK=256*1024
     private const val LIMIT=2L*1024*1024*1024
     private val magic="FUXIBK01".toByteArray()
-    val folders=listOf("rime","native_rime","builtin_2","models","key_icons","backgrounds","skin_media")
+    private val folders=listOf("rime","native_rime","builtin_2","models","key_icons","backgrounds","skin_media","predictors")
     val records=listOf("settings","presets","profile","clipboard")
     fun salt()=ByteArray(16).also { SecureRandom().nextBytes(it) }
     fun key(password:String,salt:ByteArray):ByteArray {
@@ -71,6 +71,19 @@ internal object BackupArchive {
             require(input.read()==-1)
         }
         return salt to key
+    }
+
+    /** The caller rolls back moved folders if the surrounding database transaction fails. */
+    fun installFolders(files:File,stage:File,old:File,moved:MutableList<String>) {
+        for(name in folders) {
+            val restored=File(stage,name)
+            // Earlier archives never included predictors. Absence must not erase local models.
+            if(name=="predictors" && !restored.isDirectory) continue
+            val root=File(files,name)
+            if(root.exists()) check(root.renameTo(File(old,name)))
+            moved.add(name)
+            if(restored.exists()) check(restored.renameTo(root))
+        }
     }
 
     private fun recordsFor(config:Boolean)=if(config) listOf("settings","presets","profile","config.json") else records
