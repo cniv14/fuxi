@@ -35,3 +35,18 @@ internal object SyncDelta {
         return if(changed.isEmpty()) "" else base(merged)+"\n"+changed
     }
 }
+
+// A separate monitor keeps lifecycle callbacks off the database and SAF lock.
+internal class FolderSyncGate {
+    private var running=false
+    private var lastPath=""
+    private var lastStart=0L
+    @Synchronized fun claim(path:String,now:Long):Boolean {
+        if(running || path.isEmpty() || (path==lastPath && now-lastStart in 0L until 60000L)) return false
+        running=true
+        lastPath=path
+        lastStart=now
+        return true
+    }
+    @Synchronized fun finish() { running=false }
+}

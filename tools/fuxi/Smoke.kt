@@ -927,6 +927,13 @@ fun main(args: Array<String>) = runBlocking {
     fun ranked(n:Int,m:Int)=personalize("ni",baseNi,listOf(Learned(otherNi,n,false),
         Learned(example[2],m,false)),emptyList()).sentence.single()
     check(ranked(1,0)==example[2] && ranked(2,2)==example[2] && ranked(3,2)==otherNi)
+    val folderGate=FolderSyncGate()
+    check(!folderGate.claim("",0) && folderGate.claim("one",0))
+    check(!folderGate.claim("two",10))
+    folderGate.finish()
+    check(!folderGate.claim("one",59999) && folderGate.claim("one",60000))
+    folderGate.finish()
+    check(folderGate.claim("two",60001))
     val oldSync="h\ns\tc\tw\t1\n"
     val newSync="out\ns\tc\tw\t2\n"
     check(SyncDelta.patch(oldSync,"1\n",oldSync)=="")

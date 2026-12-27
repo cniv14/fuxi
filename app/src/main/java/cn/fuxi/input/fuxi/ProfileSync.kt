@@ -16,7 +16,7 @@ internal object ProfileSync {
     private const val MAX=32*1024*1024
     private const val FLAGS=Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     private val worker=CoroutineScope(SupervisorJob()+Dispatchers.IO.limitedParallelism(1))
-    private var last=0L
+    private val gate=FolderSyncGate()
     private val native by lazy { System.loadLibrary("fuxi") }
     private external fun merge(id:ByteArray,now:ByteArray,before:ByteArray,current:ByteArray,peer:ByteArray):ByteArray?
 
@@ -153,26 +153,32 @@ internal object ProfileSync {
                 }
             }
         }
-        val bytes=exchange(c,files[WINDOWS]?.let { read(c,it) })
+        val peer=files[WINDOWS]?.let { read(c,it) }
+        if(path!=p.string("sync_tree") || p.flag("private",false)) return
+        val bytes=exchange(c,peer)
         if(path!=p.string("sync_tree") || p.flag("private",false)) return
         val target=files[ANDROID] ?: DocumentsContract.createDocument(resolver,
             DocumentsContract.buildDocumentUriUsingTree(tree,dir),"application/octet-stream",ANDROID)!!
         if(files[ANDROID]==null || !bytes.contentEquals(read(c,target))) {
             resolver.openOutputStream(target,"wt")!!.use { it.write(bytes) }
         }
+        if(path!=p.string("sync_tree") || p.flag("private",false)) return
         p.set("sync_status","上次同步  "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
     }
 
     fun schedule(context:Context) {
         val c=context.applicationContext
         val p=FuxiPrefs(c)
-        if(p.string("sync_tree").isEmpty() || p.flag("private",false)) return
-        val now=android.os.SystemClock.elapsedRealtime()
-        if(last>0 && now-last<3000) return
-        last=now
+        val path=p.string("sync_tree")
+        if(p.flag("private",false) || !gate.claim(path,android.os.SystemClock.elapsedRealtime())) return
         worker.launch {
-            try { sync(c) }
-            catch(_:Exception) { p.set("sync_status","同步失败，请检查目录权限和文件后重试") }
+            try {
+                synchronized(ProfileSync) {
+                    if(path==p.string("sync_tree")) sync(c)
+                }
+            } catch(_:Exception) {
+                if(path==p.string("sync_tree")) p.set("sync_status","同步失败，请检查目录权限和文件后重试")
+            } finally { gate.finish() }
         }
     }
 }
