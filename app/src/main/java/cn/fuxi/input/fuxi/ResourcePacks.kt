@@ -15,7 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class PackCaps(val face:Int,val pressed:Int,val ink:Int,val radius:Int,
-                            val marks:Map<String,String>)
+                            val marks:Map<String,String>,val icons:Map<String,android.graphics.Bitmap>)
 internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
     val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,String> = emptyMap())
 internal data class ResourcePack(val dir:File,val title:String,val page:KeyPage?,
@@ -178,13 +178,28 @@ internal object ResourcePacks {
         }
         val page=if(m.has("layout")) layout(m.getJSONObject("layout")) else null
         val caps=if(m.has("keys")) m.getJSONObject("keys").let { k ->
-            k.only("face","pressed","ink","radius","marks")
+            k.only("face","pressed","ink","radius","marks","icons")
+            val icons=if(k.has("icons")) k.getJSONObject("icons") else JSONObject()
+            val decoded=mutableMapOf<String,android.graphics.Bitmap>()
+            val art=icons.keys().asSequence().associate { key ->
+                val name=icons.str(key)
+                action(key) to decoded.getOrPut(name){
+                    val png=asset(name,"png")
+                    require(png.length()<=65536) { "图标不能超过 64 KiB" }
+                    val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                    BitmapFactory.decodeFile(png.path,opts)
+                    require(opts.outMimeType=="image/png" && opts.outWidth in 1..128 && opts.outHeight in 1..128) {
+                        "键帽图标需为 128×128 以内 PNG"
+                    }
+                    requireNotNull(BitmapFactory.decodeFile(png.path))
+                }
+            }
             val marks=if(k.has("marks")) k.getJSONObject("marks") else JSONObject()
             PackCaps(color(k.str("face")),color(k.str("pressed")),color(k.str("ink")),
                 (k.get("radius") as Int).also { require(it in 0..24) },
                 marks.keys().asSequence().associate { action(it) to marks.str(it).also { mark ->
                     require(mark.matches(Regex("[★☆♥◆●▲✦☀☁♫✓✿]")))
-                } })
+                } },art)
         } else null
         val wall=if(m.has("background")) m.getJSONObject("background").let { b ->
             val type=b.str("type")

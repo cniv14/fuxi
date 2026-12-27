@@ -1,0 +1,11 @@
+{
+  "api": 1, "id": "aurora", "version": 1,
+  "layout": {"rows": [
+    {"keys": [{"tap":"q","up":"1","hold":"1"},"w","e","r","t","y","u","i","o","p"]},
+    {"inset":0.5,"keys":["a","s","d","f","g","h","j","k","l"]},
+    {"keys":[{"tap":"⇧","width":1.5},"z","x","c","v","b","n","m",{"tap":"⌫","width":1.5}]},
+    {"weight":1.15,"keys":["123","符号",{"tap":"，","down":","},{"tap":" ","width":3},"。","language","↵"]}
+  ]},
+  "keys":{"face":"#E1F4FC","pressed":"#8DD5EC","ink":"#102B44","radius":12,"marks":{" ":"✦","↵":"★"}},
+  "background":{"type":"canvas","html":"scene.html","css":"scene.css","js":"scene.js"}
+}

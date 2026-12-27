@@ -380,14 +380,23 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
             if(key.main==" ") 13f else if(title.length==1) 21f else 16f,ink)
     }
 
-    private val decoration=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val decoration=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val badge=android.graphics.RectF()
     fun drawKey(canvas:Canvas,key:Key,mainText:String,upText:String,downText:String,
                 width:Int,height:Int,isPressed:Boolean=false,shifted:Boolean=false,swipe:String="",
                 stickX:Float=0f,stickY:Float=0f,digitMenu:Boolean=false) {
         drawBase(canvas,key,mainText,upText,downText,width,height,isPressed,shifted,swipe,stickX,stickY,digitMenu)
         val style=caps ?: return
-        val mark=style.marks[key.main] ?: return
         if(key.main=="Spacer")return
+        style.icons[key.main]?.let { icon ->
+            val size=minOf(16*d,width*.24f,height*.24f)
+            val right=width-4*d
+            val bottom=height-5*d
+            badge.set(right-size,bottom-size,right,bottom)
+            decoration.color=Color.WHITE
+            canvas.drawBitmap(icon,null,badge,decoration)
+        }
+        val mark=style.marks[key.main] ?: return
         decoration.color=style.ink
         decoration.textSize=minOf(11*d,width*.2f,height*.2f)
         canvas.drawText(mark,4*d,height-6*d,decoration)

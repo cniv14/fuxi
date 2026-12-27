@@ -952,7 +952,7 @@ class ControlCenter : ComponentActivity() {
                 }
                 button("删除此版本",red=true){
                     confirm("删除 ${dir.name} 并停用其已选组件？"){
-                        work("正在移除资源包…"){ ResourcePacks.remove(this,dir) }
+                        work("正在移除资源包…"){ ResourcePacks.remove(this@ControlCenter,dir) }
                     }
                 }
             }

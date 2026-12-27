@@ -1,0 +1,94 @@
+"""Source/data contract checks. Requires jsonschema. No Android or on-disk archive."""
+import io
+import json
+import re
+import unittest
+import zipfile
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+ROOT = Path(__file__).resolve().parents[2]
+DOC = ROOT / "docs/packs"
+SRC = ROOT / "app/src/main/java/cn/fuxi/input/fuxi"
+KOTLIN = (SRC / "ResourcePacks.kt").read_text()
+SCHEMA = json.loads((DOC / "pack.schema.json").read_text())
+VALIDATOR = Draft202012Validator(SCHEMA)
+
+
+def literal(name):
+    raw = re.search(r'val ' + name + r'=Regex\("""(.*?)"""\)', KOTLIN)
+    if raw:
+        return re.compile(raw[1])
+    return re.compile(json.loads(re.search(r'val ' + name + r'=Regex\((".+?")\)', KOTLIN)[1]))
+
+
+def archive(entries):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in entries:
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+class PackContracts(unittest.TestCase):
+    def test_samples(self):
+        Draft202012Validator.check_schema(SCHEMA)
+        samples = sorted((DOC / "examples").glob("*/pack.json"))
+        self.assertGreaterEqual(len(samples), 4)
+        for manifest in samples:
+            with self.subTest(example=manifest.parent.name):
+                doc = json.loads(manifest.read_text())
+                VALIDATOR.validate(doc)
+                self.assertTrue(literal("slot").fullmatch(f"{doc['id']}-{doc['version']}"))
+                files = {p.name: p.read_bytes() for p in manifest.parent.iterdir()}
+                bg = doc.get("background", {})
+                refs = {bg[k] for k in ("src", "html", "css", "js") if k in bg}
+                refs.update(doc.get("keys", {}).get("icons", {}).values())
+                self.assertEqual(set(files), refs | {"pack.json"})
+                self.assertTrue(all(literal("path").fullmatch(n) for n in files))
+                with zipfile.ZipFile(io.BytesIO(archive(files.items()))) as z:
+                    self.assertIsNone(z.testzip())
+                if bg.get("type") == "canvas":
+                    self.assertEqual(files[bg["html"]].decode().strip(), '<canvas id="fx"></canvas>')
+                    self.assertTrue(literal("palette").fullmatch(files[bg["css"]].decode().strip()))
+                    events = [literal("rule").fullmatch(s)[1] for s in files[bg["js"]].decode().splitlines()]
+                    self.assertEqual(len(set(events)), len(events))
+                rows = doc.get("layout", {}).get("rows")
+                if rows:
+                    taps = {k if isinstance(k,str) else k["tap"] for row in rows for k in row["keys"]}
+                    self.assertTrue({"⌫"," ","↵","123"} <= taps)
+
+    def test_rejected(self):
+        for name in ["../x.png", "/x.png", "a\\x.js", "x.png.exe", "file:x.mp4", "a/b.css", ".js"]:
+            self.assertIsNone(literal("path").fullmatch(name))
+        for code in ['fetch("x")', 'fx.on("press","ring");alert(1)', 'fx.on("key","ring");',
+                     'fx.on("press","clipboard");', 'fx.on("press",function(){});']:
+            self.assertIsNone(literal("rule").fullmatch(code))
+        base = {"api":1,"version":1,"id":"demo","layout":{"preset":"nine"}}
+        for change in [{"api":2},{"version":0},{"id":"../x"},{"layout":{"preset":"unknown"}},
+                       {"layout":{"rows":[{"keys":["Paste"]}]}},{"layout":{"rows":[{"keys":["a"]*15}]}},
+                       {"background":{"type":"video","src":"https://test/v.mp4"}}]:
+            self.assertFalse(VALIDATOR.is_valid({**base, **change}))
+        blob = archive([("pack.json", b"sample")]).replace(b"sample", b"tamper")
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            self.assertEqual(z.testzip(), "pack.json")
+
+    def test_wiring(self):
+        self.assertLess(KOTLIN.index("crc==e.crc"), KOTLIN.index("read(stage,true)"))
+        self.assertLess(KOTLIN.index("read(stage,true)"), KOTLIN.index("stage.renameTo(dest)"))
+        for fragment in ("!target.exists()", "size<=limit", "used==dir.list()", "isFinite()", "depth<=8"):
+            self.assertIn(fragment, KOTLIN)
+        surface = (SRC / "PackCanvas.kt").read_text()
+        for forbidden in ("WebView", "evaluateJavascript", "addJavascriptInterface", "java.net", "ClipboardManager", "InputConnection"):
+            self.assertNotIn(forbidden, surface + KOTLIN)
+        keyboard = (SRC / "FuxiKeyboard.kt").read_text()
+        for fragment in ('selected("布局")','selected("键帽")','if(privateField) null','scene.composition(composing)'):
+            self.assertIn(fragment, keyboard)
+        control = (SRC.parents[1] / "ControlCenter.kt").read_text()
+        for fragment in ('pick("pack_in")','ResourcePacks.install(this,uri)','previewResource(pack)','ResourcePacks.choose','ResourcePacks.remove'):
+            self.assertIn(fragment, control)
+
+
+if __name__ == "__main__":
+    unittest.main()
