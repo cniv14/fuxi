@@ -388,24 +388,42 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
 internal object RecentClip {
     @Volatile private var latest:ClipEntry?=null
     private val handler=android.os.Handler(android.os.Looper.getMainLooper())
-    private val expire=Runnable { latest=null }
+    private var expiry:Runnable?=null
     private var observed=0L
-    fun offer(text:String,origin:ClipOrigin) {
+    @Synchronized fun offer(text:String,origin:ClipOrigin) {
         latest=if(text.isNotBlank() && text.fitsClipboard() && System.currentTimeMillis()-origin.at in -30000L..120000L)
             ClipEntry(text,false,origin.device,origin.at) else null
-        handler.removeCallbacks(expire)
-        handler.postDelayed(expire,120000)
+        expiry?.let { handler.removeCallbacks(it) }
+        expiry=latest?.let { entry ->
+            val timer=object:Runnable {
+                override fun run() {
+                    synchronized(RecentClip) { if(expiry===this) clear() }
+                }
+            }
+            handler.postDelayed(timer,(entry.at+120001-System.currentTimeMillis()).coerceIn(1L,120000L))
+            timer
+        }
     }
     fun local(manager:ClipboardManager,event:Boolean) {
         val clip=try { manager.primaryClip } catch(_:SecurityException) { null }
         if(clip?.description?.label?.toString()==MIRROR_LABEL) return
         val value=clip.textItems().firstOrNull()
-        if(value==null) { latest=null;return }
+        if(value==null) { clear();return }
         val at=if(Build.VERSION.SDK_INT>=26) clip!!.description.timestamp else if(event) System.currentTimeMillis() else return
         if(at>0 && at==observed) return
         observed=at
         offer(value,ClipOrigin(Build.MODEL,if(at>0) at else System.currentTimeMillis()))
     }
     fun current()=latest?.takeIf { System.currentTimeMillis()-it.at in -30000L..120000L }
-    fun clear() { latest=null }
+    // A sync worker may replace the suggestion before the UI has redrawn.
+    @Synchronized fun consume(expected:ClipEntry):Boolean {
+        if(current()!==expected) return false
+        clear()
+        return true
+    }
+    @Synchronized fun clear() {
+        latest=null
+        expiry?.let { handler.removeCallbacks(it) }
+        expiry=null
+    }
 }

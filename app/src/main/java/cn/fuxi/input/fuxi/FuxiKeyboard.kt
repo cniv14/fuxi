@@ -1852,9 +1852,13 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(tip!=null && !panel && !editing && prefs.flag("clip_suggest") && !prefs.flag("private",false)
             && ime.currentInputEditorInfo?.let { clipAllowed(it) }==true) {
             val code=ClipKinds.code(tip.text)
+            val target=ime.currentInputConnection
             fun insert(value:String) {
-                RecentClip.clear()
-                ime.currentInputConnection?.commitText(value,1)
+                if(target!=null && target===ime.currentInputConnection && !composing && !panel && !editing &&
+                    prefs.flag("clip_suggest") && !prefs.flag("private",false) &&
+                    ime.currentInputEditorInfo?.let { clipAllowed(it) }==true && RecentClip.consume(tip)) {
+                    target.commitText(value,1)
+                }
                 render()
             }
             icon(R.drawable.ic_quick_insert,"粘贴新消息") { insert(tip.text) }
@@ -1864,8 +1868,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             tool(textButton(title+"\n"+tip.device.take(14)+" · "+time,12f) { insert(tip.text) }.apply {
                 maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
             },4f)
-            icon(R.drawable.ic_fx_squares,"剪贴板") { RecentClip.clear();action("Clipboard") }
-            icon(R.drawable.ic_clip_close,"关闭复制提示") { RecentClip.clear();render() }
+            icon(R.drawable.ic_fx_squares,"剪贴板") { RecentClip.consume(tip);action("Clipboard") }
+            icon(R.drawable.ic_clip_close,"关闭复制提示") { RecentClip.consume(tip);render() }
             removeCallbacks(expireTip)
             postDelayed(expireTip,(tip.at+120001-System.currentTimeMillis()).coerceAtLeast(100))
             return
