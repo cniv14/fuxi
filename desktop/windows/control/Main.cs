@@ -113,10 +113,20 @@ partial class Center : Window {
         if(!config.ContainsKey("english_case"))config["english_case"]="0";
         changed=false;
     }
-    void Write(string file,string value){
+    void Write(string file,string value)=>WriteStaged(file,true,output=>output.Write(value));
+    void WriteStaged(string file,bool replace,Action<TextWriter> emit){
         string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
-        File.WriteAllText(tmp,value,utf8);
-        if(File.Exists(file))File.Replace(tmp,file,null);else File.Move(tmp,file);
+        bool created=false;
+        try{
+            using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                created=true;
+                using(var output=new StreamWriter(stream,utf8,16384))emit(output);
+            }
+            if(replace&&File.Exists(file))File.Replace(tmp,file,null);else File.Move(tmp,file);
+            created=false;
+        }finally{
+            if(created)try{File.Delete(tmp);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
     }
     static int Number(string s,int min,int max){
         if(!int.TryParse(s,out var n)||n<min||n>max)throw new ArgumentException("请输入 "+min+" 到 "+max+" 之间的整数");
@@ -223,6 +233,22 @@ partial class Center : Window {
     }
     void Check(){
         CheckCloudCrypto();
+        var probe=Path.Combine(Path.GetTempPath(),"fuxi-"+Guid.NewGuid().ToString("N")+".tsv");
+        try{
+            WriteStaged(probe,false,w=>ConvertTable(new[]{"---","...","你好\tni hao\t0"},true,w));
+            if(File.ReadAllText(probe)!="nihao\t你好\tfull\t-4.6\n")throw new Exception("Rime conversion failed");
+            try{
+                WriteStaged(probe,false,w=>w.Write("duplicate"));
+                throw new Exception("Duplicate import overwrote an existing table");
+            }catch(IOException){}
+            try{
+                WriteStaged(probe,true,w=>ConvertTable(new[]{"a\t甲\tfull\t1","bad"},false,w));
+                throw new Exception("Invalid row accepted");
+            }catch(Exception ex)when(ex.Message=="请检查第 2 行"){}
+            if(!File.ReadAllText(probe).StartsWith("nihao") ||
+                Directory.GetFiles(Path.GetTempPath(),Path.GetFileName(probe)+".*.tmp").Length!=0)
+                throw new Exception("Failed import left partial data");
+        }finally{File.Delete(probe);}
         Adjust("pinyin","ni","你","置顶");
         var exported=Exchange("");
         if(!exported.Contains("你") || Exchange(exported)!=exported)throw new Exception("Sync replay failed");

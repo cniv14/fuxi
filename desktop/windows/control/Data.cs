@@ -101,9 +101,14 @@ partial class Center {
         if(!Regex.IsMatch(id,"^[a-z][a-z0-9_-]{0,31}$")||id=="raw"||id=="literal")throw new Exception("方案 ID 不可用");
         string dest=Path.Combine(Dict,id+".tsv");
         if(Tables().Any(x=>Path.GetFileNameWithoutExtension(x).Equals(id,StringComparison.OrdinalIgnoreCase)))throw new Exception("已有同名词表");
-        bool rime=d.FileName.EndsWith(".yaml",StringComparison.OrdinalIgnoreCase),header=rime;
-        var data=new StringBuilder();int no=0;
-        foreach(var line in File.ReadLines(d.FileName)){
+        bool rime=d.FileName.EndsWith(".yaml",StringComparison.OrdinalIgnoreCase);
+        WriteStaged(dest,false,output=>ConvertTable(File.ReadLines(d.FileName,Strict),rime,output));
+        ShowPage(2);
+    }
+    static void ConvertTable(IEnumerable<string> lines,bool rime,TextWriter output){
+        bool header=rime,any=false;
+        int no=0;
+        foreach(var line in lines){
             no++;
             if(header){header=line.Trim()!="...";continue;}
             if(string.IsNullOrWhiteSpace(line)||line.TrimStart().StartsWith("#"))continue;
@@ -115,10 +120,10 @@ partial class Center {
             if(!Regex.IsMatch(code,"^[A-Za-z0-9\x60]+$") || word.Length==0 || type.Length==0 ||
                !double.TryParse(weight,NumberStyles.Float,CultureInfo.InvariantCulture,out var num)||
                double.IsNaN(num)||double.IsInfinity(num)||(rime&&num<0))throw new Exception("请检查第 "+no+" 行");
-            data.AppendFormat(CultureInfo.InvariantCulture,"{0}\t{1}\t{2}\t{3:G8}\n",code,word,type,rime?Math.Log(1+num)-4.6:num);
+            output.Write(string.Format(CultureInfo.InvariantCulture,"{0}\t{1}\t{2}\t{3:G8}\n",code,word,type,rime?Math.Log(1+num)-4.6:num));
+            any=true;
         }
-        if(data.Length==0)throw new Exception("词表没有可导入的内容");
-        Write(dest,data.ToString());ShowPage(2);
+        if(!any)throw new Exception("词表没有可导入的内容");
     }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool WaitNamedPipe(string name,int ms);
     void Learning(){
