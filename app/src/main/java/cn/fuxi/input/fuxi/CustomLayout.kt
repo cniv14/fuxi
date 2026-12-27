@@ -294,6 +294,14 @@ internal object Bindings {
         action.startsWith("code:") -> action.drop(5)
         else -> names[action] ?: action
     }
+    fun spoken(action:String,display:String):String=when(action) {
+        " " -> if(display.isBlank() || display=="空格") "空格" else "空格，$display"
+        "Left" -> "光标左移"
+        "Right" -> "光标右移"
+        "Up" -> "光标上移"
+        "Down" -> "光标下移"
+        else -> names[action]?.takeUnless { it==action } ?: display
+    }
     fun face(action:String,titles:Map<String,String>)=when {
         action=="Unicode" -> "U+"
         action.startsWith("pick:") -> action.drop(5)

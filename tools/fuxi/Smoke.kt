@@ -88,6 +88,8 @@ fun main(args: Array<String>) = runBlocking {
     check("a😀b".clipPrefix(2)=="a" && "a😀b".clipPrefix(3)=="a😀")
     check(ClipKinds.kind("https://example.com")==2 && ClipKinds.kind("alice@example.org")==3)
     check(ClipKinds.kind("13812345678")==4 && ClipKinds.kind("文字")==5)
+    check(Bindings.spoken("⌫","⌫")=="退格" && Bindings.spoken("↵","↵")=="回车")
+    check(Bindings.spoken(" ","EN")=="空格，EN" && Bindings.spoken("a","A")=="A")
     check(FuxiLayout.rows[2].first().swipe(0f,24f,1f)=="Voice")
     check(FuxiLayout.rows[2].last().swipe(0f,24f,1f)=="Polish")
     val wav=SpeechProtocol.wav(ByteArray(32000))

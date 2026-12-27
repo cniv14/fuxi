@@ -93,9 +93,22 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
 
     init {
         isFocusable = true
-        contentDescription = listOf(key.caption.ifEmpty { board.label(key.main) },board.hint(key.upperAction),board.hint(key.lowerAction)).joinToString(" ")
+        contentDescription=spokenLabel()
         if(key.main !in listOf("Spacer","Stick","Trackpad")) setOnClickListener { if(punctuation) board.punctuationTap(key.main) else board.action(key.main) }
         if(key.main=="Spacer") importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private fun spokenLabel():String {
+        val title=key.caption.ifEmpty { Bindings.spoken(key.main,board.label(key.main)) }
+        val upper=Bindings.spoken(key.upperAction,board.hint(key.upperAction))
+        val lower=Bindings.spoken(key.lowerAction,board.hint(key.lowerAction))
+        return listOf(title,upper,lower).filter { it.isNotBlank() }.joinToString("，")
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info:android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        // Shift and language changes can reuse the same key view.
+        info.contentDescription=spokenLabel()
     }
 
     override fun onDraw(canvas:Canvas) {
