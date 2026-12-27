@@ -13,7 +13,7 @@ partial class Center {
         "暮紫 28253e 302d49 f9f5ff 494265 dac1ff ffce9d b8e7df aec5ff c2b9d7",
         "墨绿 1e1e20 262629 f5f5f5 345c56 6ec8aa f0b060 6edcb4 82aaff c6c6c6",
         "白瓷 f8f7f3 ffffff 233038 d9ece6 008064 92500b 00705b 2d53a3 526372",
-        "靛蓝 181b2a 22263b f3f5fc 3b4974 91a6ee a0deca a2b9fa d0d8ec"};
+        "靛蓝 181b2a 22263b f3f5fc 3b4974 91a6ee a0deca a2b9fa d0d8ec c6c6c6"};
     int demo;
     void Preview(){
         var c=Card(content);var header=Add(c,new DockPanel());
@@ -55,6 +55,7 @@ partial class Center {
             bool selected=keys.Select(k=>Get(k).ToLowerInvariant()).SequenceEqual(t.Skip(1).Select(x=>"#"+x));
             Add(tile,Text(t[0]+(selected?"  ✓":""),15,"#"+t[3],true));
             var btn=Add(grid,Btn(tile,()=>{for(int i=0;i<keys.Length;i++)Set(keys[i],"#"+t[i+1]);AppearanceAgain();}),9,8);
+            System.Windows.Automation.AutomationProperties.SetName(btn,t[0]+(selected?"，已选中":""));
             btn.Background=Paint("#"+t[2]);btn.Height=61;
             btn.HorizontalContentAlignment=HorizontalAlignment.Left;
         }

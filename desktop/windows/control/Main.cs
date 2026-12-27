@@ -240,6 +240,11 @@ partial class Center : Window {
         }
     }
     void Check(){
+        foreach(var theme in themes){
+            var parts=theme.Split(' ');
+            if(parts.Length!=keys.Length+1 || parts.Skip(1).Any(hex=>!Regex.IsMatch(hex,"^[0-9a-fA-F]{6}$")))
+                throw new Exception("Invalid palette: "+parts[0]);
+        }
         CheckCloudCrypto();
         var probe=Path.Combine(Path.GetTempPath(),"fuxi-"+Guid.NewGuid().ToString("N")+".tsv");
         try{
