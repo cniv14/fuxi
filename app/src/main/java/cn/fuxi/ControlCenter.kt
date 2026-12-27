@@ -932,7 +932,19 @@ class ControlCenter : ComponentActivity() {
     private fun resourceCards(){
         card("组合资源包 · API 1 / 2"){
             note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局、极简26、极简九宫分别替换对应字母页，数字页通用，背景仅用于完整模式普通输入框。键帽两种模式通用。")
-            note("画布只接受 fx.on 声明，不执行任意网页脚本。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
+            note("原生画布接受 fx.on 声明。H5 只运行内置审核清单中的完整离线页面。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
+            if(android.os.Build.VERSION.SDK_INT>=29){
+                val enabled=ReviewedWall.enabled(this@ControlCenter)
+                button(if(enabled)"停用离线 H5" else "启用离线 H5（实验）",enabled){
+                    if(enabled){
+                        ReviewedWall.enable(this@ControlCenter,false)
+                        show()
+                    } else confirm("仅允许审核过的本地动画。会收到按下、松开、主题和候选显示状态，可能增加耗电。下次打开键盘生效。"){
+                        ReviewedWall.enable(this@ControlCenter,true)
+                        show()
+                    }
+                }
+            }else note("Android 10 以下自动使用原生动效")
             button("导入资源包 ZIP"){ pick("pack_in") }
             button("导出当前组合 ZIP"){ pick("pack_out","Fuxi-Mix.zip") }
             note("只导出已启用的包组件和引用素材，不包含编辑器布局、词库及其他设置。")

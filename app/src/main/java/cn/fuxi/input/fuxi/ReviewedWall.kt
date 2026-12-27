@@ -1,0 +1,179 @@
+package cn.fuxi.input.fuxi
+
+import android.content.Context
+import android.content.res.Configuration
+import android.os.SystemClock
+import android.util.Base64
+import android.view.MotionEvent
+import android.view.View
+import android.webkit.*
+import android.widget.FrameLayout
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.security.MessageDigest
+
+/** Only complete, reviewed, self-contained documents may run. Never splice pack data into HTML. */
+internal object ReviewedWall {
+    private val approved=setOf(
+        "bd94f1da04437a83e92d96e5565b3d21f9d70e17726b68af4b5f5a7370c88563" // tide.html
+    )
+    fun document(file:File):String {
+        require(file.length() in 1L..32768L)
+        val bytes=file.readBytes()
+        val hash=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        require(hash in approved) { "H5 页面未通过内置审核清单，请使用原版示例或原生画布" }
+        return Base64.encodeToString(bytes,Base64.NO_WRAP)
+    }
+    fun enabled(c:Context)=c.getSharedPreferences("fxpacks",0).getBoolean("reviewedHtml",false)
+    fun enable(c:Context,enabled:Boolean){
+        c.getSharedPreferences("fxpacks",0).edit().putBoolean("reviewedHtml",enabled).apply()
+    }
+}
+
+@android.annotation.TargetApi(29)
+internal class OfflineWall(private val host:FrameLayout,private val fallback:View) {
+    private var browser:WebView?=null
+    private var ready=false
+    private var active=false
+    private var composing=false
+    private var lastPress=-100L
+    private val timeout=Runnable { if(!ready)close() }
+
+    @Suppress("DEPRECATION")
+    fun open(document:String){
+        try {
+            val view=object:WebView(host.context){
+                override fun dispatchTouchEvent(event:MotionEvent)=false
+                override fun onCheckIsTextEditor()=false
+                override fun onConfigurationChanged(config:Configuration){
+                    super.onConfigurationChanged(config)
+                    if(active)send("theme")
+                }
+            }
+            browser=view
+            view.apply {
+                isFocusableInTouchMode=false
+                isFocusable=false
+                descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                isClickable=false
+                isLongClickable=false
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                importantForContentCapture=View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+                isSaveEnabled=false
+                alpha=0f
+                settings.apply {
+                    allowFileAccess=false
+                    allowContentAccess=false
+                    allowFileAccessFromFileURLs=false
+                    allowUniversalAccessFromFileURLs=false
+                    blockNetworkLoads=true
+                    blockNetworkImage=true
+                    loadsImagesAutomatically=false
+                    mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    cacheMode=WebSettings.LOAD_NO_CACHE
+                    domStorageEnabled=false
+                    databaseEnabled=false
+                    setGeolocationEnabled(false)
+                    mediaPlaybackRequiresUserGesture=true
+                    javaScriptCanOpenWindowsAutomatically=false
+                    setSupportMultipleWindows(true) // reject onCreateWindow instead of reusing the current view
+                    javaScriptEnabled=true
+                }
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this,false)
+                for(name in listOf("searchBoxJavaBridge_","accessibility","accessibilityTraversal"))
+                    removeJavascriptInterface(name)
+                setDownloadListener { _,_,_,_,_-> }
+                webChromeClient=object:WebChromeClient(){
+                    override fun onPermissionRequest(request:PermissionRequest){request.deny()}
+                    override fun onGeolocationPermissionsShowPrompt(origin:String,callback:GeolocationPermissions.Callback){
+                        callback.invoke(origin,false,false)
+                    }
+                    override fun onCreateWindow(v:WebView,dialog:Boolean,gesture:Boolean,msg:android.os.Message)=false
+                    override fun onShowFileChooser(v:WebView,result:ValueCallback<Array<android.net.Uri>>,params:FileChooserParams):Boolean {
+                        result.onReceiveValue(null)
+                        return true
+                    }
+                }
+                setWebViewRenderProcessClient(object:WebViewRenderProcessClient(){
+                    override fun onRenderProcessUnresponsive(v:WebView,renderer:WebViewRenderProcess?){
+                        if(browser===v)close()
+                    }
+                    override fun onRenderProcessResponsive(v:WebView,renderer:WebViewRenderProcess?){}
+                })
+                webViewClient=object:WebViewClient(){
+                    override fun shouldOverrideUrlLoading(v:WebView,request:WebResourceRequest)=true
+                    override fun shouldOverrideUrlLoading(v:WebView,url:String)=true
+                    override fun shouldInterceptRequest(v:WebView,request:WebResourceRequest)=
+                        WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),ByteArrayInputStream(ByteArray(0)))
+                    override fun onRenderProcessGone(v:WebView,detail:RenderProcessGoneDetail):Boolean{
+                        if(browser===v)close()
+                        return true
+                    }
+                    override fun onPageFinished(v:WebView,url:String){
+                        if(browser!==v || ready)return
+                        v.evaluateJavascript("window.fxReady===true"){ result ->
+                            if(browser!==v)return@evaluateJavascript
+                            if(result!="true"){close();return@evaluateJavascript}
+                            ready=true
+                            host.removeCallbacks(timeout)
+                            fallback.visibility=View.GONE
+                            v.alpha=1f
+                            visible(host.windowVisibility==View.VISIBLE)
+                        }
+                    }
+                }
+            }
+            host.addView(view,FrameLayout.LayoutParams(-1,-1))
+            host.postDelayed(timeout,3500)
+            // An opaque data: origin has no cookie jar or origin storage. No base URL.
+            view.loadData(document,"text/html","base64")
+        } catch(_:Exception){ close() }
+    }
+
+    private fun send(type:String){
+        if(!ready)return
+        val event=JSONObject().put("type",type)
+        if(type=="compose")event.put("active",composing)
+        if(type=="theme")event.put("dark",host.context.systemNight)
+        browser?.evaluateJavascript("window.dispatchEvent(new CustomEvent('fx',{detail:$event}))",null)
+    }
+    fun visible(show:Boolean){
+        if(!ready)return
+        active=show
+        if(show){
+            browser?.onResume()
+            send("show");send("theme");send("compose")
+        } else {
+            send("hide")
+            browser?.onPause()
+        }
+    }
+    fun composition(value:Boolean){
+        composing=value
+        if(active)send("compose")
+    }
+    fun press(down:Boolean){
+        if(!active)return
+        val now=SystemClock.uptimeMillis()
+        if(down){
+            if(now-lastPress<75)return
+            lastPress=now
+        }
+        send(if(down)"press" else "release")
+    }
+    fun close(){
+        host.removeCallbacks(timeout)
+        ready=false
+        active=false
+        val old=browser
+        browser=null
+        if(old!=null){
+            host.removeView(old)
+            runCatching { old.destroy() }
+        }
+        fallback.visibility=View.VISIBLE
+        fallback.invalidate()
+    }
+}

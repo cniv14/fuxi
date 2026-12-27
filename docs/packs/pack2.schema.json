@@ -191,6 +191,31 @@
               "pattern": "^[a-z0-9][a-z0-9_-]{0,47}[.]js$"
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "src",
+            "base",
+            "accent"
+          ],
+          "properties": {
+            "type": {
+              "const": "html"
+            },
+            "src": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,47}[.]html$"
+            },
+            "base": {
+              "$ref": "#/$defs/color"
+            },
+            "accent": {
+              "$ref": "#/$defs/color"
+            }
+          }
         }
       ]
     },

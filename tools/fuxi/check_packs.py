@@ -1,4 +1,5 @@
 """Source/data contract checks. Requires jsonschema. No Android or on-disk archive."""
+import hashlib
 import io
 import json
 import re
@@ -82,6 +83,36 @@ class PackContracts(unittest.TestCase):
         blob = archive([("pack.json", b"sample")]).replace(b"sample", b"tamper")
         with zipfile.ZipFile(io.BytesIO(blob)) as z:
             self.assertEqual(z.testzip(), "pack.json")
+
+    def test_reviewed_html(self):
+        wall = (SRC / "ReviewedWall.kt").read_text()
+        html = (DOC / "examples/tide/tide.html").read_bytes()
+        self.assertIn(hashlib.sha256(html).hexdigest(), wall)
+        self.assertNotIn(hashlib.sha256(html+b" ").hexdigest(), wall)
+        for fragment in ("default-src 'none'", "connect-src 'none'", "worker-src 'none'", "base-uri 'none'"):
+            self.assertIn(fragment, html.decode())
+        for flag in ("blockNetworkLoads=true","allowFileAccess=false","allowContentAccess=false",
+                     "domStorageEnabled=false","shouldInterceptRequest","shouldOverrideUrlLoading",
+                     "request.deny()", 'getBoolean("reviewedHtml",false)', "hash in approved",
+                     "onRenderProcessGone", "old.destroy()", "dispatchTouchEvent(event:MotionEvent)=false"):
+            self.assertIn(flag, wall)
+        for forbidden in ("addJavascriptInterface","loadUrl(","loadDataWithBaseURL","ClipboardManager",
+                          "EditorInfo","InputConnection","KeyEvent","event.x","event.y"):
+            self.assertNotIn(forbidden, wall)
+        self.assertIn("require(api==2)", KOTLIN)
+        self.assertIn("ReviewedWall.document(asset", KOTLIN)
+
+    def test_api2(self):
+        Draft202012Validator.check_schema(V2.schema)
+        demo=json.loads((DOC/"examples/pages/pack.json").read_text())
+        for target,preset in [("minimal26","nine"), ("minimal9","qwerty"), ("numbers","nine"), ("other","nine")]:
+            self.assertFalse(V2.is_valid({**demo,"pages":{target:{"preset":preset}}}))
+        self.assertFalse(V2.is_valid({**demo,"layout":{"preset":"nine"}}))
+        self.assertFalse(VALIDATOR.is_valid({**demo,"api":1}))
+        export=KOTLIN.split("fun export(")[1].split("private fun validateMedia")[0]
+        self.assertLess(export.index("read(stage,true)"), export.index("openOutputStream"))
+        for key in ("keyboard_presets","key_layout","filesDir"):
+            self.assertNotIn(key,export)
 
     def test_wiring(self):
         self.assertLess(KOTLIN.index("crc==e.crc"), KOTLIN.index("read(stage,true)"))

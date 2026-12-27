@@ -20,20 +20,23 @@ internal class LiquidScene(c:Context):FrameLayout(c){
     private var video:TextureView?=null
     private var loading:Job?=null
     init { addView(media,LayoutParams(-1,-1));addView(art,LayoutParams(-1,-1)) }
+    private var offline:OfflineWall?=null
     private var canvasFx:PackCanvas?=null
     private var prepared=false
     private var composing=false
     fun composition(active:Boolean){
-        if(active!=composing)canvasFx?.event("compose")
+        if(active!=composing){ canvasFx?.event("compose");offline?.composition(active) }
         composing=active
     }
     override fun onWindowVisibilityChanged(visibility:Int){
         super.onWindowVisibilityChanged(visibility)
+        offline?.visible(visibility==VISIBLE)
         if(prepared) player?.let { mp ->
             runCatching { if(visibility==VISIBLE)mp.start() else if(mp.isPlaying)mp.pause() }
         }
     }
     fun end(){
+        offline?.close();offline=null
         prepared=false
         composing=false
         canvasFx?.let { removeView(it) }
@@ -50,6 +53,10 @@ internal class LiquidScene(c:Context):FrameLayout(c){
     }
     override fun onDetachedFromWindow(){end();super.onDetachedFromWindow()}
     fun touch(e:MotionEvent){
+        when(e.actionMasked){
+            MotionEvent.ACTION_DOWN->offline?.press(true)
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->offline?.press(false)
+        }
         when(e.actionMasked){
             MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->canvasFx?.event("press",e.getX(e.actionIndex),e.getY(e.actionIndex))
             MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_UP->canvasFx?.event("release",e.getX(e.actionIndex),e.getY(e.actionIndex))
@@ -68,12 +75,25 @@ internal class LiquidScene(c:Context):FrameLayout(c){
         background=skin.backdrop()
         val mode=when(pack?.type){
             "solid"->2
-            "canvas","image","video"->4
+            "canvas","image","video","html"->4
             else->SkinPack.mode(p)
         }
-        if(pack?.type=="canvas")setBackgroundColor(pack.base)
+        if(pack!=null && (pack.type=="canvas" || pack.type=="html"))setBackgroundColor(pack.base)
         if(pack!=null && pack.effects.isNotEmpty()){
-            canvasFx=PackCanvas(context,pack).also { addView(it,LayoutParams(-1,-1)) }
+            val fallback=PackCanvas(context,pack)
+            canvasFx=fallback
+            addView(fallback,LayoutParams(-1,-1))
+            if(Build.VERSION.SDK_INT>=29 && pack.document!=null && ReviewedWall.enabled(context)){
+                // Do not initialise Chromium synchronously in the IME start callback.
+                fallback.post {
+                    if(canvasFx===fallback && fallback.isAttachedToWindow && ReviewedWall.enabled(context)){
+                        val layer=OfflineWall(this,fallback)
+                        offline=layer
+                        layer.composition(composing)
+                        layer.open(pack.document)
+                    }
+                }
+            }
         }
         val live=when(mode){
             2->pack?.solid ?: p.string("solid_id","cube4").takeIf { it in SolidMesh.choices } ?: "cube4"

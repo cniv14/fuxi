@@ -18,7 +18,7 @@ internal data class PackCaps(val face:Int,val pressed:Int,val ink:Int,val radius
                             val marks:Map<String,String>,val icons:Map<String,android.graphics.Bitmap>)
 internal data class PackEffect(val shape:String,val duration:Int,val reach:Int)
 internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
-    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap())
+    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap(),val document:String?=null)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
                                 val caps:PackCaps?,val wall:PackWall?) {
     val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},wall?.let{"背景"})
@@ -258,6 +258,13 @@ internal object ResourcePacks {
                     val f=if(type=="video") asset(b.str("src"),"mp4") else asset(b.str("src"),"jpg","png")
                     if(verify) validateMedia(f)
                     feedback(PackWall(type,media=f))
+                }
+                "html"->{
+                    require(api==2) { "离线 H5 需要 API 2" }
+                    b.only("type","src","base","accent")
+                    PackWall(type,base=color(b.str("base")),accent=color(b.str("accent")),
+                        effects=mapOf("idle" to PackEffect("ring",1600,60),"press" to PackEffect("spark",550,45)),
+                        document=ReviewedWall.document(asset(b.str("src"),"html")))
                 }
                 "canvas"->{
                     b.only("type","html","css","js","src")

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-dGlkZXZhbmR3YXZlcw=='; style-src 'nonce-dGlkZXZhbmR3YXZlcw=='; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<style nonce="dGlkZXZhbmR3YXZlcw==">
+html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden;pointer-events:none;user-select:none}
+canvas{display:block;background:linear-gradient(#091628,#154966)}
+</style>
+</head>
+<body><canvas></canvas>
+<script nonce="dGlkZXZhbmR3YXZlcw==">
+"use strict";
+const canvas=document.querySelector("canvas");
+const ctx=canvas.getContext("2d");
+let w,h,frame=0,last=-100,energy=0,phase=0,composing=false,dark=true;
+function resize(){
+  w=canvas.width=Math.max(1,Math.min(innerWidth,960));
+  h=canvas.height=Math.max(1,Math.min(innerHeight,540));
+}
+function draw(now){
+  frame=requestAnimationFrame(draw);
+  if(now-last<40)return;
+  last=now;
+  energy*=0.91;
+  phase+=0.04+energy*0.08;
+  ctx.clearRect(0,0,w,h);
+  for(let layer=0;layer<5;layer++){
+    ctx.beginPath();
+    ctx.moveTo(0,h);
+    for(let x=0;x<=w+6;x+=6){
+      const t=x/w;
+      const swell=Math.sin(8*t+phase+layer)*(.05+.12*energy);
+      const ripple=Math.cos(16*t-phase*2+layer)*.03;
+      ctx.lineTo(x,h*(.32+.09*layer+swell+ripple));
+    }
+    ctx.lineTo(w,h);
+    ctx.fillStyle=composing?"rgba(197,152,255,.2)":dark?"rgba(43,216,240,.18)":"rgba(177,245,244,.24)";
+    ctx.fill();
+  }
+}
+function active(on){
+  cancelAnimationFrame(frame);
+  if(on){resize();frame=requestAnimationFrame(draw)}
+}
+addEventListener("resize",resize);
+addEventListener("fx",({detail:e})=>{
+  switch(e.type){
+    case "show":active(true);break;
+    case "hide":active(false);break;
+    case "press":energy=1;break;
+    case "release":energy=Math.max(.45,energy);break;
+    case "compose":composing=e.active;break;
+    case "theme":dark=e.dark;break;
+  }
+});
+active(true);
+window.fxReady=true;
+</script></body></html>
