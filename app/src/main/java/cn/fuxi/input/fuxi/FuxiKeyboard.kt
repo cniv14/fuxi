@@ -732,7 +732,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun switchMode(id:String) {
         val mode=files.modes().firstOrNull { it.key==id }
         if(mode==null) {
-            Toast.makeText(ime,"未找到方案，请在自定义键盘中重新绑定",Toast.LENGTH_SHORT).show()
+            Toast.makeText(ime,"未找到方案，请在界面 → 编辑界面 → 本机布局编辑器中重新绑定",Toast.LENGTH_SHORT).show()
             return
         }
         if(latin) switchLanguage()

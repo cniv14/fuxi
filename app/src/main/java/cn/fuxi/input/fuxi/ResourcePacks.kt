@@ -469,12 +469,12 @@ internal object ResourcePacks {
                 requireNotNull(dir) { "当前界面包缺失，请重新选择" }
                 read(dir)
             }
-            val current=InterfaceState.current(c)
-            val options=base?.themes.orEmpty().toMutableList()
-            if(current!=null){
-                options.removeAll { it.name==current.name }
-                options.add(0,current)
+            val current=InterfaceState.current(c) ?: FuxiPrefs(c).let { prefs ->
+                InterfaceTheme("本机配色",List(9){ prefs.tone(it,false) },List(9){ prefs.tone(it,true) })
             }
+            val options=base?.themes.orEmpty().toMutableList()
+            options.removeAll { it.name==current.name }
+            options.add(0,current)
             require(options.size<=16) { "组合超过 16 套配色，请选择原包预设" }
             if(options.isNotEmpty()){
                 m.put("themes",JSONArray(options.map { it.json() }))

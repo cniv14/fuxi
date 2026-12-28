@@ -326,7 +326,7 @@ class ControlCenter : ComponentActivity() {
             Triple("候选栏设置","轮盘 滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
             Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
-            Triple("极简模式","简洁模式 极简模式 暗夜模式 完整模式",-1),
+            Triple("极简模式","简洁模式 极简模式 暗夜模式 完整模式",1),
             Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
             Triple("插件管理","插件 APK 安装 更新 卸载 壁纸 MPKG 语音",19),
             Triple("键帽与玻璃","键帽 无边框 文字加粗 粗体 实时反色 十字光标",21),
@@ -398,7 +398,6 @@ class ControlCenter : ComponentActivity() {
                 button("切换到伏羲输入法",true) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
             }
         }
-        keyboardMode()
         card("输入与智能") {
             item("输入方案","方案管理 · 编码反查 · 模型推理") { go(2) }
             item("本地模型","选择模型 · GPU 加速 · 导入个人模型") { go(14) }
@@ -658,14 +657,36 @@ class ControlCenter : ComponentActivity() {
         }
         fun render(options:List<InterfaceTheme>){
             val chosen=InterfaceState.scheme(this)
+            val dark=if(p.flag("minimal_keyboard",false))p.minimalDark else p.night
+            menu.line {
+                for(i in 0..8){
+                    put(View(this@ControlCenter).apply {
+                        minimumHeight=dp(16)
+                        background=tile(p.tone(i,dark),5)
+                    },if(i==0)0 else 3,1f)
+                }
+            }
             menu.button("配色  ·  "+(chosen ?: "沿用原设置")+"  ›"){
-                val names=listOf("沿用原设置")+options.map { it.name }
-                AlertDialog.Builder(this).setTitle("选择配色").setSingleChoiceItems(names.toTypedArray(),
-                    if(chosen==null)0 else names.indexOf(chosen)){ dialog,index ->
-                    InterfaceState.palette(this,options.getOrNull(index-1))
-                    dialog.dismiss()
+                val box=column().apply { setPadding(dp(18),dp(6),dp(18),dp(14)) }
+                val popup=AlertDialog.Builder(this).setTitle("选择配色")
+                    .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("取消",null).create()
+                box.button("沿用原设置",chosen==null){
+                    InterfaceState.palette(this@ControlCenter,null)
+                    popup.dismiss()
                     show()
-                }.show()
+                }
+                options.forEach { t ->
+                    val colors=if(dark)t.night else t.day
+                    box.put(chip((if(t.name==chosen)"✓  " else "")+t.name+"    Aa"){
+                        InterfaceState.palette(this@ControlCenter,t)
+                        popup.dismiss()
+                        show()
+                    }.apply {
+                        background=tile(colors[1],12).apply { setStroke(dp(if(t.name==chosen)3 else 1),colors[4]) }
+                        setTextColor(colors[2])
+                    },8)
+                }
+                popup.show()
             }
         }
         if(owner==null)render(InterfaceState.builtins)
@@ -710,6 +731,7 @@ class ControlCenter : ComponentActivity() {
             button("另存界面包 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
             note("仅保存已选包组件和配色，不包含授权、本机布局预设或输入数据。")
         }
+        keyboardMode()
         card("布局与素材"){
             item("添加布局与组件","完整、极简、数字页 · 图案 · H5 · 视频 · 联动与权限"){go(24)}
             item("本机布局编辑器","新建或修改键位、工具栏与预设"){openEditor()}
@@ -1006,12 +1028,10 @@ class ControlCenter : ComponentActivity() {
     }
 
     private fun resourceCards(){
-        card("添加或替换组件"){
-            note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局、极简26、极简九宫分别替换对应字母页，数字页通用，背景仅用于完整模式普通输入框。键帽两种模式通用。")
-            note("原生画布支持 fx.on，第三方创作模板仅可在隔离沙箱生成静态图。实时网页须经审核。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
-            note("H5 默认关闭。每个版本单独授权，纯外观不接收输入反馈。联网只在设置中手动获取已声明的颜色、主题或纹理。")
-            item("返回界面选择与导入","导入更多包含布局的界面包"){go(0)}
-            if(ResourcePacks.installed(this@ControlCenter).isEmpty())note("暂无可添加的组件，请先在界面页导入界面包。")
+        val controls=column()
+        card("添加或替换布局"){
+            put(controls)
+            item("导入更多布局","返回界面页，导入含布局的界面包"){go(0)}
         }
         val token=generation
         loadingSections++
@@ -1022,7 +1042,41 @@ class ControlCenter : ComponentActivity() {
                 }
             }
             if(generation!=token)return@launch
-            for((dir,entry) in entries)resourceCard(dir,entry?.first,entry?.second==true)
+            fun picker(container:LinearLayout,part:String,title:String){
+                val active=ResourcePacks.selected(this@ControlCenter,part)
+                val options=entries.filter { it.second?.first?.contains(part)==true }.map { it.first }
+                val names=listOf("使用本机设置")+options.map { it.name }
+                container.item(title,active ?: if(options.isEmpty())"本机设置 · 暂无包组件" else "本机设置"){
+                    AlertDialog.Builder(this@ControlCenter).setTitle(title)
+                        .setSingleChoiceItems(names.toTypedArray(),if(active==null)0 else names.indexOf(active)){ d,i ->
+                            d.dismiss()
+                            val file=options.getOrNull(i-1)
+                            if(file==null){
+                                ResourcePacks.choose(this@ControlCenter,part,null)
+                                show()
+                            } else work("正在应用$title…",false){
+                                ResourcePacks.choose(this@ControlCenter,part,ResourcePacks.read(file))
+                            }
+                        }.show()
+                }
+            }
+            picker(controls,"布局","完整模式 · 字母页")
+            picker(controls,"极简26","极简模式 · 26 键")
+            picker(controls,"极简九宫","极简模式 · 九宫格")
+            picker(controls,"数字页","通用数字页")
+            card("外观组件"){
+                for(part in listOf("键帽","图案","H5键面","背景"))picker(this,part,part)
+                note("背景用于完整模式普通输入框。H5 默认关闭，在下方按版本授权。")
+            }
+            card("已安装的界面包"){
+                if(entries.isEmpty())note("暂无界面包。导入 ZIP 后可在这里预览、授权和删除。")
+                for((dir,entry) in entries){
+                    item(dir.name,if(entry==null)"文件损坏 · 删除后重试" else "预览、权限与删除"){
+                        resourceCard(dir,entry?.first,entry?.second==true)
+                    }
+                }
+            }
+            legacySkin()
             loadingSections--
             restorePosition()
         }
@@ -1038,29 +1092,20 @@ class ControlCenter : ComponentActivity() {
                 else action(pack)
             }
         }
-        card(dir.name){
+        val box=column().apply { setPadding(dp(16),dp(8),dp(16),dp(16)) }
+        val popup=AlertDialog.Builder(this).setTitle(dir.name).setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("关闭",null).create()
+        with(box){
             if(parts==null)note("资源损坏或版本不兼容，建议删除后重新导入")
             else {
-                for(group in parts.chunked(3))line {
-                    for(part in group){
-                        val on=ResourcePacks.selected(this@ControlCenter,part)==dir.name
-                        button(if(on) "✓ $part" else part,on){
-                            if(on){
-                                ResourcePacks.choose(this@ControlCenter,part,null)
-                                show()
-                            }else load { pack ->
-                                ResourcePacks.choose(this@ControlCenter,part,pack)
-                                show()
-                            }
-                        }
-                    }
-                }
+                note(parts.joinToString(" · ").ifEmpty { "配色包" })
                 if(web || "H5键面" in parts){
                     if(android.os.Build.VERSION.SDK_INT>=29)button("网页权限与联网"){
+                        popup.dismiss()
                         load { pack -> visualAccess(pack) }
                     } else note("H5 需要 Android 10，当前使用原生外观")
                 }
-                button("预览此包 · 点击试触"){ load { pack ->
+                button("预览此包 · 点击试触"){ popup.dismiss();load { pack ->
                     val pages=pack.pages.keys.toList()
                     if(pages.size<=1)previewResource(pack)
                     else AlertDialog.Builder(this@ControlCenter).setItems(pages.toTypedArray()){ _,i ->
@@ -1069,11 +1114,13 @@ class ControlCenter : ComponentActivity() {
                 } }
             }
             button("删除此版本",red=true){
+                popup.dismiss()
                 confirm("删除 ${dir.name} 并停用其已选组件？"){
                     work("正在移除资源包…"){ ResourcePacks.remove(this@ControlCenter,dir) }
                 }
             }
         }
+        popup.show()
     }
 
     private fun visualAccess(pack:ResourcePack){
@@ -1320,7 +1367,9 @@ class ControlCenter : ComponentActivity() {
             }
         }
         if(skinTab==4)resourceCards()
-        if(skinTab==4)card("旧版皮肤迁移"){
+    }
+    private fun legacySkin(){
+        card("旧版皮肤迁移"){
             note("包含日夜配色、当前布局与自定义按键、图标、轮盘设置和已导入的壁纸。分享前请确认资源许可和按键内容。")
             line {
                 button("导入旧皮肤"){pick("skin_in")}
@@ -1817,7 +1866,7 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(48),dp(48)))
                 put(label(headings[step],22,Color.WHITE,true),12,1f)
             }
-            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "随时可以在自定义键盘里切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "在「界面 → 编辑界面」切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
         }
         when(step) {
             0 -> {
@@ -1867,7 +1916,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「自定义键盘 → 候选栏设置」切换单双列和动效。")
+                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「界面 → 编辑界面 → 候选栏与操作」切换单双列和动效。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -1893,7 +1942,7 @@ class ControlCenter : ComponentActivity() {
                 slider("下滑灵敏度","swipe_down",1,9,5)
                 note("越大越灵敏。之后可到「字体与布局」调整。")
                 for((title,hint) in listOf(
-                    "剪贴板与编辑" to "点工具栏剪贴板图标打开历史，长按打开常用语，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「自定义键盘」里重新布局。",
+                    "剪贴板与编辑" to "点工具栏剪贴板图标打开历史，长按打开常用语，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「界面 → 编辑界面 → 本机布局编辑器」里重新布局。",
                     "英文造词" to "全键盘左滑输入小写、右滑输入大写，继续轻点拼词，空格确认英语候选。",
                     "打字日志" to "需要调整候选时，在「数据导出」开启打字日志，试打后导出 JSONL。默认关闭。",
                     "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",

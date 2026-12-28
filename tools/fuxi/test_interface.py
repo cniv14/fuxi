@@ -76,9 +76,14 @@ class Interface(unittest.TestCase):
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
         for fragment in ["0 -> interfacePicker()","1 -> editInterface()","in 20..24 ->",
                          'button("导入界面包")','button("编辑界面",true)','InterfaceState.select(this@ControlCenter,pack)',
-                         'InterfaceState.palette(this,options.getOrNull','InterfaceState.undo(this@ControlCenter)']:
+                         'InterfaceState.palette(this@ControlCenter,t)','InterfaceState.undo(this@ControlCenter)']:
             self.assertIn(fragment,control)
         self.assertEqual(control.count('pick("pack_in")'),1)
+        for slot in ("布局","极简26","极简九宫","数字页"):
+            self.assertIn(f'picker(controls,"{slot}"',control)
+        self.assertIn('item("添加布局与组件"',control)
+        self.assertIn('card("旧版皮肤迁移")',control)
+        self.assertIn('card("已安装的界面包")',control)
         prefs=(SOURCE/"FuxiPrefs.kt").read_text()
         self.assertEqual(prefs.count("InterfaceState.overlay("),2)
         packs=(SOURCE/"ResourcePacks.kt").read_text()
