@@ -56,7 +56,9 @@ internal class LiquidScene(c:Context):FrameLayout(c){
         art.draw(canvas)
         canvasFx?.sample(canvas)
     }
+    private var instrument:InstrumentDial?=null
     fun end(){
+        instrument?.let { removeView(it) };instrument=null
         draftWall=null
         offline?.close();offline=null
         prepared=false
@@ -102,7 +104,12 @@ internal class LiquidScene(c:Context):FrameLayout(c){
         val mode=when(pack?.type){
             "solid"->2
             "canvas","image","video","html","studio"->4
-            else->SkinPack.mode(p)
+            else->if(InterfaceState.owner(context)!=null)0 else SkinPack.mode(p)
+        }
+        if(mode==5 || mode==6){
+            instrument=InstrumentDial(context,mode==5,p.number("scene_rate",30)).also { addView(it,0,LayoutParams(-1,-1)) }
+            art.configure(0,p,skin)
+            return
         }
         if(pack!=null && (pack.type=="canvas" || pack.type=="html" || pack.type=="studio"))setBackgroundColor(pack.base)
         if(pack!=null && pack.effects.isNotEmpty()){

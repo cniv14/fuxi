@@ -15,9 +15,11 @@ def inspect(files):
     data=io.BytesIO()
     with zipfile.ZipFile(data,'w') as out:
         for path,text in files.items():
-            out.writestr(path,text)
+            entry=zipfile.ZipInfo()
+            entry.filename=path  # Preserve literal backslashes on Windows.
+            out.writestr(entry,text)
     with zipfile.ZipFile(data) as archive:
-        names=archive.namelist()
+        names=[e.orig_filename for e in archive.infolist()]
         for name in names:
             if any(p in ('','.','..') for p in name.rstrip('/').split('/')) or ':' in name or chr(92) in name:
                 raise ValueError(name)

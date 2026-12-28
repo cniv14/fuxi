@@ -20,18 +20,19 @@ internal object InterfaceState {
     private val roles=List(18){ "tone$it" }
     private val fields get()=ResourcePacks.slots+listOf("owner","scheme","mixed")+roles
     fun owner(c:Context)=store(c).getString("owner",null)
+    private fun builtin(c:Context)=if(FuxiPrefs(c).flag("minimal_keyboard",false)) "minimal" else "system"
     fun scheme(c:Context)=store(c).getString("scheme",null)
     fun mixed(c:Context)=store(c).getBoolean("mixed",false) ||
         (owner(c)==null && ResourcePacks.slots.any { store(c).contains(it) })
     fun title(c:Context):String=when {
         mixed(c)->"自定义组合"
-        else->owner(c)?.let { ResourcePacks.displayName(c,it) } ?: "系统内置"
+        else->owner(c)?.let { ResourcePacks.displayName(c,it) } ?: if(FuxiPrefs(c).flag("minimal_keyboard",false)) "极简" else "经典"
     }
     fun edit(c:Context):SharedPreferences.Editor {
         val p=store(c)
         val values=p.all
-        val before=JSONObject()
-        val preference="preferred/"+(owner(c) ?: "system")
+        val before=JSONObject().put("minimal",FuxiPrefs(c).flag("minimal_keyboard",false))
+        val preference="preferred/"+(owner(c) ?: builtin(c))
         if(preference in values)before.put("remembered",values[preference])
         for(k in fields)if(k in values)before.put(k,values[k])
         return p.edit().putString("undo",before.toString())
@@ -40,8 +41,9 @@ internal object InterfaceState {
     fun undo(c:Context){
         val saved=store(c).getString("undo",null) ?: return
         val state=JSONObject(saved)
+        if(state.has("minimal"))FuxiPrefs(c).set("minimal_keyboard",state.getBoolean("minimal"))
         val editor=store(c).edit().remove("undo")
-        val name=state.opt("owner") as? String ?: "system"
+        val name=state.opt("owner") as? String ?: builtin(c)
         editor.putString("preferred/"+name,state.opt("remembered") as? String)
         for(k in fields){
             editor.remove(k)
@@ -60,11 +62,12 @@ internal object InterfaceState {
             else editor.putInt(key,if(i<9)theme.day[i] else theme.night[i-9])
         }
     }
-    fun select(c:Context,pack:ResourcePack?,legacy:Boolean=false){
+    fun select(c:Context,pack:ResourcePack?,legacy:Boolean=false,minimal:Boolean=false){
         require(pack==null || pack.dir.isDirectory)
         val editor=edit(c).putString("owner",pack?.title).remove("mixed")
+        if(!legacy)FuxiPrefs(c).set("minimal_keyboard",pack==null && minimal)
         for(slot in ResourcePacks.slots)editor.putString(slot,pack?.takeIf { slot in it.parts }?.title)
-        val saved=store(c).getString("preferred/"+(pack?.title ?: "system"),null)
+        val saved=store(c).getString("preferred/"+(pack?.title ?: builtin(c)),null)
         val options=pack?.themes?.ifEmpty { builtins } ?: builtins
         val preferred=pack?.defaultTheme
         if(legacy)editor.remove("preferred/system")
@@ -73,13 +76,16 @@ internal object InterfaceState {
             fun row(key:String)=List(9){ i -> ThemeSpec.parse(data.getJSONArray(key).getString(i)) }
             InterfaceTheme("我的配色",row("day"),row("night"))
         }.getOrNull() else null
-        colors(editor,if(legacy || saved=="")null else custom ?: options.find { it.name==saved } ?: options.find { it.name==preferred })
+        val fallback=if(pack!=null && pack.themes.isEmpty())
+            InterfaceTheme("经典",builtins[0].day,builtins[7].day) else null
+        colors(editor,if(legacy || saved=="")null else custom ?: options.find { it.name==saved }
+            ?: options.find { it.name==preferred } ?: fallback)
         editor.apply()
     }
     fun palette(c:Context,theme:InterfaceTheme?){
         val editor=edit(c)
         colors(editor,theme)
-        editor.putString("preferred/"+(owner(c) ?: "system"),theme?.name.orEmpty()).apply()
+        editor.putString("preferred/"+(owner(c) ?: builtin(c)),theme?.name.orEmpty()).apply()
     }
     fun current(c:Context):InterfaceTheme? {
         val p=store(c)
@@ -92,7 +98,7 @@ internal object InterfaceState {
             if(dark==night && i in changes)changes.getValue(i) else prefs.tone(i,dark)
         }
         val custom=InterfaceTheme("我的配色",tones(false),tones(true))
-        val editor=edit(c).putString("preferred/"+(owner(c) ?: "system"),custom.json().toString())
+        val editor=edit(c).putString("preferred/"+(owner(c) ?: builtin(c)),custom.json().toString())
         colors(editor,custom)
         editor.apply()
     }

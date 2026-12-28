@@ -67,7 +67,7 @@ internal class StudioArt private constructor(private val code:String,private val
 
     @android.annotation.TargetApi(29)
     private fun evaluate(c:Context,program:String):String {
-        check(JavaScriptSandbox.isSupported())
+        check(android.os.Build.VERSION.SDK_INT>=29 && JavaScriptSandbox.isSupported())
         val connection=JavaScriptSandbox.createConnectedInstanceAsync(c)
         val sandbox=try { connection.get(5,TimeUnit.SECONDS) }
         catch(e:Exception){

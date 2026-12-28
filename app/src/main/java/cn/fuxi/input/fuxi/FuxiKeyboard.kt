@@ -112,7 +112,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         effects.emit(source,spec,glyph)
     }
     fun symbolWheel(source:View,x:Float,y:Float,key:Key,direction:Int = -1):Orbit? {
-        if(!prefs.flag("symbol_wheel")) return null
+        if(simple || InterfaceState.owner(ime)!=null || !prefs.flag("symbol_wheel")) return null
         val items=keyWheel(key,hint(key.up),hint(key.down),shifted,::hint)
         if(items.size !in 2..16 || (direction>=0 && items.size<4)) return null
         val toneIndex=items.indexOfFirst { it.tones.isNotEmpty() }
@@ -375,7 +375,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         selection=prefs.chosen(modes)
         titles=modes.associate { it.key to it.label }
         simple=prefs.flag("minimal_keyboard",false)
-        layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
+        layout=CustomLayout.forInput(if(InterfaceState.owner(ime)==null)prefs.string("key_layout") else "",simple,prefs.flag("minimal_nine",false))
         fun selected(part:String)=ResourcePacks.active(ime,part)
         motion=if(personal)selected("效果")?.motion(ime) else null
         applyPackPages(prefs.flag("minimal_nine",false))
@@ -590,6 +590,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
     fun expandDigit(source:View,x:Float,y:Float,digit:Int):Orbit? {
         dismissNumber()
+        if(simple || InterfaceState.owner(ime)!=null || !prefs.flag("symbol_wheel"))return null
         val forms=numberForms(digit)
         val shell=Orbit(source,forms.keys.toList(),prefs,numbers=forms.values.toList(),digit=digit) {
             ime.commitText(forms.values.flatten()[it])

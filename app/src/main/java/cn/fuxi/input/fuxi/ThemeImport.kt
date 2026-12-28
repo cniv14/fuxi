@@ -18,6 +18,11 @@ internal object ThemeImport {
         val out=JSONObject().put("api",2).put("version",1)
         val themes=JSONArray()
         val report=if(text.startsWith("{")){
+            if(text.contains("foxy.")){
+                val doc=ResourcePacks.parseText(text,true)
+                val type=doc.optString("type")
+                if(type=="foxy.keyboard-layout" || type.startsWith("foxy.icon"))return FoxyTheme.convert(doc,stage)
+            }
             require(bytes.size<=32768)
             val json=ResourcePacks.parseText(text)
             if(json.has("api")){

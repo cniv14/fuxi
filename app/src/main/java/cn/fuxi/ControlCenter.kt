@@ -29,7 +29,7 @@ class ControlCenter : ComponentActivity() {
     private val files by lazy { FuxiFiles(this) }
     private val db by lazy { Profile.get(this) }
     private val titles=listOf("主题","编辑主题","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
-    private val notes=listOf("选择主题 导入主题 配色 外观","布局 资源包 皮肤包 H5 背景 权限 轮盘 玻璃","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
+    private val notes=listOf("选择主题 导入主题 配色 外观","布局 资源包 皮肤包 H5 背景 权限 玻璃","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
     private val ink get()=if(systemNight) 0xffe3eef2.toInt() else Color.rgb(21,48,55)
     private val hero get()=if(systemNight) 0xff1b393f.toInt() else ink
     private val surface get()=if(systemNight) 0xff1b292f.toInt() else Color.WHITE
@@ -205,7 +205,24 @@ class ControlCenter : ComponentActivity() {
     }
     private fun LinearLayout.item(title:String,detail:String,click:()->Unit) {
         line(3) {
-            minimumHeight=dp(60)
+            minimumHeight=dp(54)
+            val icon=when(title){
+                "主题","编辑颜色","背景","壁纸" -> R.drawable.ic_baseline_palette_24
+                "本地模型","插件管理","添加布局与组件" -> R.drawable.ic_fx_squares
+                "AI 服务","AI 工作室" -> R.drawable.ic_fx_spark
+                "输入方案","本机布局编辑器","候选栏与操作" -> R.drawable.ic_layout
+                "剪贴板与常用语","剪贴板布局" -> R.drawable.ic_clipboard
+                "词频与学习","使用引导" -> R.drawable.ic_fx_book
+                "打字统计" -> R.drawable.ic_fx_shelf
+                "私有云" -> R.drawable.ic_refresh
+                "数据导出" -> R.drawable.ic_quick_insert
+                "轮盘","键帽与玻璃" -> R.drawable.ic_baseline_settings_24
+                else -> 0
+            }
+            if(icon!=0)addView(ImageView(this@ControlCenter).apply {
+                setImageResource(icon)
+                setColorFilter(accent)
+            },LinearLayout.LayoutParams(dp(22),dp(22)).apply { marginEnd=dp(12) })
             put(column().apply { put(label(title,16,ink,true)); put(label(detail,13,muted),2) },0,1f)
             put(label("›",24,accent),8)
             setOnClickListener { click() }
@@ -324,10 +341,11 @@ class ControlCenter : ComponentActivity() {
     }
     private fun findSetting() {
         val pages=titles.indices.map { i -> Triple(titles[i],notes[i],i) }+listOf(
-            Triple("候选栏设置","轮盘 滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 动效 单双列 编码",13),
+            Triple("经典 · 轮盘","轮盘 位置 配色 长按",23),
+            Triple("候选栏设置","滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 动效 单双列 编码",13),
             Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
-            Triple("极简模式","简洁模式 极简模式 暗夜模式 完整模式",1),
+            Triple("主题","经典 极简模式 暗夜模式 完整模式",0),
             Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
             Triple("插件管理","插件 APK 安装 更新 卸载 壁纸 MPKG 语音",19),
             Triple("键帽与玻璃","键帽 无边框 文字加粗 粗体 实时反色 十字光标",21),
@@ -346,7 +364,7 @@ class ControlCenter : ComponentActivity() {
         val container=column().apply { setPadding(dp(18),dp(6),dp(18),0) }
         val query=EditText(this).apply {
             setSingleLine()
-            hint="搜索设置，例如 轮盘、备份、振动"
+            hint="搜索设置，例如 主题、备份、振动"
             imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or 0x1000000
             isSaveEnabled=false
         }
@@ -356,7 +374,7 @@ class ControlCenter : ComponentActivity() {
         val dialog=AlertDialog.Builder(this).setView(container).setNegativeButton("关闭",null).create()
         fun update() {
             val terms=query.text.toString().trim().split(Regex("\\s+"))
-            val matches=pages.filter { (title,detail,_) -> terms.all { (title+detail).contains(it,true) } }.distinctBy { it.third }
+            val matches=pages.filter { it.third!=23 || classic }.filter { (title,detail,_) -> terms.all { (title+detail).contains(it,true) } }.distinctBy { it.third }
             results.adapter=ArrayAdapter(this,android.R.layout.simple_list_item_1,matches.map { it.first }.ifEmpty { listOf("没有匹配项，试试其他关键词") })
             fun open(index:Int) {
                 val target=matches.getOrNull(index)?.third ?: return
@@ -393,7 +411,11 @@ class ControlCenter : ComponentActivity() {
                     put(label("RIME    /    "+p.chosen(files.modes()).caption(),13,0xff91e0ce.toInt()),3)
                 },14,1f)
             }
-            put(chip("搜索设置    ·    轮盘、备份、振动…") { findSetting() },14)
+            put(chip("搜索设置…") { findSetting() }.apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_fx_search,0,0,0)
+                compoundDrawableTintList=android.content.res.ColorStateList.valueOf(accent)
+                setPadding(dp(14),dp(6),dp(14),dp(6))
+            },14)
             line(12) {
                 button("启用输入法") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
                 button("切换到伏羲输入法",true) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
@@ -655,23 +677,53 @@ class ControlCenter : ComponentActivity() {
         menu()
     }
     private var candidateTab=0
+    private val classic get()=!p.flag("minimal_keyboard",false) && InterfaceState.owner(this)==null
+
+    private fun LinearLayout.tool(icon:Int,title:String,action:()->Unit){
+        addView(ImageButton(this@ControlCenter).apply {
+            contentDescription=title
+            if(android.os.Build.VERSION.SDK_INT>=26)tooltipText=title
+            setImageResource(icon)
+            setColorFilter(ink)
+            setBackgroundResource(android.R.drawable.list_selector_background)
+            setOnClickListener { action() }
+        },LinearLayout.LayoutParams(dp(48),dp(48)))
+    }
+
+    private fun LinearLayout.builtInThemes(){
+        val builtin=InterfaceState.owner(this@ControlCenter)==null && !InterfaceState.mixed(this@ControlCenter)
+        line {
+            listOf("经典","极简").forEachIndexed { index,title ->
+                val simple=index==1
+                val selected=builtin && simple==p.flag("minimal_keyboard",false)
+                button((if(selected)"✓  " else "")+title,selected){
+                    if(!selected)InterfaceState.select(this@ControlCenter,null,minimal=simple)
+                    show()
+                }
+            }
+        }
+    }
     private fun interfacePicker(){
         val owner=InterfaceState.owner(this)
         val mixed=InterfaceState.mixed(this)
         val installed=ResourcePacks.installed(this)
-        card("当前 · "+InterfaceState.title(this)){
-            button("导入主题"){pick("pack_in")}
+        card {
+            line(0) {
+                put(label(InterfaceState.title(this@ControlCenter),18,ink,true),0,1f)
+                tool(R.drawable.ic_clip_add,"导入主题"){ pick("pack_in") }
+                tool(R.drawable.ic_clip_edit,"编辑主题"){ go(1) }
+                tool(R.drawable.ic_baseline_settings_24,"配置主题"){ go(25) }
+            }
+            builtInThemes()
+            if(classic)item("轮盘","长按操作、位置与配色"){go(23)}
+            if(classic)item("背景","罗盘、鎏金时钟与超立方体"){go(20)}
             line {
-                button("配置"){go(25)}
-                button("编辑",true){go(1)}
+                tool(R.drawable.ic_fx_spark,"AI 工作室"){chooseStudio()}
+                put(chip("AI 工作室  ·  对话与预览"){chooseStudio()},0,1f)
             }
         }
-        card("选择主题"){
-            button(if(owner==null && !mixed)"✓ 系统内置" else "系统内置",owner==null && !mixed){
-                InterfaceState.select(this@ControlCenter,null)
-                show()
-            }
-            if(installed.isEmpty())note("还没有导入主题。支持伏羲 ZIP、JSON、同文 YAML 或 ZIP、中文兔主题 ZIP。导入后可在这里切换，不会自动授权网页或联网。")
+        if(installed.isEmpty())body.note("点 ＋ 导入伏羲主题、小狐狸布局与图标、同文配色或中文兔主题。")
+        if(installed.isNotEmpty())card("已导入"){
             for(dir in installed){
                 val checked=owner==dir.name && !mixed
                 button((if(checked)"✓ " else "")+ResourcePacks.displayName(this@ControlCenter,dir.name),checked){
@@ -681,7 +733,7 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
-            note("整包切换会替换当前组合。未提供的组件沿用本机设置，重新打开键盘生效。")
+            note("缺少的组件使用内置外观。重新打开键盘生效。")
         }
     }
 
@@ -699,10 +751,9 @@ class ControlCenter : ComponentActivity() {
             val dark=if(p.flag("minimal_keyboard",false))p.minimalDark else p.night
             menu.line {
                 for(i in 0..8){
-                    put(View(this@ControlCenter).apply {
-                        minimumHeight=dp(16)
+                    addView(View(this@ControlCenter).apply {
                         background=tile(p.tone(i,dark),5)
-                    },if(i==0)0 else 3,1f)
+                    },LinearLayout.LayoutParams(0,dp(26),1f).apply { if(i>0)marginStart=dp(3) })
                 }
             }
             menu.button("配色  ·  "+(chosen ?: "沿用原设置")+"  ›"){
@@ -740,6 +791,10 @@ class ControlCenter : ComponentActivity() {
                     else render(themes.ifEmpty { InterfaceState.builtins })
                 }
             }
+        }
+        if(classic)card("经典主题"){
+            item("背景","罗盘、时钟与四维超立方体"){go(20)}
+            item("轮盘","动作、位置与配色"){go(23)}
         }
         val sources=(listOfNotNull(owner)+listOf("效果","背景","H5键面").mapNotNull { ResourcePacks.selected(this,it) }).distinct()
         val token=generation
@@ -850,8 +905,21 @@ class ControlCenter : ComponentActivity() {
         val box=column().apply { setPadding(dp(16),dp(8),dp(16),dp(12)) }
         val preview=StudioPreview(this,this)
         val description=label(preview.bind(frame),13,muted)
+        val conversation=column()
+        val history=ScrollView(this).apply { addView(conversation) }
+        fun message(fromUser:Boolean,text:String){
+            conversation.put(label((if(fromUser)"你  ·  " else "工作室  ·  ")+text,14,ink).apply {
+                gravity=if(fromUser)Gravity.END else Gravity.START
+                setPadding(dp(10),dp(7),dp(10),dp(7))
+                background=tile(ColorUtils.blendARGB(surface,ink,if(fromUser).12f else .045f),12)
+            },5)
+            if(conversation.childCount>24)conversation.removeViewAt(0)
+            history.post { history.fullScroll(View.FOCUS_DOWN) }
+        }
+        message(false,"描述你想要的键盘，修改会显示在上方预览里。")
+        val advanced=column().apply { visibility=View.GONE }
         val prompt=EditText(this).apply {
-            hint="开发要求，例如改成浅蓝圆角键帽"
+            hint="例如，把键帽改成浅蓝色圆角"
             minLines=2
             maxLines=6
             isSaveEnabled=false
@@ -887,7 +955,8 @@ class ControlCenter : ComponentActivity() {
                         frame=result
                         description.text=preview.bind(frame)
                         capture.isChecked=false
-                        status.text="预览已更新。请检查差异，确认后另存。"
+                        message(false,"已更新预览 · "+description.text)
+                        status.text="检查差异后可另存为新主题。"
                     }
                 }catch(e:CancellationException){throw e}
                 catch(_:Exception){status.text="操作未完成。请检查服务配置、额度、图像支持、返回格式或主题限制。"}
@@ -913,8 +982,11 @@ class ControlCenter : ComponentActivity() {
             button("切换页面"){if(!running)description.text=preview.bind(frame,advancePage=true)}
             button("切换配色与日夜"){if(!running)description.text=preview.bind(frame,advanceColor=true)}
         }
-        box.note("点按试效果，不输入文字。修改后自动刷新。网页背景使用原生回退，Studio 模板需单次授权。")
-        box.button("生成离线 Studio 预览"){
+        box.addView(history,LinearLayout.LayoutParams(-1,dp(112)))
+        box.put(status,6)
+        box.put(prompt)
+        advanced.note("点按试效果，不输入文字。修改后自动刷新。网页背景使用原生回退，Studio 模板需单次授权。")
+        advanced.button("生成离线 Studio 预览"){
             if(running)return@button
             val pack=frame.pack
             if(pack.wall?.studio==null && pack.keyHtml?.studio==null){toast("当前主题没有 Studio 模板");return@button}
@@ -924,17 +996,17 @@ class ControlCenter : ComponentActivity() {
                 perform { studio.renderOnce(frame) }
             }
         }
-        box.put(status,8)
-        box.note(if(target.isEmpty())"尚未配置模型。关闭后在「AI 服务」设置。" else "$model · $target")
-        box.put(prompt)
-        box.put(capture)
-        box.put(full)
-        box.put(review)
-        box.note("完整图可能含私人照片或视频画面。只分享有权发送的内容。未勾选素材时仅重绘键面。")
-        box.button("查看将发送的主题源码"){
+
+        advanced.note(if(target.isEmpty())"尚未配置模型。关闭后在「AI 服务」设置。" else "$model · $target")
+
+        advanced.put(capture)
+        advanced.put(full)
+        advanced.put(review)
+        advanced.note("完整图可能含私人照片或视频画面。只分享有权发送的内容。未勾选素材时仅重绘键面。")
+        advanced.button("查看将发送的主题源码"){
             if(!running)inspect("主题源码",studio.files.toString(2))
         }
-        box.button("手动编辑源码"){
+        advanced.button("手动编辑源码"){
             if(running)return@button
             val files=studio.files
             val names=files.keys().asSequence().toList().toTypedArray()
@@ -1001,6 +1073,7 @@ class ControlCenter : ComponentActivity() {
                         toast("工作区或服务已变化，请重新核对")
                         return@setPositiveButton
                     }
+                    if(!reply){ message(true,request);prompt.setText("") }
                     capture.isChecked=false
                     if(include)full.isChecked=false
                     if(!include && review.isChecked){
@@ -1013,7 +1086,7 @@ class ControlCenter : ComponentActivity() {
                     }
                 }.show()
         }
-        box.button("发送开发要求",true){
+        box.button("发送消息",true){
             if(running)return@button
             val request=prompt.text.toString().trim()
             if(request.length !in 1..3000 || target.isEmpty()){toast("请配置服务并输入 1–3000 字开发要求");return@button}
@@ -1027,6 +1100,10 @@ class ControlCenter : ComponentActivity() {
                 if(!running && studio.undoable)perform { studio.undo() } else toast("没有可撤销的修改")
             }
         }
+        box.button("素材、授权与源码  ▾"){
+            advanced.visibility=if(advanced.visibility==View.VISIBLE)View.GONE else View.VISIBLE
+        }
+        box.put(advanced)
         box.button("另存为新主题"){
             if(!running)confirm("确认将当前副本安装为独立主题？不会自动启用或授权。"){
                 perform(true) { studio.save();null }
@@ -1042,7 +1119,6 @@ class ControlCenter : ComponentActivity() {
 
     private fun editInterface(){
         card("正在编辑 · "+InterfaceState.title(this)){
-            item("AI 工作室","复制主题、提交开发要求、预览与另存"){chooseStudio()}
             item("AI 服务","默认密钥与工作室独立配置"){go(18)}
             note("组件和颜色单独保存，不改写原包。布局编辑器与原有键盘设置仍单独保存。")
             if(InterfaceState.canUndo(this@ControlCenter))button("撤销上次主题、组件或配色切换"){
@@ -1052,7 +1128,7 @@ class ControlCenter : ComponentActivity() {
             button("另存主题 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
             note("仅保存已选包组件和配色，不包含授权、本机布局预设或输入数据。")
         }
-        keyboardMode()
+        if(p.flag("minimal_keyboard",false))keyboardMode()
         card("布局与素材"){
             item("添加布局与组件","完整、极简、数字页 · 图案 · H5 · 视频 · 联动与权限"){go(24)}
             item("本机布局编辑器","新建或修改键位、工具栏与预设"){openEditor()}
@@ -1061,8 +1137,8 @@ class ControlCenter : ComponentActivity() {
         }
         card("外观细节"){
             item("键帽与玻璃","文字、边框、透明度"){go(21)}
-            item("壁纸","图片、视频和四维背景"){go(20)}
-            item("轮盘","轮盘外观与动作"){go(23)}
+            if(!p.flag("minimal_keyboard",false))item("壁纸","图片、视频和四维背景"){go(20)}
+
         }
     }
 
@@ -1080,13 +1156,13 @@ class ControlCenter : ComponentActivity() {
             )[demo]
             val word=sample.last()
             val menu=listOf(listOf("苹果","平果","萍果"),listOf("代码","代号","代表"),listOf("你好","你号","拟好"))[demo]
-            put(CompositionView(this@ControlCenter,p,wheelPreview=page==13).apply {
+            put(CompositionView(this@ControlCenter,p,wheelPreview=false).apply {
                 render(sample.dropLast(1),word.code,Choices(listOf(word),menu.map { word.copy(text=it) }))
             },12)
         }
         if(page==13) {
             body.line(10) {
-                listOf("候选","键盘","手势","轮盘").forEachIndexed { index,name ->
+                listOf("候选","键盘","手势","分词").forEachIndexed { index,name ->
                     button(name,candidateTab==index) { candidateTab=index; show(0) }
                 }
             }
@@ -1182,35 +1258,19 @@ class ControlCenter : ComponentActivity() {
                             slider("启动距离（按键宽高 %）","glide_distance",80,250,135)
                             note("默认滑出约 1.35 个键位。容易误触时可调高，想更快启动可调低。")
                         }
-                        note("在全键盘连划至少三个字母键后松手。短滑左侧以小写、右侧以大写进入英语候选，后续轻点继续拼词。长按仍可打开轮盘。")
+                        note("在全键盘连划至少三个字母键后松手。短滑左侧以小写、右侧以大写进入英语候选，后续轻点继续拼词。")
                         toggle("邻键纠错候选","adjacent_keys",true,true)
                         if(p.flag("adjacent_keys",true)) slider("最多显示几条纠错候选","adjacent_limit",1,8,4)
                         note("按当前布局尝试相邻字母，标有 ≈ 的备选需手动点选。纯血 Rime 使用方案自己的候选。")
                     }
                 }
                 3 -> {
-                    card("分词和轮盘") {
+                    card("分词与滑选") {
                         toggle("滑动编码拆合","code_swipe")
                         note("点编码可向后找长词。上滑在手指所在位置切开，下滑与下一词合并。最后一词下滑与前一词合并。点 ↶ 预览另一种末尾切法，按空格确认。")
                         toggle("下拉滑选 · 横向划过候选后松手选中","glide_pick",false)
                         note("开启后，先从候选向下拖一小段，再左右移动。滑回候选栏上方可取消。")
-                        toggle("长按候选显示轮盘","candidate_wheel")
-                        item("候选轮盘选项",p.wordWheel.joinToString(" · ") { it.title }) { editCandidateWheel() }
-                        toggle("滑动或长按打开按键轮盘","symbol_wheel")
-                        note("上下滑选快捷功能，字母左滑小写、右滑大写，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
-                        fun adjust(title:String,key:String,range:IntRange,initial:Int) =
-                            slider(title,key,range.first,range.last,initial)
-                        slider("轮盘动作距离（%）","wheel_travel",20,100,100)
-                        note("设为 30% 时，手指滑过三成距离即可选中对应项。贴近边缘时会自动展开扇形。")
-                        adjust("轮盘大小（%）","wheel_scale",WheelSettings.scale,100)
-                        adjust("水平偏移（dp）","wheel_dx",WheelSettings.horizontal,0)
-                        adjust("垂直偏移（dp）","wheel_dy",WheelSettings.vertical,0)
-                        note("负值向左或向上，正值向右或向下。长按上方预览中的候选可试用轮盘，不改变词频。")
-                        button("恢复轮盘默认设置") {
-                            p.store.edit().remove("wheel_travel").remove("wheel_scale").remove("wheel_dx").remove("wheel_dy").apply()
-                            show()
-                        }
-                        note("沿圆环拖到目标后松开，移回中心取消。忘记会清除本地学习和优先级，内置词仍可出现。")
+
                     }
                 }
             }
@@ -1582,7 +1642,7 @@ class ControlCenter : ComponentActivity() {
     private fun dynamicSkin(){
         if(skinTab==1)card("分区玻璃"){
             toggle("键帽","liquid",false,true)
-            toggle("轮盘","glass_wheel",p.flag("liquid",false),true)
+
             toggle("候选栏","glass_menu",false,true)
             toggle("整句浮窗","glass_sentence",false,true)
             toggle("编码浮窗","glass_code",false,true)
@@ -1609,8 +1669,8 @@ class ControlCenter : ComponentActivity() {
                 wall.begin(p,CustomLayout.read(p.string("key_layout")),lifecycleScope)
             }
             addView(preview,LinearLayout.LayoutParams(-1,dp(122)).apply { topMargin=dp(12) })
-            line {
-                for((i,title) in SkinPack.scenes)button(title,scene==i){
+            for(group in SkinPack.scenes.entries.chunked(3))line {
+                for((i,title) in group)button(title,scene==i){
                     if(i==2){
                         val options=SolidMesh.choices
                         val selected=options.keys.indexOf(p.string("solid_id","cube4"))
@@ -1624,8 +1684,10 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
+            if(scene==5)note("以磁北为基准。设备缺少方向传感器时显示静态表盘。")
+            if(scene==6)note("使用系统本地时间，秒针连续走动。")
             if(scene==2)note((SolidMesh.choices[p.string("solid_id","cube4")] ?: "四维超立方体")+"    ·    点超立方体切换形状。正六面体保留原效果，其余展示四维旋转投影。")
-            if(scene in 1..2)slider("动画帧率上限","scene_rate",12,48,30)
+            if(scene in 1..2 || scene==6)slider("动画帧率上限","scene_rate",12,48,30)
             line {
                 button("导入壁纸"){pick("wall_in")}
                 button("项目文件夹"){
@@ -1652,7 +1714,27 @@ class ControlCenter : ComponentActivity() {
             }
             note("可直接导入图片、GIF、动态 WebP、静音循环视频、Wallpaper Engine ZIP 或 scene.pkg。解压后请选择单个项目目录。限 128 MiB，场景取最多 8 层做触摸视差，不执行脚本。")
         }
-        if(skinTab==3)card("轮盘皮肤"){
+        if(skinTab==3 && classic)card("经典 · 轮盘操作"){
+            toggle("玻璃效果","glass_wheel",p.flag("liquid",false),true)
+            toggle("长按候选显示轮盘","candidate_wheel")
+            item("候选轮盘选项",p.wordWheel.joinToString(" · ") { it.title }) { editCandidateWheel() }
+            toggle("滑动或长按打开按键轮盘","symbol_wheel")
+            note("上下滑选快捷功能，字母左滑小写、右滑大写，继续拖动可改选。长按 A、O、E、I、U，拖到「声调」后向外滑入半圆选声调。")
+            fun adjust(title:String,key:String,range:IntRange,initial:Int) =
+                slider(title,key,range.first,range.last,initial)
+            slider("轮盘动作距离（%）","wheel_travel",20,100,100)
+            note("设为 30% 时，手指滑过三成距离即可选中对应项。贴近边缘时会自动展开扇形。")
+            adjust("轮盘大小（%）","wheel_scale",WheelSettings.scale,100)
+            adjust("水平偏移（dp）","wheel_dx",WheelSettings.horizontal,0)
+            adjust("垂直偏移（dp）","wheel_dy",WheelSettings.vertical,0)
+            note("负值向左或向上，正值向右或向下。")
+            button("恢复轮盘默认设置") {
+                p.store.edit().remove("wheel_travel").remove("wheel_scale").remove("wheel_dx").remove("wheel_dy").apply()
+                show()
+            }
+            note("沿圆环拖到目标后松开，移回中心取消。忘记会清除本地学习和优先级，内置词仍可出现。")
+        }
+        if(skinTab==3 && classic)card("轮盘皮肤"){
             val skin=KeyboardSkin(p)
             for((key,title,default) in listOf(Triple("wheel_bg","扇面",skin.surface),Triple("wheel_fg","文字",skin.ink),Triple("wheel_highlight","选中",skin.primary))){
                 val color=p.number(key,default)
@@ -1667,7 +1749,7 @@ class ControlCenter : ComponentActivity() {
             slider("扇区间隙","wheel_gap",0,8,1)
             slider("描边粗细","wheel_line",0,4,1)
             line {
-                button("轮盘动作与位置"){candidateTab=3;go(13)}
+
                 button("恢复配色"){p.store.edit().remove("wheel_bg").remove("wheel_fg").remove("wheel_highlight").apply();show()}
             }
         }
@@ -2130,8 +2212,8 @@ class ControlCenter : ComponentActivity() {
         if(history.back()) navigate() else finish()
     }
     private fun keyboardMode() {
-        card("键盘模式") {
-            toggle("极简模式","minimal_keyboard",false,true)
+        card("内置主题") {
+            builtInThemes()
             if(p.flag("minimal_keyboard",false)) {
                 val nine=p.flag("minimal_nine",false)
                 line(4) {
@@ -2221,7 +2303,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「主题 → 编辑 → 候选栏与操作」切换单双列和动效。")
+                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。空格上屏整句，回车输入原码。可在「主题 → 编辑 → 候选栏与操作」切换单双列和动效。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -2262,7 +2344,7 @@ class ControlCenter : ComponentActivity() {
             }
             4 -> {
                 card("数字键盘") {
-                    note(if(simple) "点数字输入，点 ABC 返回字母页。" else "数字键整键轻点输入，长按打开轮盘。先选内圈类别，再点外圈符号，也可以拖动后松手。")
+                    note(if(!classic) "点数字输入，点 ABC 返回字母页。" else "数字键整键轻点输入，长按打开轮盘。先选内圈类别，再点外圈符号，也可以拖动后松手。")
                     put(EditText(this@ControlCenter).apply {
                         inputType=android.text.InputType.TYPE_CLASS_NUMBER
                         hint="点这里试试数字键盘"

@@ -93,7 +93,7 @@ class Interface(unittest.TestCase):
     def test_navigation_and_export(self):
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
         for fragment in ["0 -> interfacePicker()","1 -> editInterface()","in 20..24 ->",
-                         'button("导入主题")','button("编辑",true)','InterfaceState.select(this@ControlCenter,pack)',
+                         'tool(R.drawable.ic_clip_add,"导入主题")','tool(R.drawable.ic_clip_edit,"编辑主题")','InterfaceState.select(this@ControlCenter,pack)',
                          'InterfaceState.palette(this@ControlCenter,t)','InterfaceState.undo(this@ControlCenter)']:
             self.assertIn(fragment,control)
         self.assertEqual(control.count('pick("pack_in")'),1)

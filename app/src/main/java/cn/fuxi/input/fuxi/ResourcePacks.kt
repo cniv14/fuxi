@@ -158,6 +158,7 @@ internal object ResourcePacks {
     fun report(c:Context,title:String)=prefs(c).getString("report/"+title,null)
     fun displayName(c:Context,title:String):String {
         val report=report(c,title) ?: return title
+        if(report.startsWith("小狐狸 · "))return "小狐狸 · "+title.takeLast(7)
         return if(report.startsWith("中文兔 · "))report.substringBefore(" · 配色")+" · "+title.takeLast(7) else title
     }
     @Synchronized fun install(c:Context,uri:Uri):String {
@@ -226,11 +227,11 @@ internal object ResourcePacks {
         require(file.length() in 1L..32768L) { "缺少 pack.json 或清单过大" }
         return parseText(file.readBytes().decodeToString(throwOnInvalidSequence=true))
     }
-    internal fun parseText(text:String):JSONObject {
-        require(text.length<=65536)
+    internal fun parseText(text:String,foxy:Boolean=false):JSONObject {
+        require(text.length<=(if(foxy)524288 else 65536))
         return JsonReader(text.reader()).use { r ->
             fun value(depth:Int):Any {
-                require(depth<=8)
+                require(depth<=(if(foxy)24 else 8))
                 return when(r.peek()){
                     JsonToken.BEGIN_OBJECT -> JSONObject().apply {
                         r.beginObject()
@@ -263,7 +264,7 @@ internal object ResourcePacks {
     private fun JSONObject.size(name:String,default:Float)=if(has(name)) (get(name) as Number).toFloat() else default
     private fun color(s:String)=Color.parseColor(s.also { require(it.matches(Regex("#[0-9a-fA-F]{6}"))) })
     private fun action(s:String):String {
-        require(s in setOf("⌫","⇧","↵"," ","123","符号","language","分词","锁定","，","。","Spacer") ||
+        require(s in setOf("*","/","=","⌫","⇧","↵"," ","123","符号","language","分词","锁定","，","。","Spacer") ||
             s.matches(Regex("[a-z0-9.,!?@_+-]|letters:(abc|def|ghi|jkl|mno|pqrs|tuv|wxyz)"))) { "不支持的按键动作" }
         return s
     }

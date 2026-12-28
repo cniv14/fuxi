@@ -39,6 +39,7 @@ internal object ForeignThemes {
                 entries.keys.any { it.startsWith(root) && stylePath.matches(it.removePrefix(root)) }
             }
         if(roots.isEmpty()){
+            FoxyTheme.archive(zip,stage)?.let { return it }
             val yaml=entries.keys.filter { it.endsWith(".yaml",true) || it.endsWith(".yml",true) }
                 .filterNot { it.contains(".custom.") || "/build/" in "/"+it }
             val path=yaml.singleOrNull() ?: yaml.singleOrNull { it.substringAfterLast('/')=="trime.yaml" }

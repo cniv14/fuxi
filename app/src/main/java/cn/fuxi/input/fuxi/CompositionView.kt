@@ -330,7 +330,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         }
         var x=0f
         var y=0f
-        if(wheelPreview || p.flag("candidate_wheel")) setOnLongClickListener { v ->
+        if(!simple && !p.flag("minimal_keyboard",false) && InterfaceState.owner(context)==null && (wheelPreview || p.flag("candidate_wheel"))) setOnLongClickListener { v ->
             if(choosing) return@setOnLongClickListener false
             val native=nativeFrame!=null
             val actions=if(native) listOf(WordAction.Pick,WordAction.Pin)+
