@@ -270,7 +270,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                     shortcut && swipe==key.lowerAction -> if(key.main=="。") board.halfStop() else board.action("language")
                     swipe.isNotEmpty() -> board.gestureAction(swipe,swipe==key.lowerAction)
                     abs(event.x - startX) < width && abs(event.y - startY) < height -> {
-                        board.effect(this,true)
+                        board.effect(this,true,key.main)
                         performClick()
                     }
                 }

@@ -68,7 +68,12 @@ internal object InterfaceState {
         val options=pack?.themes?.ifEmpty { builtins } ?: builtins
         val preferred=pack?.defaultTheme
         if(legacy)editor.remove("preferred/system")
-        colors(editor,if(legacy || saved=="")null else options.find { it.name==saved } ?: options.find { it.name==preferred })
+        val custom=if(!legacy && saved!=null && saved.startsWith("{"))runCatching {
+            val data=JSONObject(saved)
+            fun row(key:String)=List(9){ i -> ThemeSpec.parse(data.getJSONArray(key).getString(i)) }
+            InterfaceTheme("我的配色",row("day"),row("night"))
+        }.getOrNull() else null
+        colors(editor,if(legacy || saved=="")null else custom ?: options.find { it.name==saved } ?: options.find { it.name==preferred })
         editor.apply()
     }
     fun palette(c:Context,theme:InterfaceTheme?){
@@ -86,8 +91,9 @@ internal object InterfaceState {
         fun tones(dark:Boolean)=List(9){ i ->
             if(dark==night && i in changes)changes.getValue(i) else prefs.tone(i,dark)
         }
-        val editor=edit(c).putBoolean("mixed",true)
-        colors(editor,InterfaceTheme("我的配色",tones(false),tones(true)))
+        val custom=InterfaceTheme("我的配色",tones(false),tones(true))
+        val editor=edit(c).putString("preferred/"+(owner(c) ?: "system"),custom.json().toString())
+        colors(editor,custom)
         editor.apply()
     }
     fun overlay(p:SharedPreferences,i:Int,night:Boolean):Int? {

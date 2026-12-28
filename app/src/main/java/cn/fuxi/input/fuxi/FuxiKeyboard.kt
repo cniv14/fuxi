@@ -104,9 +104,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var cloudJob:Job?=null
     private val effects=KeyEffects(this,{ painter.skin },{ if(::preview.isInitialized) preview.flightTarget() else null })
     private var motion:ThemeMotion?=null
-    fun effect(source:View,launch:Boolean) {
+    fun effect(source:View,launch:Boolean,action:String="") {
         val spec=motion ?: return
-        if(personal && spec.fly==launch)effects.emit(source,spec)
+        if(!personal || spec.fly!=launch)return
+        // Only the private native painter sees a static letter label. No theme callback.
+        val glyph=if(action.length==1 && action[0] in 'a'..'z')action else "✦"
+        effects.emit(source,spec,glyph)
     }
     fun symbolWheel(source:View,x:Float,y:Float,key:Key,direction:Int = -1):Orbit? {
         if(!prefs.flag("symbol_wheel")) return null

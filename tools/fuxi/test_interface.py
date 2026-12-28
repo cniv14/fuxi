@@ -19,6 +19,8 @@ class Interface(unittest.TestCase):
         self.assertNotIn('flag("flight"',keyboard)
         self.assertNotIn('flag("glow"',keyboard)
         self.assertIn('selected("效果")?.motion',keyboard)
+        self.assertIn('effects.emit(source,spec,glyph)',keyboard)
+        self.assertNotIn('glyph',(SOURCE/"StudioArt.kt").read_text())
 
     def test_themes(self):
         original=validate(read_files(DOC/"examples/harbor"))
@@ -83,6 +85,8 @@ class Interface(unittest.TestCase):
         for fragment in ['owner(c)==null && ResourcePacks.slots.any','putString("undo"', 'remove("undo")',
                          'editor.putString(slot,pack?.takeIf','store(c).getString("preferred/"']:
             self.assertIn(fragment,state)
+        self.assertIn("custom.json().toString()",state)
+        self.assertIn('JSONObject(saved)',state)
         for forbidden in ["fx_visual_grants","keyboard_presets","key_layout","PackAccess"]:
             self.assertNotIn(forbidden,state)
 

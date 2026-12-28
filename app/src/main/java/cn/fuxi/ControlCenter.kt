@@ -500,8 +500,8 @@ class ControlCenter : ComponentActivity() {
             if(title!=null) putExtra(Intent.EXTRA_TITLE,title)
         })
     }
-    private fun process(kind:String,uri:Uri)=work(when(kind) {
-        "pack_in" -> "正在校验资源包…"
+    private fun process(kind:String,uri:Uri):Unit=work(when(kind) {
+        "pack_in" -> "正在校验主题…"
         "skin_in","wall_in","wall_folder","wall_pano" -> "正在校验动态资源…"
         "config_in" -> "正在校验并恢复配置…"
         "import" -> "正在识别 ZIP 中的方案…"
@@ -513,8 +513,16 @@ class ControlCenter : ComponentActivity() {
         when(kind) {
             "pack_out" -> ResourcePacks.export(this,uri)
             "pack_in" -> {
-                val result=ResourcePacks.install(this,uri)
-                withContext(Dispatchers.Main){toast(result)}
+                try {
+                    val result=ResourcePacks.install(this,uri)
+                    withContext(Dispatchers.Main){toast(result)}
+                }catch(_:LegacySkinFound){
+                    withContext(Dispatchers.Main){
+                        confirm("识别到旧版皮肤 ZIP。此格式不能并存，导入将替换本机皮肤、布局、按键和轮盘。已备份并确认继续？"){
+                            process("skin_in",uri)
+                        }
+                    }
+                }
             }
             "skin_out" -> SkinPack.export(this,uri)
             "skin_in" -> {
@@ -1334,7 +1342,7 @@ class ControlCenter : ComponentActivity() {
             button("删除此版本",red=true){
                 popup.dismiss()
                 confirm("删除 ${dir.name} 并停用其已选组件？"){
-                    work("正在移除资源包…"){ ResourcePacks.remove(this@ControlCenter,dir) }
+                    work("正在移除主题…"){ ResourcePacks.remove(this@ControlCenter,dir) }
                 }
             }
         }
@@ -2084,7 +2092,7 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(48),dp(48)))
                 put(label(headings[step],22,Color.WHITE,true),12,1f)
             }
-            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "在「主题 → 编辑主题」切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "在「主题 → 编辑」切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
         }
         when(step) {
             0 -> {
@@ -2134,7 +2142,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「主题 → 编辑主题 → 候选栏与操作」切换单双列和动效。")
+                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「主题 → 编辑 → 候选栏与操作」切换单双列和动效。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -2160,7 +2168,7 @@ class ControlCenter : ComponentActivity() {
                 slider("下滑灵敏度","swipe_down",1,9,5)
                 note("越大越灵敏。之后可到「字体与布局」调整。")
                 for((title,hint) in listOf(
-                    "剪贴板与编辑" to "点工具栏剪贴板图标打开历史，长按打开常用语，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「主题 → 编辑主题 → 本机布局编辑器」里重新布局。",
+                    "剪贴板与编辑" to "点工具栏剪贴板图标打开历史，长按打开常用语，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「主题 → 编辑 → 本机布局编辑器」里重新布局。",
                     "英文造词" to "全键盘左滑输入小写、右滑输入大写，继续轻点拼词，空格确认英语候选。",
                     "打字日志" to "需要调整候选时，在「数据导出」开启打字日志，试打后导出 JSONL。默认关闭。",
                     "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",

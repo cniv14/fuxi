@@ -29,6 +29,8 @@ internal data class ResourcePack(val dir:File,val title:String,val pages:Map<Str
     val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},keyHtml?.let{"H5键面"},wall?.let{"背景"},effect?.let{"效果"})
 }
 
+internal class LegacySkinFound:Exception()
+
 internal object ResourcePacks {
     private val targets=linkedMapOf("full" to "布局","minimal26" to "极简26","minimal9" to "极简九宫","numbers" to "数字页")
     private val components=linkedMapOf("键帽" to "keys","图案" to "pattern","H5键面" to "keyHtml","背景" to "background")
@@ -160,12 +162,27 @@ internal object ResourcePacks {
         val stage=File(base,".stage")
         try {
             require(stage.deleteRecursively() && stage.mkdir())
-            requireNotNull(c.contentResolver.openInputStream(uri)).use { copy(it,zip,34*MB) }
-            val binary=zip.inputStream().use { it.read()==80 && it.read()==75 }
-            val report=if(!binary)ThemeImport.convert(zip,stage) else {
-                java.util.zip.ZipInputStream(zip.inputStream()).use {
-                    require(it.nextEntry?.name!="skin.json") { "旧皮肤会替换本机布局，请使用编辑 → 添加布局与组件 → 旧版皮肤迁移" }
+            val binary=requireNotNull(c.contentResolver.openInputStream(uri)).buffered().use { input ->
+                input.mark(64)
+                val isZip=input.read()==80 && input.read()==75
+                input.reset()
+                if(isZip){
+                    val first=ByteArray(64)
+                    var offset=0
+                    while(offset<first.size){
+                        val n=input.read(first,offset,first.size-offset)
+                        if(n<=0)break
+                        offset+=n
+                    }
+                    input.reset()
+                    if(offset>=39 && first[2].toInt()==3 && first[3].toInt()==4 &&
+                        first[26].toInt()==9 && first[27].toInt()==0 &&
+                        String(first,30,9,Charsets.US_ASCII)=="skin.json")throw LegacySkinFound()
                 }
+                copy(input,zip,if(isZip)34*MB else 524288L)
+                isZip
+            }
+            val report=if(!binary)ThemeImport.convert(zip,stage) else {
                 val expected=checkDirectory(zip)
                 ZipFile(zip).use { z ->
                     require(z.size()==expected) { "需要 1–12 个根目录文件" }

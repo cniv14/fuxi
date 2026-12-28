@@ -325,7 +325,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
 
 /** A non-touchable overlay lets a letter reach codes above the IME window. */
 internal class KeyEffects(private val host:View,private val skin:()->KeyboardSkin,private val target:()->PointF?) {
-    private data class Pulse(val x:Float,val y:Float,val time:Long,val spec:ThemeMotion,var end:PointF?=null)
+    private data class Pulse(val x:Float,val y:Float,val time:Long,val spec:ThemeMotion,val glyph:String,var end:PointF?=null)
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign=Paint.Align.CENTER; typeface=Typeface.DEFAULT_BOLD }
     private val active=ArrayList<Pulse>()
     private val d=host.resources.displayMetrics.density
@@ -344,11 +344,11 @@ internal class KeyEffects(private val host:View,private val skin:()->KeyboardSki
         active.clear()
         window.dismiss()
     }
-    fun emit(source:View,spec:ThemeMotion) {
+    fun emit(source:View,spec:ThemeMotion,glyph:String) {
         if(!host.isAttachedToWindow) return
         source.getLocationOnScreen(pos)
         if(active.size>=16) active.removeAt(0)
-        active.add(Pulse(pos[0]+source.width/2f,pos[1]+source.height/2f,SystemClock.uptimeMillis(),spec))
+        active.add(Pulse(pos[0]+source.width/2f,pos[1]+source.height/2f,SystemClock.uptimeMillis(),spec,glyph))
         if(!window.isShowing) {
             host.getLocationOnScreen(pos)
             val extra=min(pos[1],(120*d).toInt()).coerceAtLeast(0)
@@ -394,12 +394,12 @@ internal class KeyEffects(private val host:View,private val skin:()->KeyboardSki
             canvas.translate(x,y)
             canvas.rotate(8*sin(t*2*PI).toFloat())
             paint.textSize=(20-7*t)*d
-            val w=paint.measureText("✦")/2+(8-3*t)*d
+            val w=paint.measureText(p.glyph)/2+(8-3*t)*d
             val h=(15-6*t)*d
             paint.color=colors.alpha(p.spec.tint ?: colors.primary,(245*fade).toInt())
             canvas.drawRoundRect(-w,-h,w,h,h*.68f,h*.68f,paint)
             paint.color=colors.alpha(colors.onPrimary,(255*fade).toInt())
-            canvas.drawText("✦",0f,-(paint.ascent()+paint.descent())/2,paint)
+            canvas.drawText(p.glyph,0f,-(paint.ascent()+paint.descent())/2,paint)
             canvas.restore()
         }
         if(active.isNotEmpty()) layer.postInvalidateOnAnimation()

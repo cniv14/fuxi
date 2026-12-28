@@ -17,7 +17,7 @@
       "label": "动画",
       "choices": [
         "光波",
-        "飞星"
+        "飞字"
       ],
       "default": 1,
       "visibleIf": "enabled"
