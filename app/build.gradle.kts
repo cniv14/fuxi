@@ -12,8 +12,8 @@ android {
         applicationId = "cn.fuxi"
         minSdk = 23
         targetSdk = 36
-        versionCode = 148
-        versionName = "0.2.0-alpha.34-glass.4"
+        versionCode = 149
+        versionName = "0.2.0-alpha.34-glass.5"
         ndk { abiFilters += providers.gradleProperty("buildABI").orElse("arm64-v8a").get().split(",") }
         externalNativeBuild.cmake { arguments += "-DANDROID_STL=c++_shared" }
     }
@@ -37,3 +37,32 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }
 configurations.configureEach { exclude(group = "androidx.profileinstaller", module = "profileinstaller") }
+
+// Keep the existing release task and signing workflow. -Plite builds an update-only APK.
+val updateOnly = providers.gradleProperty("lite").isPresent
+android.buildFeatures.buildConfig = true
+android.defaultConfig.buildConfigField("boolean", "UPDATE_ONLY", updateOnly.toString())
+if (updateOnly) {
+    val base = layout.projectDirectory.dir("src/main")
+    val tree = layout.buildDirectory.dir("lite-resources")
+    val prepareLite by tasks.registering(Sync::class) {
+        into(tree)
+        from(base.dir("res")) {
+            into("res")
+            exclude("raw/*.bin","raw/*.tsv","raw/*.fxd")
+        }
+        from(base.dir("assets/palette")) { into("assets/palette") }
+        val ids = base.dir("res/raw").asFile.listFiles()!!.filter { it.extension in listOf("bin","tsv","fxd") }.map { it.name }
+        inputs.property("rawNames",ids.sorted())
+        doLast {
+            // Preserve R.raw symbols, but never duplicate a model or dictionary.
+            val raw = destinationDir.resolve("res/raw").apply { mkdirs() }
+            ids.forEach { raw.resolve(it).writeText("Lite") }
+        }
+    }
+    android.sourceSets["main"].apply {
+        res.setSrcDirs(listOf(tree.map { it.dir("res") }))
+        assets.setSrcDirs(listOf(tree.map { it.dir("assets") }))
+    }
+    tasks.named("preBuild").configure { dependsOn(prepareLite) }
+}

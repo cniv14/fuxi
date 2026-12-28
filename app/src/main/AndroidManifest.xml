@@ -8,7 +8,7 @@
     <uses-permission android:name="cn.fuxi.mpkg.RENDER"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <queries><package android:name="cn.fuxi.voice"/><package android:name="cn.fuxi.mpkg"/></queries>
-    <application android:label="@string/fuxi_name" android:icon="@mipmap/fuxi_launcher"
+    <application android:name=".input.fuxi.FuxiApplication" android:label="@string/fuxi_name" android:icon="@mipmap/fuxi_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Fuxi">
         <provider android:name="androidx.core.content.FileProvider" android:authorities="cn.fuxi.plugins"
             android:exported="false" android:grantUriPermissions="true">

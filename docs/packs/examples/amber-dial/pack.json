@@ -1,0 +1,34 @@
+{
+  "api": 2,
+  "id": "amber-dial",
+  "version": 1,
+  "themes": [
+    {
+      "name": "琥珀",
+      "day": [
+        "#17222D",
+        "#23303D",
+        "#FFF1DC",
+        "#644C35",
+        "#F3C67A",
+        "#E4A566",
+        "#91DFCD",
+        "#BBCFFF",
+        "#F1DFCE"
+      ]
+    }
+  ],
+  "appearance": {
+    "key_bold": true,
+    "key_border": false,
+    "radius": 12
+  },
+  "wheel": {
+    "symbol_wheel": true,
+    "candidate_wheel": true,
+    "wheel_scale": 95,
+    "wheel_gap": 2,
+    "wheel_alpha": 94,
+    "glass_wheel": true
+  }
+}

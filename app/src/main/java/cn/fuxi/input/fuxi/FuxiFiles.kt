@@ -22,31 +22,18 @@ internal class FuxiFiles(private val context: Context) {
     private val resolver = context.contentResolver
     private fun asset(folder: String, name: String, dir: File) {
         val dest = File(dir,name)
-        if (!dest.exists()) context.assets.open("$folder/$name").use { stream ->
+        if (!dest.exists()) BundledData.asset(context,"$folder/$name").use { stream ->
             dest.outputStream().use { stream.copyTo(it) }
         }
     }
-    // Compressed indexes cannot be mapped from the APK directly. Decompress
-    // once per installed APK, never expose a partially written mapping.
     private fun mapped(id:Int=R.raw.fuxi_pinyin):java.nio.ByteBuffer = synchronized(indexLock) {
-        val name=resources.getResourceEntryName(id)
-        val dir=File(context.codeCacheDir,"fuxi-index").apply { mkdirs() }
-        val file=File(dir,"$name-${File(context.applicationInfo.sourceDir).lastModified()}.fxd")
-        if(!file.isFile) {
-            val temp=File.createTempFile(name,".part",dir)
-            try {
-                resources.openRawResource(id).use { input ->
-                    temp.outputStream().use { output -> check(input.copyTo(output,65536)>8) }
-                }
-                check(temp.renameTo(file)) { "无法解压词典，请检查存储空间" }
-            } finally { temp.delete() }
-        }
+        val file=BundledData.file(context,id)
         file.inputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY,0,it.size()) }
     }
     private companion object { val indexLock=Any() }
     private val reverse=mutableMapOf<Scheme,ReverseCodes>()
     @Synchronized fun reverse(text:String,scheme:Scheme):String? {
-        fun read(id:Int)=resources.openRawResource(id).bufferedReader().use { it.readText() }
+        fun read(id:Int)=BundledData.raw(context,id).bufferedReader().use { it.readText() }
         val index=reverse.getOrPut(scheme) {
             when(scheme) {
                 Scheme.Wubi -> ReverseCodes(read(R.raw.fuxi_wubi86)+"\n"+read(R.raw.extra_wubi))
@@ -61,8 +48,8 @@ internal class FuxiFiles(private val context: Context) {
         val root = File(context.filesDir,"builtin_2")
         val source = File(root,"source").apply { mkdirs() }
         File(root,"user").mkdirs()
-        context.assets.list("builtin")!!.forEach { asset("builtin",it,source) }
-        fun bytes(id: Int) = resources.openRawResource(id).use { it.readBytes() }
+        BundledData.names(context,"builtin").forEach { asset("builtin",it,source) }
+        fun bytes(id: Int) = BundledData.raw(context,id).use { it.readBytes() }
         FuxiEngine.Tables(bytes(R.raw.fuxi_wubi86)+bytes(R.raw.extra_wubi),mapped(),mapped(R.raw.fuxi_natural),
             bytes(R.raw.fuxi_english),root.path,bytes(R.raw.extra_pinyin),bytes(R.raw.extra_natural))
     }
@@ -93,10 +80,10 @@ internal class FuxiFiles(private val context: Context) {
         if(mode.root!=null) return mode.root to mode.id
         val scheme=requireNotNull(mode.scheme)
         val root=NativeTables.prepare(File(context.filesDir,"native_rime"),scheme,
-            { context.assets.open("native/natural.txt").bufferedReader().use { it.readText() } },
+            { BundledData.asset(context,"native/natural.txt").bufferedReader().use { it.readText() } },
             { mapped() },
-            { if(scheme==Scheme.English) listOf(resources.openRawResource(R.raw.fuxi_english))
-              else listOf(resources.openRawResource(R.raw.fuxi_wubi86),resources.openRawResource(R.raw.extra_wubi)) })
+            { if(scheme==Scheme.English) listOf(BundledData.raw(context,R.raw.fuxi_english))
+              else listOf(BundledData.raw(context,R.raw.fuxi_wubi86),BundledData.raw(context,R.raw.extra_wubi)) })
         return root to NativeTables.id(scheme)
     }
 
@@ -115,9 +102,9 @@ internal class FuxiFiles(private val context: Context) {
         if(builtins.isNotEmpty()) try {
             val root=File(context.filesDir,"builtin_2")
             val source=File(root,"source").apply { mkdirs() }
-            for(name in context.assets.list("builtin").orEmpty()) {
+            for(name in BundledData.names(context,"builtin").orEmpty()) {
                 val file=File(source,name)
-                val bundled=context.assets.open("builtin/$name").use { it.readBytes() }
+                val bundled=BundledData.asset(context,"builtin/$name").use { it.readBytes() }
                 if(!file.exists() || !file.readBytes().contentEquals(bundled)) file.writeBytes(bundled)
             }
             prepare()
@@ -167,7 +154,7 @@ internal class FuxiFiles(private val context: Context) {
             val ids=pack.prepare(extra)
             if(!extra) {
                 val defaults=File(stage,"defaults").apply { mkdirs() }
-                context.assets.list("rime")!!.forEach { asset("rime",it,defaults) }
+                BundledData.names(context,"rime").forEach { asset("rime",it,defaults) }
             }
             return ids
         } catch(e:Throwable) {
@@ -213,11 +200,11 @@ internal class FuxiFiles(private val context: Context) {
     fun export(mode: Mode, out: OutputStream) {
         when(mode.scheme) {
             null -> SchemeFiles(File(mode.root!!,"source")).export(out)
-            Scheme.Wubi,Scheme.English -> resources.openRawResource(
+            Scheme.Wubi,Scheme.English -> BundledData.raw(context,
                 if (mode.scheme==Scheme.Wubi) R.raw.fuxi_wubi86 else R.raw.fuxi_english
             ).use {
                 it.copyTo(out)
-                if(mode.scheme==Scheme.Wubi) resources.openRawResource(R.raw.extra_wubi).use { more -> more.copyTo(out) }
+                if(mode.scheme==Scheme.Wubi) BundledData.raw(context,R.raw.extra_wubi).use { more -> more.copyTo(out) }
             }
             Scheme.Pinyin,Scheme.Natural -> {
                 val data = mapped().order(ByteOrder.LITTLE_ENDIAN)
@@ -242,7 +229,7 @@ internal class FuxiFiles(private val context: Context) {
                         stream.write(buf,n,m)
                         stream.write(10)
                     }
-                    resources.openRawResource(if(natural==null) R.raw.extra_pinyin else R.raw.extra_natural)
+                    BundledData.raw(context,if(natural==null) R.raw.extra_pinyin else R.raw.extra_natural)
                         .bufferedReader().useLines { lines ->
                             for(line in lines) stream.write((line.split('\t',limit=3).take(2).joinToString("\t")+"\n").toByteArray())
                         }
@@ -291,8 +278,8 @@ internal class FuxiFiles(private val context: Context) {
         File(predictors,id).takeIf { it.isFile && it.length() in 1L..5_000_000L } else null
     val models get() = File(context.filesDir,"models")
     fun loadModel(id: String) = FuxiEngine.model(id) {
-        if (id=="builtin") resources.openRawResource(R.raw.fuxi_student).use { it.readBytes() } +
-            resources.openRawResource(R.raw.fuxi_rank).use { it.readBytes() }
+        if (id=="builtin") BundledData.raw(context,R.raw.fuxi_student).use { it.readBytes() } +
+            BundledData.raw(context,R.raw.fuxi_rank).use { it.readBytes() }
         else File(models,id).readBytes()
     }
 }

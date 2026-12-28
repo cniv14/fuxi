@@ -112,7 +112,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         effects.emit(source,spec,glyph)
     }
     fun symbolWheel(source:View,x:Float,y:Float,key:Key,direction:Int = -1):Orbit? {
-        if(simple || InterfaceState.owner(ime)!=null || !prefs.flag("symbol_wheel")) return null
+        if(simple || !ThemeParts.wheel(ime) || !prefs.flag("symbol_wheel")) return null
         val items=keyWheel(key,hint(key.up),hint(key.down),shifted,::hint)
         if(items.size !in 2..16 || (direction>=0 && items.size<4)) return null
         val toneIndex=items.indexOfFirst { it.tones.isNotEmpty() }
@@ -375,7 +375,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         selection=prefs.chosen(modes)
         titles=modes.associate { it.key to it.label }
         simple=prefs.flag("minimal_keyboard",false)
-        layout=CustomLayout.forInput(if(InterfaceState.owner(ime)==null)prefs.string("key_layout") else "",simple,prefs.flag("minimal_nine",false))
+        layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
         fun selected(part:String)=ResourcePacks.active(ime,part)
         motion=if(personal)selected("效果")?.motion(ime) else null
         applyPackPages(prefs.flag("minimal_nine",false))
@@ -590,7 +590,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
     fun expandDigit(source:View,x:Float,y:Float,digit:Int):Orbit? {
         dismissNumber()
-        if(simple || InterfaceState.owner(ime)!=null || !prefs.flag("symbol_wheel"))return null
+        if(simple || !ThemeParts.wheel(ime) || !prefs.flag("symbol_wheel"))return null
         val forms=numberForms(digit)
         val shell=Orbit(source,forms.keys.toList(),prefs,numbers=forms.values.toList(),digit=digit) {
             ime.commitText(forms.values.flatten()[it])
@@ -1162,7 +1162,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private val englishDictionary by lazy {
-        ime.resources.openRawResource(cn.fuxi.R.raw.fuxi_english).bufferedReader().useLines { lines ->
+        BundledData.raw(ime,cn.fuxi.R.raw.fuxi_english).bufferedReader().useLines { lines ->
             val ranked=lines.map { it.substringBefore('\t') to (it.substringAfterLast('\t').toDoubleOrNull() ?: 0.0) }
                 .sortedBy { it.second }.map { it.first }.toList()
             EnglishPrefixes(ranked)
@@ -1844,9 +1844,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val model=nextModel.takeIf { nextModelId==id }
             val result=withContext(Dispatchers.Default){
                 val loaded=model ?: runCatching {
-                    if(id=="large") NextTransformer(resources.openRawResource(R.raw.fuxi_next_large).use{it.readBytes()})
+                    if(id=="large") NextTransformer(BundledData.raw(ime,R.raw.fuxi_next_large).use{it.readBytes()})
                     else files.predictor(id)?.let { NextTransformer(it.readBytes()) }
-                }.getOrNull() ?: NextTransformer(resources.openRawResource(R.raw.fuxi_next).use{it.readBytes()})
+                }.getOrNull() ?: NextTransformer(BundledData.raw(ime,R.raw.fuxi_next).use{it.readBytes()})
                 loaded to loaded.suggest(left,snapshot.second)
             }
             if(id!=prefs.string("next_model","large"))return@launch
@@ -2061,6 +2061,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun applyPackPages(nine:Boolean){
+        if(InterfaceState.owner(ime)!=null && prefs.string("key_layout").isNotEmpty())return
         val part=if(!simple)"布局" else if(nine)"极简九宫" else "极简26"
         ResourcePacks.active(ime,part)?.pages?.get(part)?.let { layout=layout.copy(letters=it) }
         ResourcePacks.active(ime,"数字页")?.pages?.get("数字页")?.let { layout=layout.copy(numbers=it) }

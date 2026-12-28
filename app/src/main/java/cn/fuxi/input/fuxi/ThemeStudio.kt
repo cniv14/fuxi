@@ -32,6 +32,18 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
         val manifest=File(root,"pack.json")
         val data=ResourcePacks.parse(manifest)
         api=data.getInt("api")
+        if(api==2 && (source?.name==InterfaceState.owner(context))){
+            ThemeParts.save(context,data)
+            ResourcePacks.saveLayout(context,data)
+            val theme=InterfaceState.current(context) ?: FuxiPrefs(context).let { p ->
+                InterfaceTheme("当前配色",List(9){p.tone(it,false)},List(9){p.tone(it,true)})
+            }
+            val rows=org.json.JSONArray().put(theme.json())
+            data.optJSONArray("themes")?.let { list ->
+                for(i in 0 until list.length())if(rows.length()<16 && list.getJSONObject(i).getString("name")!=theme.name)rows.put(list.get(i))
+            }
+            data.put("themes",rows).put("defaultTheme",theme.name)
+        }
         sourcePack?.let { pack ->
             pack.controls.forEachIndexed { index,option ->
                 data.getJSONArray("controls").getJSONObject(index).put("default",option.value(context,pack.title))

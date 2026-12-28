@@ -25,7 +25,7 @@ internal data class KeyHtml(val document:String?,val ink:Int,val pressedInk:Int,
 internal data class KeyAtlas(val bitmap:android.graphics.Bitmap,val ink:Int,val pressedInk:Int,val geometry:String?)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
                                 val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?,val keyHtml:KeyHtml?,
-                                val themes:List<InterfaceTheme>,val defaultTheme:String?,val controls:List<ThemeOption>,val effect:String?) {
+                                val themes:List<InterfaceTheme>,val defaultTheme:String?,val controls:List<ThemeOption>,val effect:String?,val wheel:Boolean=false,val appearance:Map<String,Any> = emptyMap()) {
     val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},keyHtml?.let{"H5键面"},wall?.let{"背景"},effect?.let{"效果"})
 }
 
@@ -39,6 +39,100 @@ internal object ResourcePacks {
     private val path=Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(json|png|jpg|mp4|html|css|js)")
     private val slot=Regex("[a-z][a-z0-9_-]{0,39}-[1-9][0-9]{0,8}")
     private fun root(c:Context)=File(c.noBackupFilesDir,"fxpacks").apply { mkdirs() }
+    fun directory(c:Context,id:String):File {
+        require(slot.matches(id))
+        val base=File(c.getExternalFilesDir(null) ?: c.filesDir,"themes")
+        return File(base,id)
+    }
+    // External files are editable. Only a validated private snapshot is used by the keyboard.
+    @Synchronized fun expose(c:Context,source:File):File {
+        require(source.parentFile==root(c))
+        val folder=directory(c,source.name)
+        check(folder.isDirectory || folder.mkdirs())
+        for(file in source.listFiles().orEmpty()){
+            val dest=File(folder,file.name)
+            if(!dest.exists() && path.matches(file.name) && file.isFile)file.copyTo(dest)
+        }
+        return folder
+    }
+    @Synchronized fun reload(c:Context,source:File):ResourcePack {
+        require(source.parentFile==root(c) && slot.matches(source.name))
+        val folder=directory(c,source.name)
+        val stage=File(root(c),".reload")
+        val old=File(root(c),".before-"+source.name)
+        check(stage.deleteRecursively() && stage.mkdir())
+        try {
+            val files=requireNotNull(folder.listFiles())
+            require(files.size<=12)
+            var remaining=32*MB
+            for(file in files){
+                require(path.matches(file.name) && file.isFile && file.canonicalFile.parentFile==folder.canonicalFile)
+                val dest=File(stage,file.name)
+                file.inputStream().use { copy(it,dest,remaining.toLong()) }
+                remaining-=dest.length().toInt()
+            }
+            val updated=read(stage,true)
+            require(updated.title==source.name) { "不能修改主题标识和版本" }
+            check(!old.exists() && source.renameTo(old))
+            if(!stage.renameTo(source)){old.renameTo(source);error("重新载入失败")}
+            cache.remove(source)
+            PackAccess.clear(c,source.name)
+            old.deleteRecursively()
+            ThemeParts.load(c,updated,true)
+            prefs(c).edit().remove("preferred/"+source.name).apply()
+            return read(source)
+        }finally{stage.deleteRecursively()}
+    }
+    @Synchronized fun writeSettings(c:Context,source:File){
+        require(InterfaceState.owner(c)==source.name)
+        val file=File(expose(c,source),"pack.json")
+        val doc=parse(file)
+        require(doc.getString("id")+"-"+doc.getInt("version")==source.name)
+        require(doc.optInt("api")==2) { "旧版主题请另存为 ZIP 后重新导入" }
+        ThemeParts.save(c,doc)
+        saveLayout(c,doc)
+        InterfaceState.current(c)?.let { current ->
+            val rows=JSONArray().put(current.json())
+            doc.optJSONArray("themes")?.let { list ->
+                for(i in 0 until list.length())if(list.getJSONObject(i).getString("name")!=current.name)rows.put(list.get(i))
+            }
+            require(rows.length()<=16)
+            doc.put("themes",rows).put("defaultTheme",current.name)
+        }
+        val temp=File(file.parentFile,".settings.tmp")
+        try {
+            temp.writeText(doc.toString())
+            check(temp.length()<=32768) { "主题配置超过 32 KiB，请精简布局" }
+            check(temp.renameTo(file))
+        }finally{temp.delete()}
+    }
+    fun saveLayout(c:Context,doc:JSONObject){
+        if(InterfaceState.owner(c)==null)return
+        val saved=FuxiPrefs(c).string("key_layout")
+        if(saved.isEmpty())return
+        val custom=CustomLayout.read(saved)
+        val pages=doc.optJSONObject("pages") ?: JSONObject()
+        fun page(keys:KeyPage,target:String){
+            val rows=JSONArray()
+            for(row in keys.rows){
+                val cells=JSONArray()
+                for(key in row.keys){
+                    val cell=JSONObject().put("tap",key.main).put("width",key.width.toDouble()).put("before",key.before.toDouble())
+                    for((name,value) in listOf("up" to key.up,"down" to key.down,"hold" to key.hold))
+                        if(value.isNotEmpty() && runCatching { action(value) }.isSuccess)cell.put(name,value)
+                    if(key.wheel.isNotEmpty())cell.put("wheel",JSONArray(key.wheel.map { action(it) }))
+                    cells.put(cell)
+                }
+                rows.put(JSONObject().put("keys",cells).put("weight",row.weight.toDouble()).put("inset",row.inset.toDouble()))
+            }
+            val data=JSONObject().put("rows",rows)
+            layout(data,target)
+            pages.put(target,data)
+        }
+        if(custom.letters!=CustomLayout.default.letters)page(custom.letters,"full")
+        if(custom.numbers!=CustomLayout.default.numbers)page(custom.numbers,"numbers")
+        if(pages.length()>0)doc.put("pages",pages)
+    }
     private fun prefs(c:Context)=c.getSharedPreferences("fxpacks",0)
     fun selected(c:Context,part:String)=prefs(c).getString(part,null)
     fun choose(c:Context,part:String,pack:ResourcePack?) {
@@ -50,6 +144,9 @@ internal object ResourcePacks {
     fun installed(c:Context)=root(c).listFiles().orEmpty().filter { slot.matches(it.name) }.sortedBy { it.name }
     @Synchronized fun remove(c:Context,dir:File) {
         require(dir.parentFile==root(c) && slot.matches(dir.name))
+        prefs(c).edit().remove("wheel/"+dir.name).apply()
+        val user=c.getSharedPreferences("fuxi",0)
+        user.edit().also { e -> user.all.keys.filter { it.startsWith("theme/"+dir.name+"/") }.forEach { e.remove(it) } }.apply()
         InterfaceState.forget(c,dir)
         PackAccess.clear(c,dir.name)
         prefs(c).edit().remove("report/"+dir.name).apply()
@@ -82,6 +179,7 @@ internal object ResourcePacks {
             require(!dest.exists())
             PackAccess.clear(c,pack.title)
             check(stage.renameTo(dest))
+            runCatching { expose(c,dest) }
             return pack.title
         }finally{stage.deleteRecursively()}
     }
@@ -218,6 +316,7 @@ internal object ResourcePacks {
                 zip.copyTo(source,overwrite=true)
             if(!stage.renameTo(dest)){source.delete();error("安装失败")}
             prefs(c).edit().putString("report/"+pack.title,report).apply()
+            runCatching { expose(c,dest) }
             return pack.title+" · "+report
         } finally { stage.deleteRecursively();zip.delete() }
     }
@@ -297,11 +396,15 @@ internal object ResourcePacks {
             KeyRow(List(keys.length()){ j ->
                 val raw=keys.get(j)
                 val k=if(raw is String) JSONObject().put("tap",raw) else raw as JSONObject
-                k.only("tap","up","down","hold","width","before")
+                k.only("tap","up","down","hold","width","before","wheel")
                 val tap=if(target=="numbers" && k.str("tap")=="ABC") "ABC" else action(k.str("tap"))
                 fun gesture(name:String)=if(k.has(name)) action(k.str(name)) else ""
                 Key(tap,gesture("up"),gesture("down"),k.size("width",1f),tap.substringAfter("letters:",""),
-                    hold=gesture("hold"),before=k.size("before",0f))
+                    hold=gesture("hold"),before=k.size("before",0f),wheel=if(k.has("wheel")){
+                        val actions=k.getJSONArray("wheel")
+                        require(actions.length() in 2..16)
+                        List(actions.length()){ action(actions.getString(it)) }
+                    }else emptyList())
             },row.size("inset",0f),row.size("weight",1f))
         })
         val taps=page.rows.flatMap { it.keys }.map { it.main }
@@ -319,7 +422,7 @@ internal object ResourcePacks {
         val api=m.get("api") as Int
         require(api in 1..2) { "仅支持资源包 API 1 和 2" }
         if(api==1)m.only("api","id","version","layout","keys","background")
-        else m.only("api","id","version","pages","themes","defaultTheme","controls","effect",*components.values.toTypedArray())
+        else m.only("api","id","version","pages","themes","defaultTheme","controls","effect","wheel","appearance",*components.values.toTypedArray())
         val controls=ThemeOption.parse(m)
         val effect=if(m.has("effect"))m.str("effect").also { require(it in listOf("rise","wave")) } else null
         val themes=if(m.has("themes")){
@@ -489,7 +592,7 @@ internal object ResourcePacks {
         }else null
         val html=if(template!=null)KeyHtml(sheet,color(template.str("ink")),
             color(template.str("pressedInk")),requireNotNull(access),template.str("panel").ifEmpty { null },author) else null
-        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect).also { require(it.parts.isNotEmpty() || themes.isNotEmpty()) }
+        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect,m.has("wheel"),ThemeParts.parse(m)).also { require(it.parts.isNotEmpty() || themes.isNotEmpty() || it.wheel || it.appearance.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri){
@@ -560,6 +663,8 @@ internal object ResourcePacks {
                 m.put("themes",JSONArray(options.map { it.json() }))
                 m.put("defaultTheme",options.first().name)
             }
+            ThemeParts.save(c,m)
+            saveLayout(c,m)
             require(m.length()>3) { "请先启用资源包组件" }
             File(stage,"pack.json").writeText(m.toString())
             val entries=requireNotNull(stage.listFiles())

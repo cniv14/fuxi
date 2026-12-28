@@ -25,7 +25,7 @@ internal object InterfaceState {
     fun mixed(c:Context)=store(c).getBoolean("mixed",false) ||
         (owner(c)==null && ResourcePacks.slots.any { store(c).contains(it) })
     fun title(c:Context):String=when {
-        mixed(c)->"自定义组合"
+        mixed(c) && owner(c)==null->"自定义组合"
         else->owner(c)?.let { ResourcePacks.displayName(c,it) } ?: if(FuxiPrefs(c).flag("minimal_keyboard",false)) "极简" else "经典"
     }
     fun edit(c:Context):SharedPreferences.Editor {
@@ -64,6 +64,7 @@ internal object InterfaceState {
     }
     fun select(c:Context,pack:ResourcePack?,legacy:Boolean=false,minimal:Boolean=false){
         require(pack==null || pack.dir.isDirectory)
+        if(pack!=null)ThemeParts.load(c,pack)
         val editor=edit(c).putString("owner",pack?.title).remove("mixed")
         if(!legacy)FuxiPrefs(c).set("minimal_keyboard",pack==null && minimal)
         for(slot in ResourcePacks.slots)editor.putString(slot,pack?.takeIf { slot in it.parts }?.title)

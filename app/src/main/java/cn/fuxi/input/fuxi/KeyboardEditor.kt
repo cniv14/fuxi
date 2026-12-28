@@ -23,7 +23,12 @@ class KeyboardEditor : ComponentActivity() {
     private val prefs by lazy { FuxiPrefs(this) }
     private val modes by lazy { FuxiFiles(this).modes() }
     private val titles by lazy { modes.associate { it.key to it.label } }
-    private val saved by lazy { CustomLayout.read(prefs.string("key_layout")) }
+    private val saved by lazy {
+        val base=CustomLayout.read(prefs.string("key_layout"))
+        if(InterfaceState.owner(this)==null || prefs.string("key_layout").isNotEmpty())base
+        else base.copy(letters=ResourcePacks.active(this,"布局")?.pages?.get("布局") ?: base.letters,
+            numbers=ResourcePacks.active(this,"数字页")?.pages?.get("数字页") ?: base.numbers)
+    }
     private var draft=CustomLayout.default
     private var creating=false
     private val chooseImage=registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -124,7 +129,7 @@ class KeyboardEditor : ComponentActivity() {
                 fun saveLayout() {
                     if(draft.wallpaper!=saved.wallpaper)prefs.set("scene",0)
                     useLayout(prefs,draft,layoutChoices(this@KeyboardEditor,prefs))
-                    ResourcePacks.choose(this@KeyboardEditor,"布局",null)
+                    if(InterfaceState.owner(this@KeyboardEditor)==null)ResourcePacks.choose(this@KeyboardEditor,"布局",null)
                     message("已保存，下次打开键盘时生效")
                     finish()
                 }
@@ -610,7 +615,7 @@ class KeyboardEditor : ComponentActivity() {
                 line { cell(label(description,13,accent)) }
                 return@with
             }
-            if(!key.cursor && key.main!=" ") option("按键轮盘",if(key.wheel.isEmpty()) "自定义方向和选项" else "已配置 ${key.wheel.size} 项") {
+            if(ThemeParts.wheel(this@KeyboardEditor) && !key.cursor && key.main!=" ") option("按键轮盘",if(key.wheel.isEmpty()) "自定义方向和选项" else "已配置 ${key.wheel.size} 项") {
                 editWheel()
             }
             option("键帽文字",key.caption.ifEmpty { "自动" }) {
@@ -759,7 +764,7 @@ class KeyboardEditor : ComponentActivity() {
                 .setPositiveButton("应用") { _,_ ->
                     if(validWheel(actions)) {
                         update(key.copy(wheel=actions.toList()))
-                        if(!prefs.flag("symbol_wheel")) message("请在候选设置中启用按键轮盘")
+                        if(!prefs.flag("symbol_wheel")) message("请在当前主题中启用按键轮盘")
                     } else message("请检查轮盘选项")
                 }.show()
         }

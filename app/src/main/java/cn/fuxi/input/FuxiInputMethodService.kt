@@ -66,6 +66,12 @@ class FuxiInputMethodService : InputMethodService() {
     }
     override fun onEvaluateFullscreenMode() = false
     override fun onCreateInputView(): View {
+        if(cn.fuxi.BuildConfig.UPDATE_ONLY && !cn.fuxi.input.fuxi.BundledData.current(this)){
+            return android.widget.TextView(this).apply {
+                text="伏羲 Lite 缺少资源，请先安装并打开 Full 版。"
+                setPadding(32,56,32,56)
+            }
+        }
         val keyboard=FuxiKeyboard(this)
         board=keyboard
         return object:android.widget.FrameLayout(this) {

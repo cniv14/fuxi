@@ -51,7 +51,7 @@ def schema_check(doc, schema):
             hits = len(rule[kind]) - len(errors)
             if not hits or (kind == "oneOf" and hits != 1):
                 raise ValueError(f"{loc}: {kind} failed: " + " | ".join(errors)[:800])
-        actual = {str:"string", dict:"object", list:"array", int:"integer", float:"number"}.get(type(value))
+        actual = {bool:"boolean", str:"string", dict:"object", list:"array", int:"integer", float:"number"}.get(type(value))
         expected = rule.get("type")
         require(actual and (not expected or expected == actual or
                             (expected == "number" and actual == "integer")), f"{loc}: expected {expected}")

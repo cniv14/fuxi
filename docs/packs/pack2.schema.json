@@ -42,6 +42,16 @@
       "required": [
         "effect"
       ]
+    },
+    {
+      "required": [
+        "wheel"
+      ]
+    },
+    {
+      "required": [
+        "appearance"
+      ]
     }
   ],
   "properties": {
@@ -685,6 +695,163 @@
           }
         }
       }
+    },
+    "wheel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "candidate_wheel": {
+          "type": "boolean"
+        },
+        "symbol_wheel": {
+          "type": "boolean"
+        },
+        "glass_wheel": {
+          "type": "boolean"
+        },
+        "wheel_scale": {
+          "type": "integer",
+          "minimum": 70,
+          "maximum": 150
+        },
+        "wheel_dx": {
+          "type": "integer",
+          "minimum": -60,
+          "maximum": 60
+        },
+        "wheel_dy": {
+          "type": "integer",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "wheel_travel": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 100
+        },
+        "wheel_alpha": {
+          "type": "integer",
+          "minimum": 40,
+          "maximum": 100
+        },
+        "wheel_gap": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "wheel_line": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "wheel_bg": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "wheel_fg": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "wheel_highlight": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "word_wheel": {
+          "type": "string",
+          "pattern": "^((Raise|Pin|Pick|Lower|Forget|Reset)(,(Raise|Pin|Pick|Lower|Forget|Reset))*)?$"
+        }
+      }
+    },
+    "appearance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key_bare": {
+          "type": "boolean"
+        },
+        "key_border": {
+          "type": "boolean"
+        },
+        "key_bold": {
+          "type": "boolean"
+        },
+        "inverse_keys": {
+          "type": "boolean"
+        },
+        "liquid": {
+          "type": "boolean"
+        },
+        "glass_menu": {
+          "type": "boolean"
+        },
+        "glass_sentence": {
+          "type": "boolean"
+        },
+        "glass_code": {
+          "type": "boolean"
+        },
+        "glow": {
+          "type": "boolean"
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 180,
+          "maximum": 340
+        },
+        "keyboard_top": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40
+        },
+        "keyboard_bottom": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
+        },
+        "candidate_top": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "candidate_bottom": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40
+        },
+        "glass": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 85
+        },
+        "key_opacity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "gradient": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "night/key_opacity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "night/gradient": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
     }
   },
   "$defs": {
@@ -715,7 +882,7 @@
     },
     "action": {
       "type": "string",
-      "pattern": "^([a-z0-9.,!?@_+-]|letters:(abc|def|ghi|jkl|mno|pqrs|tuv|wxyz)|⌫|⇧|↵| |123|符号|language|分词|锁定|，|。|Spacer)$"
+      "pattern": "^([a-z0-9.,!?@_*/=+-]|letters:(abc|def|ghi|jkl|mno|pqrs|tuv|wxyz)|⌫|⇧|↵| |123|符号|language|分词|锁定|，|。|Spacer)$"
     },
     "row": {
       "type": "object",
@@ -779,6 +946,14 @@
           "type": "number",
           "minimum": 0,
           "maximum": 4
+        },
+        "wheel": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/action"
+          }
         }
       }
     },
@@ -854,6 +1029,14 @@
           "type": "number",
           "minimum": 0,
           "maximum": 4
+        },
+        "wheel": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/action"
+          }
         }
       }
     },

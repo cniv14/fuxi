@@ -93,10 +93,15 @@ class Interface(unittest.TestCase):
     def test_navigation_and_export(self):
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
         for fragment in ["0 -> interfacePicker()","1 -> editInterface()","in 20..24 ->",
-                         'tool(R.drawable.ic_clip_add,"导入主题")','tool(R.drawable.ic_clip_edit,"编辑主题")','InterfaceState.select(this@ControlCenter,pack)',
+                         'tool(R.drawable.ic_clip_add,"导入主题")','tool(R.drawable.ic_clip_edit,"编辑 · "+title){open(1)}','InterfaceState.select(this@ControlCenter,pack)',
                          'InterfaceState.palette(this@ControlCenter,t)','InterfaceState.undo(this@ControlCenter)']:
             self.assertIn(fragment,control)
         self.assertEqual(control.count('pick("pack_in")'),1)
+        self.assertIn('tool(R.drawable.ic_baseline_settings_24,"设置 · "+title){open(25)}',control)
+        self.assertIn('26 -> studioPage()',control)
+        self.assertNotIn('setTitle("AI 工作室 · "',control)
+        self.assertIn('ThemeParts.wheel(context)',(SOURCE/'CompositionView.kt').read_text())
+        self.assertEqual((SOURCE/'FuxiKeyboard.kt').read_text().count('!ThemeParts.wheel(ime)'),2)
         for slot in ("布局","极简26","极简九宫","数字页"):
             self.assertIn(f'picker(controls,"{slot}"',control)
         self.assertIn('item("添加布局与组件"',control)

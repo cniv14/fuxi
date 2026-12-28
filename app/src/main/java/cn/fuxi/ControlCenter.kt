@@ -78,6 +78,11 @@ class ControlCenter : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         val state=savedInstanceState
         super.onCreate(state)
+        if(BuildConfig.UPDATE_ONLY && !BundledData.current(this)){
+            toast("Lite 仅用于升级，请先安装并打开 Full 版完成资源准备。")
+            finish()
+            return
+        }
         val start=if(!intent.hasExtra("page") && !p.flag("guide_v4",false)) 8
             else intent.getIntExtra("page",-1).coerceIn(-1,19)
         candidateTab=state?.getInt("candidateTab",0) ?: 0
@@ -288,7 +293,15 @@ class ControlCenter : ComponentActivity() {
             }
         }
     }
+    private var closeStudio:(()->Unit)?=null
+    override fun onDestroy(){
+        closeStudio?.invoke()
+        closeStudio=null
+        super.onDestroy()
+    }
     private fun show(y:Int=position) {
+        closeStudio?.invoke()
+        closeStudio=null
         generation++
         loadingSections=0
         pendingY=y
@@ -304,6 +317,7 @@ class ControlCenter : ComponentActivity() {
             0 -> interfacePicker()
             1 -> editInterface()
             25 -> themeConfig()
+            26 -> studioPage()
             in 20..24 -> {
                 body.line(0){
                     put(chip(" ‹ 返回 "){ back() })
@@ -341,7 +355,7 @@ class ControlCenter : ComponentActivity() {
     }
     private fun findSetting() {
         val pages=titles.indices.map { i -> Triple(titles[i],notes[i],i) }+listOf(
-            Triple("经典 · 轮盘","轮盘 位置 配色 长按",23),
+            Triple("主题 · 轮盘","轮盘 位置 配色 长按",23),
             Triple("候选栏设置","滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 动效 单双列 编码",13),
             Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
@@ -374,7 +388,7 @@ class ControlCenter : ComponentActivity() {
         val dialog=AlertDialog.Builder(this).setView(container).setNegativeButton("关闭",null).create()
         fun update() {
             val terms=query.text.toString().trim().split(Regex("\\s+"))
-            val matches=pages.filter { it.third!=23 || classic }.filter { (title,detail,_) -> terms.all { (title+detail).contains(it,true) } }.distinctBy { it.third }
+            val matches=pages.filter { it.third!=23 || ThemeParts.wheel(this) }.filter { (title,detail,_) -> terms.all { (title+detail).contains(it,true) } }.distinctBy { it.third }
             results.adapter=ArrayAdapter(this,android.R.layout.simple_list_item_1,matches.map { it.first }.ifEmpty { listOf("没有匹配项，试试其他关键词") })
             fun open(index:Int) {
                 val target=matches.getOrNull(index)?.third ?: return
@@ -440,6 +454,16 @@ class ControlCenter : ComponentActivity() {
         card("快速上手") {
             item("使用引导","启用、选方案、试打和手势") { go(8) }
             put(EditText(this@ControlCenter).apply { hint="在这里试打 · nihao 或 wqvb"; textSize=16f; setSingleLine() })
+        }
+        val dataStatus=label("",13,muted).apply { gravity=Gravity.CENTER }
+        body.put(dataStatus,14)
+        if(BuildConfig.UPDATE_ONLY)dataStatus.text="Lite  ·  正在使用已保存的资源"
+        else {
+            dataStatus.text="Full  ·  正在准备资源，完成后可用 Lite 更新"
+            lifecycleScope.launch {
+                val ok=withContext(Dispatchers.IO){runCatching { BundledData.install(applicationContext); BundledData.current(applicationContext) }.getOrDefault(false)}
+                dataStatus.text=if(ok)"Full  ·  资源已就绪，可使用 Lite 更新" else "资源保存失败，请检查存储空间后重新打开 Full"
+            }
         }
         val network=if(p.pure) "纯血 Rime" else if(p.flag("cloud_on",false)) "已开启云端候选" else "本地输入"
         body.put(label("伏羲输入法   ${packageManager.getPackageInfo(packageName,0).versionName}   ·   cn.fuxi   ·   $network",12,muted).apply { gravity=Gravity.CENTER },20)
@@ -537,7 +561,9 @@ class ControlCenter : ComponentActivity() {
             "pack_in" -> {
                 try {
                     val result=ResourcePacks.install(this,uri)
-                    withContext(Dispatchers.Main){toast(result)}
+                    val installed=ResourcePacks.installed(this).first { it.name==result.substringBefore(" · ") }
+                    InterfaceState.select(this,ResourcePacks.read(installed))
+                    withContext(Dispatchers.Main){toast(result);go(1)}
                 }catch(_:LegacySkinFound){
                     withContext(Dispatchers.Main){
                         confirm("识别到旧版皮肤 ZIP。此格式不能并存，导入将替换本机皮肤、布局、按键和轮盘。已备份并确认继续？"){
@@ -704,37 +730,72 @@ class ControlCenter : ComponentActivity() {
         }
     }
     private fun interfacePicker(){
+        val ctx=this
         val owner=InterfaceState.owner(this)
-        val mixed=InterfaceState.mixed(this)
+        val simple=p.flag("minimal_keyboard",false)
         val installed=ResourcePacks.installed(this)
-        card {
-            line(0) {
-                put(label(InterfaceState.title(this@ControlCenter),18,ink,true),0,1f)
-                tool(R.drawable.ic_clip_add,"导入主题"){ pick("pack_in") }
-                tool(R.drawable.ic_clip_edit,"编辑主题"){ go(1) }
-                tool(R.drawable.ic_baseline_settings_24,"配置主题"){ go(25) }
-            }
-            builtInThemes()
-            if(classic)item("轮盘","长按操作、位置与配色"){go(23)}
-            if(classic)item("背景","罗盘、鎏金时钟与超立方体"){go(20)}
-            line {
-                tool(R.drawable.ic_fx_spark,"AI 工作室"){chooseStudio()}
-                put(chip("AI 工作室  ·  对话与预览"){chooseStudio()},0,1f)
-            }
+        body.line {
+            put(label("主题库",18,ink,true),0,1f)
+            tool(R.drawable.ic_clip_add,"导入主题"){ pick("pack_in") }
         }
-        if(installed.isEmpty())body.note("点 ＋ 导入伏羲主题、小狐狸布局与图标、同文配色或中文兔主题。")
-        if(installed.isNotEmpty())card("已导入"){
-            for(dir in installed){
-                val checked=owner==dir.name && !mixed
-                button((if(checked)"✓ " else "")+ResourcePacks.displayName(this@ControlCenter,dir.name),checked){
-                    work("正在切换主题…",false){
-                        val pack=ResourcePacks.read(dir)
-                        InterfaceState.select(this@ControlCenter,pack)
+        fun row(title:String,dir:File?,minimal:Boolean){
+            val selected=dir?.name==owner && simple==minimal
+            var colors=InterfaceState.builtins[if(minimal)1 else 0].day
+            var keys=listOf(10,9,9,5)
+            val thumb=object:View(ctx){
+                val brush=Paint(Paint.ANTI_ALIAS_FLAG)
+                override fun onDraw(canvas:Canvas){
+                    val w=width.toFloat();val h=height.toFloat()
+                    brush.color=colors[0]
+                    canvas.drawRoundRect(0f,0f,w,h,dp(8).toFloat(),dp(8).toFloat(),brush)
+                    val unit=(h-dp(9))/keys.size
+                    keys.forEachIndexed { y,n ->
+                        val cell=(w-dp(6))/n
+                        repeat(n){ x ->
+                            val left=dp(3)+x*cell;val top=dp(6)+y*unit
+                            brush.color=if(x==n-1 && y==keys.lastIndex)colors[4] else ColorUtils.blendARGB(colors[0],colors[2],if(minimal).25f else .45f)
+                            canvas.drawRoundRect(left,top,left+cell-dp(1),top+unit-dp(1),dp(1).toFloat(),dp(1).toFloat(),brush)
+                        }
                     }
                 }
             }
-            note("缺少的组件使用内置外观。重新打开键盘生效。")
+            val token=generation
+            if(dir!=null)lifecycleScope.launch {
+                val pack=withContext(Dispatchers.IO){runCatching { ResourcePacks.read(dir) }.getOrNull()}
+                if(token==generation && pack!=null){
+                    colors=pack.themes.find { it.name==pack.defaultTheme }?.day ?: colors
+                    pack.pages["布局"]?.let { keys=it.rows.map { r->r.keys.size } }
+                    thumb.invalidate()
+                }
+            }
+            fun open(target:Int){
+                if(selected){if(target==0)show() else go(target);return}
+                if(dir==null){
+                    InterfaceState.select(ctx,null,minimal=minimal)
+                    if(target==0)show() else go(target)
+                }else work("正在打开主题…",false){
+                    val pack=ResourcePacks.read(dir)
+                    InterfaceState.select(this@ControlCenter,pack)
+                    if(target!=0)withContext(Dispatchers.Main){go(target)}
+                }
+            }
+            body.line(9){
+                background=tile(if(selected)ColorUtils.blendARGB(surface,accent,.11f) else surface,16)
+                setPadding(dp(12),dp(12),dp(4),dp(12))
+                addView(thumb,LinearLayout.LayoutParams(dp(72),dp(44)))
+                put(column().apply {
+                    put(label(title,16,ink,true).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END })
+                    put(label(if(selected)"✓  使用中" else if(dir==null)"内置" else "已导入",12,if(selected)accent else muted),2)
+                },10,1f)
+                tool(R.drawable.ic_clip_edit,"编辑 · "+title){open(1)}
+                tool(R.drawable.ic_baseline_settings_24,"设置 · "+title){open(25)}
+                setOnClickListener { open(0) }
+            }
         }
+        row("经典",null,false)
+        row("极简",null,true)
+        for(dir in installed)row(ResourcePacks.displayName(this,dir.name),dir,false)
+        body.note("点主题切换。右侧可直接切换并编辑或配置对应主题。")
     }
 
     private fun themeConfig(){
@@ -792,10 +853,8 @@ class ControlCenter : ComponentActivity() {
                 }
             }
         }
-        if(classic)card("经典主题"){
-            item("背景","罗盘、时钟与四维超立方体"){go(20)}
-            item("轮盘","动作、位置与配色"){go(23)}
-        }
+        if(classic)card("经典主题"){ item("背景","罗盘、时钟与四维超立方体"){go(20)} }
+        if(ThemeParts.wheel(this))card { item("轮盘","动作、位置与配色"){go(23)} }
         val sources=(listOfNotNull(owner)+listOf("效果","背景","H5键面").mapNotNull { ResourcePacks.selected(this,it) }).distinct()
         val token=generation
         lifecycleScope.launch {
@@ -874,11 +933,9 @@ class ControlCenter : ComponentActivity() {
         }
     }
 
-    private fun chooseStudio(){
-        val installed=ResourcePacks.installed(this)
-        val names=listOf("新建 · 标准 26 键")+installed.map { "复制 · "+ResourcePacks.displayName(this,it.name) }
-        AlertDialog.Builder(this).setTitle("选择主题工作区").setItems(names.toTypedArray()){ _,i ->
-            val source=installed.getOrNull(i-1)
+    private fun studioPage(){
+        body.line { put(chip(" ‹ 返回 "){back()});put(label("AI 工作室",21,ink,true),12,1f) }
+        val source=ResourcePacks.installed(this).find { it.name==InterfaceState.owner(this) }
             val studio=ThemeStudio(applicationContext,source)
             val token=generation
             lifecycleScope.launch {
@@ -886,17 +943,16 @@ class ControlCenter : ComponentActivity() {
                 try{
                     val picture=withContext(Dispatchers.IO){studio.open()}
                     if(token==generation && !isFinishing){
-                        studioDialog(studio,source?.name ?: "新主题",picture)
+                        studioEditor(studio,InterfaceState.title(this@ControlCenter),picture)
                         opened=true
                     }
                 }catch(e:CancellationException){throw e}
                 catch(_:Exception){toast("主题无法读取，请检查安装文件与大小")}
                 finally{if(!opened)withContext(NonCancellable+Dispatchers.IO){studio.close()}}
             }
-        }.show()
     }
 
-    private fun studioDialog(studio:ThemeStudio,name:String,initial:StudioFrame){
+    private fun studioEditor(studio:ThemeStudio,name:String,initial:StudioFrame){
         var frame=initial
         val profiles=AiProfiles(this)
         val slot=profiles.studio
@@ -930,15 +986,13 @@ class ControlCenter : ComponentActivity() {
         val review=CheckBox(this).apply { text="本次工作室会话允许模型请求看图 · 每次确认" }
         var offerPreview:(()->Unit)?=null
         val status=label("工作区仅保留到关闭，原主题不变。",13,muted)
-        val popup=AlertDialog.Builder(this).setTitle("AI 工作室 · "+name)
-            .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("关闭",null).create()
+        box.put(label(name,17,ink,true))
+        box.background=tile(surface,18)
         var running=false
         var closed=false
         fun perform(saving:Boolean=false,task:()->StudioFrame?){
             if(running || closed)return
             running=true
-            popup.setCancelable(false)
-            popup.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled=false
             status.text="正在处理…"
             lifecycleScope.launch {
                 try{
@@ -948,9 +1002,8 @@ class ControlCenter : ComponentActivity() {
                         val offer=offerPreview
                         if(offer!=null && review.isChecked)box.post { if(!closed && !running && review.isChecked)offer() }
                     }else if(result==null){
-                        popup.dismiss()
+                        back()
                         toast("已另存主题。请在主题列表选择，编辑页可导出 ZIP。")
-                        show()
                     }else{
                         frame=result
                         description.text=preview.bind(frame)
@@ -965,8 +1018,6 @@ class ControlCenter : ComponentActivity() {
                     offerPreview=null
                     if(closed || isDestroyed)withContext(NonCancellable+Dispatchers.IO){studio.close()}
                     else{
-                        popup.setCancelable(true)
-                        popup.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled=true
                     }
                 }
             }
@@ -1109,35 +1160,60 @@ class ControlCenter : ComponentActivity() {
                 perform(true) { studio.save();null }
             }
         }
-        popup.setOnDismissListener {
+        closeStudio={
             closed=true
             preview.close()
             if(!running)lifecycleScope.launch(NonCancellable+Dispatchers.IO){studio.close()}
         }
-        popup.show()
+        body.put(box,10)
     }
 
     private fun editInterface(){
+        val owner=InterfaceState.owner(this)
+        val folder=ResourcePacks.installed(this).find { it.name==owner }
         card("正在编辑 · "+InterfaceState.title(this)){
+            item("AI 工作室","对话修改 · 预览 · 另存副本"){go(26)}
+            item("配色与参数","编辑当前主题"){go(25)}
+            if(folder!=null){
+                val enabled=ThemeParts.wheel(this@ControlCenter)
+                button(if(enabled)"移除轮盘组件" else "添加轮盘组件"){
+                    InterfaceState.store(this@ControlCenter).edit().putBoolean("wheel/"+folder.name,!enabled).apply()
+                    show()
+                }
+            }
+            if(ThemeParts.wheel(this@ControlCenter))item("轮盘","外观、候选动作与按键轮盘"){go(23)}
             item("AI 服务","默认密钥与工作室独立配置"){go(18)}
-            note("组件和颜色单独保存，不改写原包。布局编辑器与原有键盘设置仍单独保存。")
+
             if(InterfaceState.canUndo(this@ControlCenter))button("撤销上次主题、组件或配色切换"){
                 InterfaceState.undo(this@ControlCenter)
                 show()
             }
             button("另存主题 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
-            note("仅保存已选包组件和配色，不包含授权、本机布局预设或输入数据。")
+            note("包含主题配色、组件和轮盘配置，不包含授权与输入数据。")
+        }
+        if(folder!=null)card("主题目录"){
+            val dir=ResourcePacks.directory(this@ControlCenter,folder.name)
+            put(label(dir.path,13,muted).apply { setTextIsSelectable(true) })
+            if(!dir.isDirectory)button("展开到目录"){work("展开主题…"){ResourcePacks.expose(this@ControlCenter,folder)}}
+            else {
+                line {
+                    button("写入配置",true){work("保存主题…"){ResourcePacks.writeSettings(this@ControlCenter,folder)}}
+                    button("重新载入"){confirm("使用目录中的文件替换当前主题配置，并重置该主题的网页授权？"){
+                        work("校验并载入…"){InterfaceState.select(this@ControlCenter,ResourcePacks.reload(this@ControlCenter,folder))}
+                    }}
+                }
+            }
         }
         if(p.flag("minimal_keyboard",false))keyboardMode()
         card("布局与素材"){
             item("添加布局与组件","完整、极简、数字页 · 图案 · H5 · 视频 · 联动与权限"){go(24)}
-            item("本机布局编辑器","新建或修改键位、工具栏与预设"){openEditor()}
+            if(!p.flag("minimal_keyboard",false))item("布局编辑器","修改当前主题的键位、工具栏与预设"){openEditor()}
             item("候选栏与操作","键盘高度、手势、字体与候选"){go(13)}
             item("剪贴板布局","侧栏位置、按钮顺序与卡片样式"){go(15)}
         }
         card("外观细节"){
             item("键帽与玻璃","文字、边框、透明度"){go(21)}
-            if(!p.flag("minimal_keyboard",false))item("壁纸","图片、视频和四维背景"){go(20)}
+            if(classic)item("壁纸","图片、视频和四维背景"){go(20)}
 
         }
     }
@@ -1714,7 +1790,7 @@ class ControlCenter : ComponentActivity() {
             }
             note("可直接导入图片、GIF、动态 WebP、静音循环视频、Wallpaper Engine ZIP 或 scene.pkg。解压后请选择单个项目目录。限 128 MiB，场景取最多 8 层做触摸视差，不执行脚本。")
         }
-        if(skinTab==3 && classic)card("经典 · 轮盘操作"){
+        if(skinTab==3 && ThemeParts.wheel(this))card("轮盘操作"){
             toggle("玻璃效果","glass_wheel",p.flag("liquid",false),true)
             toggle("长按候选显示轮盘","candidate_wheel")
             item("候选轮盘选项",p.wordWheel.joinToString(" · ") { it.title }) { editCandidateWheel() }
@@ -1729,12 +1805,12 @@ class ControlCenter : ComponentActivity() {
             adjust("垂直偏移（dp）","wheel_dy",WheelSettings.vertical,0)
             note("负值向左或向上，正值向右或向下。")
             button("恢复轮盘默认设置") {
-                p.store.edit().remove("wheel_travel").remove("wheel_scale").remove("wheel_dx").remove("wheel_dy").apply()
+                p.clearTheme("wheel_travel","wheel_scale","wheel_dx","wheel_dy")
                 show()
             }
             note("沿圆环拖到目标后松开，移回中心取消。忘记会清除本地学习和优先级，内置词仍可出现。")
         }
-        if(skinTab==3 && classic)card("轮盘皮肤"){
+        if(skinTab==3 && ThemeParts.wheel(this))card("轮盘皮肤"){
             val skin=KeyboardSkin(p)
             for((key,title,default) in listOf(Triple("wheel_bg","扇面",skin.surface),Triple("wheel_fg","文字",skin.ink),Triple("wheel_highlight","选中",skin.primary))){
                 val color=p.number(key,default)
@@ -1750,7 +1826,7 @@ class ControlCenter : ComponentActivity() {
             slider("描边粗细","wheel_line",0,4,1)
             line {
 
-                button("恢复配色"){p.store.edit().remove("wheel_bg").remove("wheel_fg").remove("wheel_highlight").apply();show()}
+                button("恢复配色"){p.clearTheme("wheel_bg","wheel_fg","wheel_highlight");show()}
             }
         }
         if(skinTab==4)resourceCards()
