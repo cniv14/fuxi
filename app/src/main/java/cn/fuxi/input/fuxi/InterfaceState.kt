@@ -97,6 +97,7 @@ internal object InterfaceState {
     fun forget(c:Context,dir:File){
         val p=store(c)
         val editor=p.edit().remove("undo").remove("preferred/"+dir.name)
+        for(key in p.all.keys)if(key.startsWith("option/"+dir.name+"/"))editor.remove(key)
         if(owner(c)==dir.name){
             editor.remove("owner")
             colors(editor,null)

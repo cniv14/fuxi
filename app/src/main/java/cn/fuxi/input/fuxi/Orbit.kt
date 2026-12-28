@@ -91,11 +91,6 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         try { popup.showAtLocation(anchor,Gravity.LEFT or Gravity.TOP,left,top) }
         catch(_:WindowManager.BadTokenException) { return false }
         if(prefs.flag("haptics")) anchor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        if(prefs.flag("glow",false)) {
-            pivotX=originX; pivotY=originY
-            scaleX=.82f; scaleY=.82f; alpha=.1f
-            animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(115).start()
-        }
         return true
     }
     fun move(event:MotionEvent) {
@@ -330,7 +325,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
 
 /** A non-touchable overlay lets a letter reach codes above the IME window. */
 internal class KeyEffects(private val host:View,private val skin:()->KeyboardSkin,private val target:()->PointF?) {
-    private data class Pulse(val x:Float,val y:Float,val time:Long,val title:String,var end:PointF?=null)
+    private data class Pulse(val x:Float,val y:Float,val time:Long,val spec:ThemeMotion,var end:PointF?=null)
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign=Paint.Align.CENTER; typeface=Typeface.DEFAULT_BOLD }
     private val active=ArrayList<Pulse>()
     private val d=host.resources.displayMetrics.density
@@ -349,11 +344,11 @@ internal class KeyEffects(private val host:View,private val skin:()->KeyboardSki
         active.clear()
         window.dismiss()
     }
-    fun emit(source:View,title:String) {
+    fun emit(source:View,spec:ThemeMotion) {
         if(!host.isAttachedToWindow) return
         source.getLocationOnScreen(pos)
         if(active.size>=16) active.removeAt(0)
-        active.add(Pulse(pos[0]+source.width/2f,pos[1]+source.height/2f,SystemClock.uptimeMillis(),title))
+        active.add(Pulse(pos[0]+source.width/2f,pos[1]+source.height/2f,SystemClock.uptimeMillis(),spec))
         if(!window.isShowing) {
             host.getLocationOnScreen(pos)
             val extra=min(pos[1],(120*d).toInt()).coerceAtLeast(0)
@@ -374,13 +369,13 @@ internal class KeyEffects(private val host:View,private val skin:()->KeyboardSki
         val it=active.iterator()
         while(it.hasNext()) {
             val p=it.next()
-            val t=(now-p.time)/335f
+            val t=(now-p.time)/p.spec.duration.toFloat()
             if(t>=1f) { it.remove(); continue }
             val fade=minOf(1f,(1-t)*4)
-            if(p.title.isEmpty()) {
+            if(!p.spec.fly) {
                 paint.style=Paint.Style.STROKE
                 paint.strokeWidth=d*(2.8f-2*t)
-                paint.color=colors.alpha(colors.accent,(165*(1-t)).toInt())
+                paint.color=colors.alpha(p.spec.tint ?: colors.accent,(165*(1-t)).toInt())
                 canvas.drawCircle(p.x,p.y,d*(8+48*t),paint)
                 paint.style=Paint.Style.FILL
                 repeat(7) { i ->
@@ -399,12 +394,12 @@ internal class KeyEffects(private val host:View,private val skin:()->KeyboardSki
             canvas.translate(x,y)
             canvas.rotate(8*sin(t*2*PI).toFloat())
             paint.textSize=(20-7*t)*d
-            val w=paint.measureText(p.title)/2+(8-3*t)*d
+            val w=paint.measureText("✦")/2+(8-3*t)*d
             val h=(15-6*t)*d
-            paint.color=colors.alpha(colors.primary,(245*fade).toInt())
+            paint.color=colors.alpha(p.spec.tint ?: colors.primary,(245*fade).toInt())
             canvas.drawRoundRect(-w,-h,w,h,h*.68f,h*.68f,paint)
             paint.color=colors.alpha(colors.onPrimary,(255*fade).toInt())
-            canvas.drawText(p.title,0f,-(paint.ascent()+paint.descent())/2,paint)
+            canvas.drawText("✦",0f,-(paint.ascent()+paint.descent())/2,paint)
             canvas.restore()
         }
         if(active.isNotEmpty()) layer.postInvalidateOnAnimation()

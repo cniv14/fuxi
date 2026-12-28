@@ -103,14 +103,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private val joins=mutableSetOf<Join>()
     private var cloudJob:Job?=null
     private val effects=KeyEffects(this,{ painter.skin },{ if(::preview.isInitialized) preview.flightTarget() else null })
-    fun effect(source:View,key:String,launch:Boolean) {
-        if(simple || !personal) return
-        val letter=key.singleOrNull()?.isLetterOrDigit()==true && key[0].code<128
-        val fly=launch && !literalInput && prefs.flag("flight",false) && (letter || key.startsWith("letters:"))
-        val glow=!launch && prefs.flag("glow",false)
-        if(fly || glow) effects.emit(source,if(fly) label(key) else "")
+    private var motion:ThemeMotion?=null
+    fun effect(source:View,launch:Boolean) {
+        val spec=motion ?: return
+        if(personal && spec.fly==launch)effects.emit(source,spec)
     }
-
     fun symbolWheel(source:View,x:Float,y:Float,key:Key,direction:Int = -1):Orbit? {
         if(!prefs.flag("symbol_wheel")) return null
         val items=keyWheel(key,hint(key.up),hint(key.down),shifted,::hint)
@@ -377,6 +374,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         simple=prefs.flag("minimal_keyboard",false)
         layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
         fun selected(part:String)=ResourcePacks.active(ime,part)
+        motion=if(personal)selected("效果")?.motion(ime) else null
         applyPackPages(prefs.flag("minimal_nine",false))
         painter=KeyPainter(ime,simple,selected("键帽")?.caps,selected("图案")?.pattern,
             if(privateField || prefs.flag("private",false))null else selected("H5键面")?.keyHtml)
@@ -732,7 +730,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun switchMode(id:String) {
         val mode=files.modes().firstOrNull { it.key==id }
         if(mode==null) {
-            Toast.makeText(ime,"未找到方案，请在界面 → 编辑界面 → 本机布局编辑器中重新绑定",Toast.LENGTH_SHORT).show()
+            Toast.makeText(ime,"未找到方案，请在主题 → 编辑 → 本机布局编辑器中重新绑定",Toast.LENGTH_SHORT).show()
             return
         }
         if(latin) switchLanguage()

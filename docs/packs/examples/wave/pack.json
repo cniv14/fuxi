@@ -1,0 +1,48 @@
+{
+  "api": 2,
+  "id": "wave",
+  "version": 1,
+  "effect": "wave",
+  "controls": [
+    {
+      "type": "switch",
+      "id": "enabled",
+      "label": "触键效果",
+      "default": 1,
+      "help": "隐私输入自动关闭"
+    },
+    {
+      "type": "enum",
+      "id": "motion",
+      "label": "动画",
+      "choices": [
+        "光波",
+        "飞星"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "slider",
+      "id": "duration",
+      "label": "时长（毫秒）",
+      "min": 100,
+      "max": 900,
+      "step": 25,
+      "default": 350,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "color",
+      "id": "tint",
+      "label": "颜色",
+      "choices": [
+        "#1980A0",
+        "#C04080",
+        "#178475"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    }
+  ]
+}

@@ -24,7 +24,7 @@ internal object SceneImport {
                     }
                 }
             }
-            return convert(context,temp,pack).scene ?: error("视频或图片请从界面 → 编辑界面 → 壁纸导入")
+            return convert(context,temp,pack).scene ?: error("视频或图片请从主题 → 编辑 → 壁纸导入")
         } finally { temp.deleteRecursively() }
     }
     data class Result(val scene:String?,val videoOrImage:File?)

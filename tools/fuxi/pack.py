@@ -177,6 +177,21 @@ def validate(files):
     require(isinstance(doc,dict) and type(doc.get("api")) is int and doc["api"] in (1,2), "expected api 1 or 2")
     schema=DOC/("pack.schema.json" if doc["api"]==1 else "pack2.schema.json")
     schema_check(doc,json.loads(schema.read_text(encoding="utf-8")))
+    seen={}
+    for o in doc.get("controls",[]):
+        ident,kind=o["id"],o["type"]
+        require(ident not in seen and ("visibleIf" not in o or seen.get(o["visibleIf"])=="switch"),"duplicate or invalid dependency")
+        seen[ident]=kind
+        fields=set(o)&{"choices","min","max","step"}
+        require(fields==({"min","max","step"} if kind=="slider" else set() if kind=="switch" else {"choices"}),"invalid control fields")
+        lo,hi,step=o.get("min",0),o.get("max",len(o.get("choices",[0,1]))-1),o.get("step",1)
+        require(lo<hi and step and not (hi-lo)%step and lo<=o["default"]<=hi and not (o["default"]-lo)%step,"invalid control range")
+        require(all(c.isprintable() for c in [o["label"],*o.get("choices",[])] + ([o["help"]] if o.get("help") else [])),"invalid control text")
+        if kind=="color":
+            require(all(re.fullmatch("#[a-fA-F0-9]{6}",v) for v in o["choices"]),"invalid color")
+        require(kind=={"enabled":"switch","duration":"slider","tint":"color","motion":"enum"}.get(ident,kind),"invalid effect binding")
+        if ident=="duration": require(100<=lo<hi<=900,"duration outside limits")
+        if ident=="motion": require(hi==1,"motion requires two choices")
     names=[t["name"] for t in doc.get("themes",[])]
     require(len(names)==len(set(names)), "duplicate theme name")
     require("defaultTheme" not in doc or doc["defaultTheme"] in names,"unknown default theme")

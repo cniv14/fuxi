@@ -1,6 +1,6 @@
 # API 2 网页权限、联网配色与 H5 键面
 
-[界面包指南](INTERFACE.md) 介绍整包选择、配色、组件管理和无需预登记的 Studio 离线脚本。本文的网页审核要求适用于 WebView。
+[主题指南](INTERFACE.md) 介绍整包选择、配色、组件管理和无需预登记的 Studio 离线脚本。本文的网页审核要求适用于 WebView。
 
 ## 整页面板快速入口
 
@@ -16,7 +16,7 @@ panel 可选 full、minimal9、minimal26 或 numbers。单包指定一个目标�
 
 ## 安装、授权与撤销
 
-在「界面 → 导入界面包」导入 ZIP。选择背景、H5 键面和本地组件的操作不会授予权限。在「编辑界面 → 添加布局与组件 → 已安装的界面包」选择版本，再点「网页权限与联网」，查看包名、版本、SHA-256 内容指纹和声明的域名。Android 10 以下只使用原生外观。
+在「主题 → 导入主题」导入 ZIP。选择背景、H5 键面和本地组件的操作不会授予权限。在「编辑 → 添加布局与组件 → 已安装的主题」选择版本，再点「网页权限与联网」，查看包名、版本、SHA-256 内容指纹和声明的域名。Android 10 以下只使用原生外观。
 
 | 权限 | 默认 | 范围 |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ WebView 始终禁网。使用无基址 data: 页面、限制性 CSP，拦截资�
 | theme | /.well-known/fuxi-theme.json | application/json | 1024 字节 |
 | image | /.well-known/fuxi-texture.png | image/png | 131072 字节 |
 
-[主题请求清单](fixtures/theme.json) 和 [图片请求清单](fixtures/image.json) 需要与原始 tide.html 放在同目录，将清单重命名为 pack.json。示例主机使用保留的 .invalid，不会提供真实服务。发布时请替换为自己控制的合规域名。默认路径见上表。可用 assetPath 声明受限的固定路径，详见界面包指南。禁止查询参数和上传请求。
+[主题请求清单](fixtures/theme.json) 和 [图片请求清单](fixtures/image.json) 需要与原始 tide.html 放在同目录，将清单重命名为 pack.json。示例主机使用保留的 .invalid，不会提供真实服务。发布时请替换为自己控制的合规域名。默认路径见上表。可用 assetPath 声明受限的固定路径，详见主题指南。禁止查询参数和上传请求。
 
 [主题 JSON 示例](fixtures/theme-response.json) 恰好包含 start、end 两个 #RRGGBB 字符串、axis（vertical、horizontal 或 diagonal）和 opacity（5 到 45 的整数百分比）。只缓存规范化后四个字段。PNG 仅接受宽高各 1–512 像素的 8 位 RGB/RGBA、非隔行、无附加块静态图，最多 64 块，检查长度、CRC 和解码结果。原生透明度固定 88/255。导出时建议关闭元数据和颜色描述文件。服务器应提供明确 Content-Length，文本类型可带 ; charset=utf-8，PNG 不带参数。
 

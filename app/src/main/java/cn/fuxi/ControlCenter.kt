@@ -28,8 +28,8 @@ class ControlCenter : ComponentActivity() {
     private val p by lazy { FuxiPrefs(this) }
     private val files by lazy { FuxiFiles(this) }
     private val db by lazy { Profile.get(this) }
-    private val titles=listOf("界面","编辑界面","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
-    private val notes=listOf("选择界面 导入界面包 配色 主题 外观","布局 资源包 皮肤包 H5 背景 权限 轮盘 玻璃","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
+    private val titles=listOf("主题","编辑主题","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
+    private val notes=listOf("选择主题 导入主题 配色 外观","布局 资源包 皮肤包 H5 背景 权限 轮盘 玻璃","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
     private val ink get()=if(systemNight) 0xffe3eef2.toInt() else Color.rgb(21,48,55)
     private val hero get()=if(systemNight) 0xff1b393f.toInt() else ink
     private val surface get()=if(systemNight) 0xff1b292f.toInt() else Color.WHITE
@@ -286,10 +286,11 @@ class ControlCenter : ComponentActivity() {
         when(page) {
             0 -> interfacePicker()
             1 -> editInterface()
+            25 -> themeConfig()
             in 20..24 -> {
                 body.line(0){
                     put(chip(" ‹ 返回 "){ back() })
-                    put(label(listOf("壁纸","键帽与玻璃","编辑配色","轮盘","界面组件")[page-20],21,ink,true),12,1f)
+                    put(label(listOf("壁纸","键帽与玻璃","编辑配色","轮盘","主题组件")[page-20],21,ink,true),12,1f)
                 }
                 appearance()
             }
@@ -323,14 +324,14 @@ class ControlCenter : ComponentActivity() {
     }
     private fun findSetting() {
         val pages=titles.indices.map { i -> Triple(titles[i],notes[i],i) }+listOf(
-            Triple("候选栏设置","轮盘 滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 飞字 动效 单双列 编码",13),
+            Triple("候选栏设置","轮盘 滑行 纠错 拼字 拖键 分词 画手势 圆形 三角形 方框 动效 单双列 编码",13),
             Triple("候选栏设置","字体与布局 候选设置 滑动 灵敏度 振动 震动 标点 符号 全半角 高度 边距",13),
             Triple("输入方案","拼音 五笔 双拼 自然码 纯血 导入 ZIP 反查 全码",2),
             Triple("极简模式","简洁模式 极简模式 暗夜模式 完整模式",1),
             Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
             Triple("插件管理","插件 APK 安装 更新 卸载 壁纸 MPKG 语音",19),
             Triple("键帽与玻璃","键帽 无边框 文字加粗 粗体 实时反色 十字光标",21),
-            Triple("界面组件","H5 MP4 皮肤包 联网 图案 权限",24),
+            Triple("主题组件","H5 MP4 皮肤包 联网 图案 权限",24),
             Triple("编辑配色","调色盘 日夜 配色 渐变",22),Triple("键盘壁纸","背景 壁纸",20),
             Triple("语音与 AI 润色","听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
             Triple("剪贴板与常用语","剪切板 复制 粘贴 置顶 历史",15),
@@ -363,7 +364,7 @@ class ControlCenter : ComponentActivity() {
                 if(target==13) candidateTab=when {
                     terms.any { it.contains("轮盘") || it.contains("分词") } -> 3
                     terms.any { it.contains("滑") || it.contains("拼字") || it.contains("拖键") || it.contains("手势") || it.contains("振动") || it.contains("纠错") } -> 2
-                    terms.any { it.contains("高度") || it.contains("标点") || it.contains("动效") || it.contains("飞字") } -> 1
+                    terms.any { it.contains("高度") || it.contains("标点") || it.contains("动效") } -> 1
                     else -> 0
                 }
                 go(target)
@@ -404,7 +405,7 @@ class ControlCenter : ComponentActivity() {
             item("语音与 AI 润色","语音输入 · 润色模型 · 风格学习") { go(18) }
         }
         card("键盘与外观") {
-            item("界面",InterfaceState.title(this@ControlCenter)+" · 选择、导入或编辑") { go(0) }
+            item("主题",InterfaceState.title(this@ControlCenter)+" · 选择、导入或编辑") { go(0) }
             item("插件管理","安装与检查 · 动态壁纸 · 离线语音") { go(19) }
             item("剪贴板与常用语","侧栏布局 · 历史上限 ${p.clipLimit} 条") { go(15) }
         }
@@ -647,13 +648,40 @@ class ControlCenter : ComponentActivity() {
         val owner=InterfaceState.owner(this)
         val mixed=InterfaceState.mixed(this)
         val installed=ResourcePacks.installed(this)
-        val menu=column()
         card("当前 · "+InterfaceState.title(this)){
-            put(menu)
+            button("导入主题"){pick("pack_in")}
             line {
-                button("导入界面包"){pick("pack_in")}
-                button("编辑界面",true){go(1)}
+                button("配置"){go(25)}
+                button("编辑",true){go(1)}
             }
+        }
+        card("选择主题"){
+            button(if(owner==null && !mixed)"✓ 系统内置" else "系统内置",owner==null && !mixed){
+                InterfaceState.select(this@ControlCenter,null)
+                show()
+            }
+            if(installed.isEmpty())note("还没有导入主题。导入后可在这里切换，不会自动授权网页或联网。")
+            for(dir in installed){
+                val checked=owner==dir.name && !mixed
+                button((if(checked)"✓ " else "")+dir.name,checked){
+                    work("正在切换主题…",false){
+                        val pack=ResourcePacks.read(dir)
+                        InterfaceState.select(this@ControlCenter,pack)
+                    }
+                }
+            }
+            note("整包切换会替换当前组合。未提供的组件沿用本机设置，重新打开键盘生效。")
+        }
+    }
+
+    private fun themeConfig(){
+        body.line { put(chip(" ‹ 返回 "){back()});put(label("配置 · "+InterfaceState.title(this@ControlCenter),20,ink,true),10,1f) }
+        val owner=InterfaceState.owner(this)
+        val installed=ResourcePacks.installed(this)
+        val menu=column()
+        card("主题配色"){
+            put(menu)
+            item("编辑颜色","日夜切换、调色盘、渐变"){go(22)}
         }
         fun render(options:List<InterfaceTheme>){
             val chosen=InterfaceState.scheme(this)
@@ -697,38 +725,92 @@ class ControlCenter : ComponentActivity() {
                     installed.find { it.name==owner }?.let { runCatching { ResourcePacks.read(it).themes }.getOrNull() }
                 }
                 if(token==generation){
-                    if(themes==null)menu.note("界面文件缺失或不兼容，请重新导入，或选择系统内置。")
+                    if(themes==null)menu.note("主题文件缺失或不兼容，请重新导入，或选择系统内置。")
                     else render(themes.ifEmpty { InterfaceState.builtins })
                 }
             }
         }
-        card("选择界面"){
-            button(if(owner==null && !mixed)"✓ 系统内置" else "系统内置",owner==null && !mixed){
-                InterfaceState.select(this@ControlCenter,null)
-                show()
+        val sources=(listOfNotNull(owner)+listOf("效果","背景","H5键面").mapNotNull { ResourcePacks.selected(this,it) }).distinct()
+        val token=generation
+        lifecycleScope.launch {
+            val packs=withContext(Dispatchers.IO){
+                installed.filter { it.name in sources }.mapNotNull { runCatching { ResourcePacks.read(it) }.getOrNull() }
             }
-            if(installed.isEmpty())note("还没有导入界面包。导入 ZIP 后可在这里切换，不会自动授权网页或联网。")
-            for(dir in installed){
-                val checked=owner==dir.name && !mixed
-                button((if(checked)"✓ " else "")+dir.name,checked){
-                    work("正在切换界面…",false){
-                        val pack=ResourcePacks.read(dir)
-                        InterfaceState.select(this@ControlCenter,pack)
-                    }
+            if(token!=generation)return@launch
+            for(pack in packs)if(pack.controls.isNotEmpty())themeOptions(pack)
+        }
+    }
+
+    private fun themeOptions(pack:ResourcePack){
+        val ctx=this
+        card(pack.title){
+            val sample=label("✦",24,accent,true).apply { gravity=Gravity.CENTER }
+            fun refresh(){
+                val effect=pack.motion(ctx)
+                sample.text=when { effect==null->"效果已关闭";effect.fly->"✦";else->"◎" }
+                sample.setTextColor(effect?.tint ?: accent)
+                sample.animate().cancel()
+                sample.translationY=0f
+                sample.scaleX=1f
+                sample.scaleY=1f
+                if(effect!=null){
+                    if(effect.fly) sample.translationY=dp(12).toFloat()
+                    else { sample.scaleX=.3f;sample.scaleY=.3f }
+                    sample.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(effect.duration.toLong()).start()
                 }
             }
-            note("整包切换会替换当前组合。未提供的组件沿用本机设置，重新打开键盘生效。")
+            if(pack.effect!=null){put(sample);refresh()}
+            for(o in pack.controls){
+                if(o.condition.isNotEmpty() && pack.controls.first { it.id==o.condition }.value(ctx,pack.title)==0)continue
+                val n=o.value(ctx,pack.title)
+                fun save(v:Int){o.save(ctx,pack.title,v);show()}
+                when(o.type){
+                    "switch"->put(Switch(ctx).apply {
+                        text=o.label
+                        isChecked=n==1
+                        setOnCheckedChangeListener { _,on -> save(if(on)1 else 0) }
+                    },12)
+                    "slider"->{
+                        val caption=label(o.label+" · "+n)
+                        put(caption,12)
+                        put(SeekBar(ctx).apply {
+                            max=(o.high-o.low)/o.step
+                            progress=(n-o.low)/o.step
+                            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                                override fun onStartTrackingTouch(bar:SeekBar){}
+                                override fun onStopTrackingTouch(bar:SeekBar){}
+                                override fun onProgressChanged(bar:SeekBar,v:Int,user:Boolean){
+                                    if(user){
+                                        val value=o.low+v*o.step
+                                        caption.text=o.label+" · "+value
+                                        o.save(ctx,pack.title,value)
+                                        refresh()
+                                    }
+                                }
+                            })
+                        })
+                    }
+                    else->item(o.label,o.choices[n]){
+                        AlertDialog.Builder(ctx).setTitle(o.label).setSingleChoiceItems(o.choices.toTypedArray(),n){ d,i ->
+                            d.dismiss();save(i)
+                        }.show()
+                    }
+                }
+                if(o.help.isNotEmpty())note(o.help)
+            }
+            note("重新打开键盘生效。离线脚本图像需撤销后重新生成。")
+            button("恢复本主题参数默认值"){pack.controls.forEach { it.save(ctx,pack.title,it.initial) };show()}
         }
     }
 
     private fun editInterface(){
         card("正在编辑 · "+InterfaceState.title(this)){
             note("组件和颜色单独保存，不改写原包。布局编辑器与原有键盘设置仍单独保存。")
-            if(InterfaceState.canUndo(this@ControlCenter))button("撤销上次界面、组件或配色切换"){
+            if(InterfaceState.canUndo(this@ControlCenter))button("撤销上次主题、组件或配色切换"){
                 InterfaceState.undo(this@ControlCenter)
                 show()
             }
-            button("另存界面包 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
+            button("另存主题 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
             note("仅保存已选包组件和配色，不包含授权、本机布局预设或输入数据。")
         }
         keyboardMode()
@@ -739,7 +821,6 @@ class ControlCenter : ComponentActivity() {
             item("剪贴板布局","侧栏位置、按钮顺序与卡片样式"){go(15)}
         }
         card("外观细节"){
-            item("配色","日夜切换、调色盘、渐变"){go(22)}
             item("键帽与玻璃","文字、边框、透明度"){go(21)}
             item("壁纸","图片、视频和四维背景"){go(20)}
             item("轮盘","轮盘外观与动作"){go(23)}
@@ -822,11 +903,6 @@ class ControlCenter : ComponentActivity() {
                         }
                         note("选择宽度会同步切换标点。也可以单独切换中英符号。数字页的小数点跟随数字宽度。")
                     }
-                    card("键盘动效") {
-                        toggle("飞字 · 字母飞向候选栏","flight",false)
-                        toggle("光波 · 触点星芒与轮盘展开","glow",false)
-                        note("两个效果独立开关。隐私输入时停用按键特效。")
-                    }
                 }
                 2 -> {
                     card("按键手势") {
@@ -903,7 +979,7 @@ class ControlCenter : ComponentActivity() {
             if(skinTab!=2){dynamicSkin();return}
             card("日夜切换") {
                 toggle("键盘跟随系统深色模式","auto_dark",true,true)
-                note(if(!p.flag("auto_dark")) "使用常规配色。设置界面仍跟随系统。"
+                note(if(!p.flag("auto_dark")) "使用常规配色。设置页面仍跟随系统。"
                     else "正在编辑"+(if(p.night) "夜间" else "日间")+"配色。两套颜色和渐变分别保存，夜间默认使用靛蓝。")
             }
             card("主题配色") {
@@ -922,19 +998,7 @@ class ControlCenter : ComponentActivity() {
                     p.store.edit().remove(p.themeKey("previous_theme")).apply()
                     show()
                 }
-                FuxiPrefs.palettes.chunked(2).forEachIndexed { row,palettes ->
-                    line(9) {
-                        palettes.forEachIndexed { j,t ->
-                            val checked=FuxiPrefs.colors.indices.all { p.color(it)==Color.parseColor("#"+t[it+1]) }
-                            val ind=row*2+j
-                            put(chip("Aa    "+t[0]+if(checked) "  ✓" else "") { InterfaceState.palette(this@ControlCenter,InterfaceState.builtins[ind]); show() }.apply {
-                                background=tile(Color.parseColor("#"+t[2]),13).apply { setStroke(dp(if(checked) 3 else 1),Color.parseColor("#"+t[5])) }
-                                setTextColor(Color.parseColor("#"+t[3]))
-                                minHeight=dp(56)
-                            },if(j==0) 0 else 10,1f)
-                        }
-                    }
-                }
+
             }
         }
         if(page==22) card("调色盘 · 点色块调整") {
@@ -1031,7 +1095,7 @@ class ControlCenter : ComponentActivity() {
         val controls=column()
         card("添加或替换布局"){
             put(controls)
-            item("导入更多布局","返回界面页，导入含布局的界面包"){go(0)}
+            item("导入更多布局","返回主题页，导入含布局的主题"){go(0)}
         }
         val token=generation
         loadingSections++
@@ -1065,11 +1129,11 @@ class ControlCenter : ComponentActivity() {
             picker(controls,"极简九宫","极简模式 · 九宫格")
             picker(controls,"数字页","通用数字页")
             card("外观组件"){
-                for(part in listOf("键帽","图案","H5键面","背景"))picker(this,part,part)
+                for(part in listOf("键帽","图案","H5键面","背景","效果"))picker(this,part,part)
                 note("背景用于完整模式普通输入框。H5 默认关闭，在下方按版本授权。")
             }
-            card("已安装的界面包"){
-                if(entries.isEmpty())note("暂无界面包。导入 ZIP 后可在这里预览、授权和删除。")
+            card("已安装的主题"){
+                if(entries.isEmpty())note("暂无主题。导入后可在这里预览、授权和删除。")
                 for((dir,entry) in entries){
                     item(dir.name,if(entry==null)"文件损坏 · 删除后重试" else "预览、权限与删除"){
                         resourceCard(dir,entry?.first,entry?.second==true)
@@ -1157,7 +1221,7 @@ class ControlCenter : ComponentActivity() {
                         work("正在隔离生成$name…"){
                             check(pack.dir.isDirectory)
                             val geometry=panel?.let(PanelGeometry::encode)
-                            val encoded=source.render(this@ControlCenter,geometry,background)
+                            val encoded=source.render(this@ControlCenter,geometry,background,pack.settings(this@ControlCenter))
                             check(pack.dir.isDirectory)
                             access.set(this@ControlCenter,flag,true)
                             val ok=if(background)access.saveBackground(this@ControlCenter,encoded)
@@ -1866,7 +1930,7 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(48),dp(48)))
                 put(label(headings[step],22,Color.WHITE,true),12,1f)
             }
-            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "在「界面 → 编辑界面」切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "在「主题 → 编辑主题」切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
         }
         when(step) {
             0 -> {
@@ -1916,7 +1980,7 @@ class ControlCenter : ComponentActivity() {
                     put(demoView,10)
                     put(tip,10)
                     update()
-                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「界面 → 编辑界面 → 候选栏与操作」切换单双列和动效。")
+                    note("长按编码或 × 可修改拼音。候选可左右滑动浏览。点编码向后选词，上滑切分，下滑合并。长按候选拖动轮盘调整词频。空格上屏整句，回车输入原码。可在「主题 → 编辑主题 → 候选栏与操作」切换单双列和动效。")
                 }
                 card {
                     put(EditText(this@ControlCenter).apply { hint="点这里试打"; setSingleLine() })
@@ -1942,7 +2006,7 @@ class ControlCenter : ComponentActivity() {
                 slider("下滑灵敏度","swipe_down",1,9,5)
                 note("越大越灵敏。之后可到「字体与布局」调整。")
                 for((title,hint) in listOf(
-                    "剪贴板与编辑" to "点工具栏剪贴板图标打开历史，长按打开常用语，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「界面 → 编辑界面 → 本机布局编辑器」里重新布局。",
+                    "剪贴板与编辑" to "点工具栏剪贴板图标打开历史，长按打开常用语，点文本粘贴。上滑 Z 进入编辑页，点返回退出。三页都可以在「主题 → 编辑主题 → 本机布局编辑器」里重新布局。",
                     "英文造词" to "全键盘左滑输入小写、右滑输入大写，继续轻点拼词，空格确认英语候选。",
                     "打字日志" to "需要调整候选时，在「数据导出」开启打字日志，试打后导出 JSONL。默认关闭。",
                     "分词与锁定" to "A 左侧分词键断开编码，L 右侧锁定键固定选中的词。分词线不会上屏，锁定的词带下划线。",

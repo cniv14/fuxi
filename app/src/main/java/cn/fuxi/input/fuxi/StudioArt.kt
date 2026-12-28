@@ -46,7 +46,7 @@ internal class StudioArt private constructor(private val code:String,private val
 
     /** Settings worker only. Never run a third-party program with an IME or DOM object. */
     @android.annotation.TargetApi(29)
-    fun render(c:Context,geometry:String?,background:Boolean):String {
+    fun render(c:Context,geometry:String?,background:Boolean,options:JSONObject):String {
         val cells=JSONArray()
         if(geometry!=null){
             val slots=JSONArray(geometry)
@@ -58,7 +58,7 @@ internal class StudioArt private constructor(private val code:String,private val
         val large=background || geometry!=null
         val w=if(large)960 else 192
         val h=if(large)400 else 96
-        val program="(function(){'use strict';\n"+code+"\nreturn JSON.stringify(paint($w,$h,$palette,$cells));})()"
+        val program="(function(){'use strict';\n"+code+"\nreturn JSON.stringify(paint($w,$h,$palette,$cells,$options));})()"
         val output=try { evaluate(c.applicationContext,program) }
         catch(_:Exception){ error("设备缺少受限脚本沙箱，或模板运行失败、超时。未运行网页。") }
         return try { raster(output,w,h) }

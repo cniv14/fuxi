@@ -6,6 +6,20 @@ from pack import DOC,SOURCE,read_files,validate
 
 
 class Interface(unittest.TestCase):
+    def test_effects(self):
+        for name in ("wave","rise"):
+            d=validate(read_files(DOC/"examples"/name))
+            self.assertEqual(name,d["effect"])
+            for bad in [{"step":0},{"default":301},{"max":1000},{"visibleIf":"duration"}]:
+                x=copy.deepcopy(d)
+                x["controls"][2].update(bad)
+                with self.assertRaises(ValueError):
+                    validate({"pack.json":json.dumps(x).encode()})
+        keyboard=(SOURCE/"FuxiKeyboard.kt").read_text()
+        self.assertNotIn('flag("flight"',keyboard)
+        self.assertNotIn('flag("glow"',keyboard)
+        self.assertIn('selected("效果")?.motion',keyboard)
+
     def test_themes(self):
         original=validate(read_files(DOC/"examples/harbor"))
         self.assertEqual(len(original["pages"]),4)
@@ -75,7 +89,7 @@ class Interface(unittest.TestCase):
     def test_navigation_and_export(self):
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
         for fragment in ["0 -> interfacePicker()","1 -> editInterface()","in 20..24 ->",
-                         'button("导入界面包")','button("编辑界面",true)','InterfaceState.select(this@ControlCenter,pack)',
+                         'button("导入主题")','button("编辑",true)','InterfaceState.select(this@ControlCenter,pack)',
                          'InterfaceState.palette(this@ControlCenter,t)','InterfaceState.undo(this@ControlCenter)']:
             self.assertIn(fragment,control)
         self.assertEqual(control.count('pick("pack_in")'),1)
@@ -83,7 +97,7 @@ class Interface(unittest.TestCase):
             self.assertIn(f'picker(controls,"{slot}"',control)
         self.assertIn('item("添加布局与组件"',control)
         self.assertIn('card("旧版皮肤迁移")',control)
-        self.assertIn('card("已安装的界面包")',control)
+        self.assertIn('card("已安装的主题")',control)
         prefs=(SOURCE/"FuxiPrefs.kt").read_text()
         self.assertEqual(prefs.count("InterfaceState.overlay("),2)
         packs=(SOURCE/"ResourcePacks.kt").read_text()
