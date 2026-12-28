@@ -20,7 +20,7 @@ internal data class PackPattern(val marks:Map<String,String>,val icons:Map<Strin
 internal data class PackCaps(val base:PackStyle,val styles:Map<String,PackStyle>,val pattern:PackPattern)
 internal data class PackEffect(val shape:String,val duration:Int,val reach:Int)
 internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
-    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap(),val document:String?=null)
+    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap(),val document:String?=null,val access:PackAccess?=null)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
                                 val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?) {
     val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},wall?.let{"背景"})
@@ -44,6 +44,7 @@ internal object ResourcePacks {
     @Synchronized fun remove(c:Context,dir:File) {
         require(dir.parentFile==root(c) && slot.matches(dir.name))
         for(part in targets.values+components.keys) if(selected(c,part)==dir.name) choose(c,part,null)
+        PackAccess.clear(c,dir.name)
         cache.remove(dir)
         check(dir.deleteRecursively()) { "删除未完成" }
     }
@@ -147,6 +148,7 @@ internal object ResourcePacks {
             val pack=read(stage,true)
             val dest=File(base,pack.title)
             require(!dest.exists()) { "此版本已安装" }
+            PackAccess.clear(c,pack.title)
             check(stage.renameTo(dest)) { "安装失败" }
         } finally { stage.deleteRecursively();zip.delete() }
     }
@@ -339,9 +341,9 @@ internal object ResourcePacks {
                 }
                 "html"->{
                     require(api==2) { "离线 H5 需要 API 2" }
-                    b.only("type","src","base","accent")
+                    b.only("type","src","base","accent","paletteHost")
                     PackWall(type,base=color(b.str("base")),accent=color(b.str("accent")),
-                        effects=mapOf("idle" to PackEffect("ring",1600,60),"press" to PackEffect("spark",550,45)),
+                        effects=mapOf("idle" to PackEffect("ring",1600,60)),
                         document=ReviewedWall.document(asset(b.str("src"),"html")))
                 }
                 "canvas"->{
@@ -360,7 +362,11 @@ internal object ResourcePacks {
             }
         } else null
         require(used==dir.list()?.toSet()) { "包内有未引用的文件" }
-        return ResourcePack(dir,title,pages,caps,decoration,wall).also { require(it.parts.isNotEmpty()) }
+        val access=if(wall?.document!=null){
+            val bg=m.getJSONObject("background")
+            PackAccess.identify(dir,title,if(bg.has("paletteHost")) PackPalette.domain(bg.str("paletteHost")) else null)
+        }else null
+        return ResourcePack(dir,title,pages,caps,decoration,wall?.copy(access=access)).also { require(it.parts.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri){

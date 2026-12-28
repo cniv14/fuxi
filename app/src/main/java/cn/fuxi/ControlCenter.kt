@@ -933,18 +933,7 @@ class ControlCenter : ComponentActivity() {
         card("组合资源包 · API 1 / 2"){
             note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局、极简26、极简九宫分别替换对应字母页，数字页通用，背景仅用于完整模式普通输入框。键帽两种模式通用。")
             note("原生画布接受 fx.on 声明。H5 只运行内置审核清单中的完整离线页面。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
-            if(android.os.Build.VERSION.SDK_INT>=29){
-                val enabled=ReviewedWall.enabled(this@ControlCenter)
-                button(if(enabled)"停用离线 H5" else "启用离线 H5（实验）",enabled){
-                    if(enabled){
-                        ReviewedWall.enable(this@ControlCenter,false)
-                        show()
-                    } else confirm("仅允许审核过的本地动画。会收到按下、松开、主题和候选显示状态，可能增加耗电。下次打开键盘生效。"){
-                        ReviewedWall.enable(this@ControlCenter,true)
-                        show()
-                    }
-                }
-            }else note("Android 10 以下自动使用原生动效")
+            note("H5 默认关闭。每个版本单独授权，纯外观不接收输入反馈。联网只在设置中手动获取颜色。")
             button("导入资源包 ZIP"){ pick("pack_in") }
             button("导出当前组合 ZIP"){ pick("pack_out","Fuxi-Mix.zip") }
             note("只导出已启用的包组件和引用素材，不包含编辑器布局、词库及其他设置。")
@@ -991,6 +980,9 @@ class ControlCenter : ComponentActivity() {
                         }
                     }
                 }
+                if("背景" in parts && android.os.Build.VERSION.SDK_INT>=29)button("网页权限与联网"){
+                    load { pack -> if(pack.wall?.access==null)toast("原生背景不运行网页") else visualAccess(pack) }
+                }
                 button("预览此包 · 点击试触"){ load { pack ->
                     val pages=pack.pages.keys.toList()
                     if(pages.size<=1)previewResource(pack)
@@ -1005,6 +997,47 @@ class ControlCenter : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun visualAccess(pack:ResourcePack){
+        val access=pack.wall?.access ?: return
+        val box=column().apply { setPadding(dp(20),dp(12),dp(20),dp(16)) }
+        val dialog=AlertDialog.Builder(this).setTitle(pack.title+" · H5 实验权限")
+            .setView(ScrollView(this).apply { addView(box) }).setPositiveButton("关闭",null).create()
+        fun allowed(flag:String)=access.allows(this,flag)
+        fun refresh(){
+            box.removeAllViews()
+            box.note("内容指纹 SHA-256 "+access.fingerprint)
+            box.note("纯外观仅提供主题、尺寸和显示状态。任何模式均不向网页提供输入文字、键位、坐标、候选内容或剪贴板。撤销运行会一并清除交互、联网与配色。")
+            fun option(flag:String,title:String,risk:String){
+                val on=allowed(flag)
+                box.button((if(on)"撤销 · " else "允许 · ")+title,on){
+                    fun change(){
+                        if(!pack.dir.isDirectory){ dialog.dismiss();return }
+                        access.set(this@ControlCenter,flag,!on)
+                        refresh()
+                    }
+                    if(on)change() else confirm(risk){ change() }
+                }
+            }
+            option("run","本地运行","允许该版本的审核页面使用系统 WebView？默认仅显示外观、禁止联网。可能增加耗电，系统 WebView 仍有安全风险。")
+            if(allowed("run")){
+                option("interaction","交互反馈","网页将感知按下、松开、候选栏显示与消失，交互时序可能暴露打字节奏。仍不发送具体按键或文字。确认允许？")
+                access.domain?.let { host ->
+                    box.note("唯一地址 https://"+host+PackPalette.PATH)
+                    option("network","手动获取网络配色","允许向 $host 发起手动 HTTPS 请求？对方可看到 IP、请求时间和设备网络特征，可能关联身份。不会发送输入内容或交互事件。")
+                    if(allowed("network"))box.button("立即获取配色"){
+                        dialog.dismiss()
+                        work("正在获取配色…"){
+                            val color=PackPalette.fetch(this@ControlCenter,access)
+                            withContext(Dispatchers.Main){ access.saveTint(this@ControlCenter,color) }
+                        }
+                    }
+                }
+            }
+        }
+        refresh()
+        dialog.show()
     }
 
     private fun previewResource(pack:ResourcePack,part:String=pack.pages.keys.firstOrNull().orEmpty()){

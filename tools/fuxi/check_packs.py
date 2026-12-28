@@ -94,7 +94,7 @@ class PackContracts(unittest.TestCase):
             self.assertIn(fragment, html.decode())
         for flag in ("blockNetworkLoads=true","allowFileAccess=false","allowContentAccess=false",
                      "domStorageEnabled=false","shouldInterceptRequest","shouldOverrideUrlLoading",
-                     "request.deny()", 'getBoolean("reviewedHtml",false)', "hash in approved",
+                     "request.deny()", 'access.allows(host.context,"interaction")', "hash in approved",
                      "onRenderProcessGone", "old.destroy()", "dispatchTouchEvent(event:MotionEvent)=false"):
             self.assertIn(flag, wall)
         for forbidden in ("addJavascriptInterface","loadUrl(","loadDataWithBaseURL","ClipboardManager",

@@ -83,11 +83,12 @@ internal class LiquidScene(c:Context):FrameLayout(c){
             val fallback=PackCanvas(context,pack)
             canvasFx=fallback
             addView(fallback,LayoutParams(-1,-1))
-            if(Build.VERSION.SDK_INT>=29 && pack.document!=null && ReviewedWall.enabled(context)){
+            val access=pack.access
+            if(Build.VERSION.SDK_INT>=29 && pack.document!=null && access!=null && access.allows(context,"run")){
                 // Do not initialise Chromium synchronously in the IME start callback.
                 fallback.post {
-                    if(canvasFx===fallback && fallback.isAttachedToWindow && ReviewedWall.enabled(context)){
-                        val layer=OfflineWall(this,fallback)
+                    if(canvasFx===fallback && fallback.isAttachedToWindow && access.allows(context,"run")){
+                        val layer=OfflineWall(this,fallback,access)
                         offline=layer
                         layer.composition(composing)
                         layer.open(pack.document)

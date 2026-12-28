@@ -25,14 +25,17 @@ internal object ReviewedWall {
         require(hash in approved) { "H5 页面未通过内置审核清单，请使用原版示例或原生画布" }
         return Base64.encodeToString(bytes,Base64.NO_WRAP)
     }
-    fun enabled(c:Context)=c.getSharedPreferences("fxpacks",0).getBoolean("reviewedHtml",false)
-    fun enable(c:Context,enabled:Boolean){
-        c.getSharedPreferences("fxpacks",0).edit().putBoolean("reviewedHtml",enabled).apply()
-    }
+
 }
 
 @android.annotation.TargetApi(29)
-internal class OfflineWall(private val host:FrameLayout,private val fallback:View) {
+internal class OfflineWall(private val host:FrameLayout,private val fallback:View,private val access:PackAccess) {
+    private val changes=android.content.SharedPreferences.OnSharedPreferenceChangeListener { _,_ ->
+        if(!access.allows(host.context,"run"))close() else applyTint()
+    }
+    private fun applyTint(){
+        browser?.foreground=access.tint(host.context)?.let { android.graphics.drawable.ColorDrawable((it and 0xffffff) or 0x48000000) }
+    }
     private var browser:WebView?=null
     private var ready=false
     private var active=false
@@ -42,6 +45,8 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
 
     @Suppress("DEPRECATION")
     fun open(document:String){
+        if(!access.allows(host.context,"run"))return
+        PackAccess.store(host.context).registerOnSharedPreferenceChangeListener(changes)
         try {
             val view=object:WebView(host.context){
                 override fun dispatchTouchEvent(event:MotionEvent)=false
@@ -52,6 +57,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
                 }
             }
             browser=view
+            applyTint()
             view.apply {
                 isFocusableInTouchMode=false
                 isFocusable=false
@@ -133,7 +139,8 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
     }
 
     private fun send(type:String){
-        if(!ready)return
+        if(!ready || !access.allows(host.context,"run"))return
+        if(type!="show" && type!="hide" && type!="theme" && !access.allows(host.context,"interaction"))return
         val event=JSONObject().put("type",type)
         if(type=="compose")event.put("active",composing)
         if(type=="theme")event.put("dark",host.context.systemNight)
@@ -164,6 +171,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
         send(if(down)"press" else "release")
     }
     fun close(){
+        PackAccess.store(host.context).unregisterOnSharedPreferenceChangeListener(changes)
         host.removeCallbacks(timeout)
         ready=false
         active=false
