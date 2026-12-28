@@ -1,0 +1,17 @@
+<!doctype html><html><head>
+<style>:root{
+ --sky:#18344B; --sand:#C37C52; --sun:#FFD990; --wave:#246368;
+}</style></head>
+<body><canvas width="960" height="400"></canvas>
+<script>
+function paint(w,h,colors,cells) {
+  const shapes=[[0,0,w,h,0,colors.sky],[652,37,142,142,71,colors.sun]];
+  for(let x=0;x<w;x+=20){
+    const y=Math.round(224+46*Math.cos(x/100));
+    shapes.push([x,y,20,h-y,0,colors.sand]);
+    const z=Math.round(320+39*Math.sin(x/127));
+    shapes.push([x,z,20,h-z,0,colors.wave]);
+  }
+  return shapes;
+}
+</script></body></html>

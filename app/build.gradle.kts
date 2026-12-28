@@ -29,6 +29,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.javascriptengine:javascriptengine:1.0.0")
     implementation("androidx.collection:collection:1.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.11.0")
     implementation("androidx.activity:activity-ktx:1.13.0")

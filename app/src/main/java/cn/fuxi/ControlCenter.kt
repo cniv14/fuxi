@@ -1008,7 +1008,7 @@ class ControlCenter : ComponentActivity() {
     private fun resourceCards(){
         card("添加或替换组件"){
             note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局、极简26、极简九宫分别替换对应字母页，数字页通用，背景仅用于完整模式普通输入框。键帽两种模式通用。")
-            note("原生画布接受 fx.on 声明。H5 只运行内置审核清单中的完整离线页面。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
+            note("原生画布支持 fx.on，第三方创作模板仅可在隔离沙箱生成静态图。实时网页须经审核。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
             note("H5 默认关闭。每个版本单独授权，纯外观不接收输入反馈。联网只在设置中手动获取已声明的颜色、主题或纹理。")
             item("返回界面选择与导入","导入更多包含布局的界面包"){go(0)}
             if(ResourcePacks.installed(this@ControlCenter).isEmpty())note("暂无可添加的组件，请先在界面页导入界面包。")
@@ -1097,9 +1097,37 @@ class ControlCenter : ComponentActivity() {
                     if(on)change() else confirm(risk){ change() }
                 }
             }
+            fun studio(source:StudioArt,panel:KeyPage?,background:Boolean){
+                val flag=if(background)"studio" else "keys"
+                val name=if(background)"离线背景" else "离线键面"
+                val enabled=allowed(flag)
+                box.button((if(enabled)"撤销并删除 · " else "授权生成 · ")+name,enabled){
+                    if(enabled){
+                        access.set(this@ControlCenter,flag,false)
+                        refresh()
+                    }else confirm("该版本含第三方 JavaScript，可能耗电或运行失败。仅在设置页隔离执行一次，禁止联网、输入事件和设备接口。整页模板仅接收预设或包内的静态矩形。确认生成$name？"){
+                        dialog.dismiss()
+                        work("正在隔离生成$name…"){
+                            check(pack.dir.isDirectory)
+                            val geometry=panel?.let(PanelGeometry::encode)
+                            val encoded=source.render(this@ControlCenter,geometry,background)
+                            check(pack.dir.isDirectory)
+                            access.set(this@ControlCenter,flag,true)
+                            val ok=if(background)access.saveBackground(this@ControlCenter,encoded)
+                                else access.saveAtlas(this@ControlCenter,encoded,geometry)
+                            if(!ok)access.set(this@ControlCenter,flag,false)
+                            check(ok) { "无法保存离线图片" }
+                        }
+                    }
+                }
+            }
             pack.keyHtml?.let { template ->
                 val enabled=allowed("keys")
                 val panel=template.panel?.let { PanelGeometry.page(pack) }
+                if(template.studio!=null){
+                    studio(template.studio,panel,false)
+                    return@let
+                }
                 if(panel!=null)box.note("整页面板 · ${template.panel}。仅在设置中提供包内或预设键位矩形、静态字母和数字。布局不匹配时保留原生键面。")
                 box.button(if(enabled)"撤销 H5 键面" else "授权生成 H5 键面",enabled){
                     if(enabled){
@@ -1111,14 +1139,15 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
-            if(pack.wall?.access==null)return
+            pack.wall?.studio?.let { studio(it,null,true) }
+            if(pack.wall?.document==null)return
             option("run","本地运行","允许该版本的审核页面使用系统 WebView？默认仅显示外观、禁止联网。可能增加耗电，系统 WebView 仍有安全风险。")
             if(allowed("run")){
                 option("interaction","交互反馈","网页将感知按下、松开、候选栏显示与消失，交互时序可能暴露打字节奏。仍不发送具体按键或文字。确认允许？")
                 access.domain?.let { host ->
                     val remote=access.remote
-                    box.note("唯一地址 https://"+host+remote.path+" · "+remote.mime+" · 上限 "+remote.limit+" 字节")
-                    option("network","手动获取"+remote.title,"允许手动从 $host 获取${remote.title}并在本机缓存？撤销后删除。对方可看到 IP、请求时间和设备网络特征，可能关联身份。不会发送输入内容或交互事件。")
+                    box.note("唯一地址 https://"+host+access.resourcePath+" · "+remote.mime+" · 上限 "+remote.limit+" 字节")
+                    option("network","手动获取"+remote.title,"允许手动获取 https://$host${access.resourcePath} 并缓存${remote.title}？路径可能包含跟踪标识。撤销后删除。对方可看到 IP、请求时间和设备网络特征，可能关联身份。不会发送输入内容或交互事件。")
                     if(allowed("network"))box.button("立即获取"+remote.title){
                         dialog.dismiss()
                         work("正在获取"+remote.title+"…"){
@@ -1146,7 +1175,7 @@ class ControlCenter : ComponentActivity() {
             if(!isDestroyed)toast(if(ok)"键面已生成，请选择 H5 键面组件" else "生成失败，保留原生键面")
         }
         popup.setOnDismissListener { renderer.close() }
-        renderer.open(template.document)
+        renderer.open(requireNotNull(template.document))
     }
 
     private fun previewResource(pack:ResourcePack,part:String=pack.pages.keys.firstOrNull().orEmpty()){

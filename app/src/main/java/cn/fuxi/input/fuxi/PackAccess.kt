@@ -5,12 +5,13 @@ import java.io.File
 import java.security.MessageDigest
 
 /** The pack cannot supply grant values. A new install also clears any orphan grants. */
-internal class PackAccess private constructor(val prefix:String,val fingerprint:String,val domain:String?,val remote:RemoteVisual) {
+internal class PackAccess private constructor(val prefix:String,val fingerprint:String,val domain:String?,val remote:RemoteVisual,val resourcePath:String) {
     private fun key(flag:String)="$prefix$fingerprint/$flag"
     fun allows(c:Context,flag:String)=store(c).getBoolean(key(flag),false)
     fun set(c:Context,flag:String,on:Boolean){
         val edit=store(c).edit().putBoolean(key(flag),on)
         if(!on && flag=="run")edit.remove(key("interaction")).remove(key("network")).remove(key("color")).remove(key("asset"))
+        if(!on && flag=="studio")edit.remove(key("wallPng"))
         if(!on && flag=="keys")edit.remove(key("atlas")).remove(key("geometry"))
         if(!on && flag=="network")edit.remove(key("color")).remove(key("asset"))
         edit.apply()
@@ -36,6 +37,18 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
         if(opts.outMimeType!="image/png" || opts.outWidth!=(if(panel)960 else 192) || opts.outHeight!=(if(panel)400 else 96))return null
         return android.graphics.BitmapFactory.decodeByteArray(data,0,data.size)
     }
+    fun saveBackground(c:Context,encoded:String):Boolean {
+        if(!allows(c,"studio"))return false
+        val checked=runCatching { image(encoded,true) }.getOrNull() ?: return false
+        checked.recycle()
+        store(c).edit().putString(key("wallPng"),encoded).apply()
+        return true
+    }
+    fun background(c:Context):android.graphics.Bitmap? {
+        if(!allows(c,"studio"))return null
+        val encoded=store(c).getString(key("wallPng"),null) ?: return null
+        return runCatching { image(encoded,true) }.getOrNull()
+    }
     fun saveAtlas(c:Context,encoded:String,geometry:String?):Boolean {
         if(!allows(c,"keys"))return false
         val checked=runCatching { image(encoded,geometry!=null) }.getOrNull() ?: return false
@@ -58,7 +71,7 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
             p.all.keys.filter { it.startsWith("$title/") }.forEach { edit.remove(it) }
             check(edit.commit()) { "无法清除旧授权" }
         }
-        fun identify(dir:File,title:String,domain:String?,remote:RemoteVisual):PackAccess {
+        fun identify(dir:File,title:String,domain:String?,remote:RemoteVisual,path:String):PackAccess {
             val digest=MessageDigest.getInstance("SHA-256")
             digest.update("visual-policy-1/".toByteArray())
             val buffer=ByteArray(16384)
@@ -72,7 +85,7 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
                     }
                 }
             }
-            return PackAccess("$title/",digest.digest().joinToString("") { "%02x".format(it) },domain,remote)
+            return PackAccess("$title/",digest.digest().joinToString("") { "%02x".format(it) },domain,remote,path)
         }
     }
 }

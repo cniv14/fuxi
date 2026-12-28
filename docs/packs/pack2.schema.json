@@ -252,12 +252,40 @@
                 "theme",
                 "image"
               ]
+            },
+            "assetPath": {
+              "type": "string",
+              "pattern": "^/(?:[a-z0-9_-]{1,32}/){0,3}[a-z0-9_-]{1,40}[.](json|png|txt)$"
             }
           },
           "dependentRequired": {
             "assetKind": [
               "paletteHost"
+            ],
+            "assetPath": [
+              "paletteHost"
             ]
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "src",
+            "base"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "studio"
+            },
+            "src": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,47}[.]html$"
+            },
+            "base": {
+              "$ref": "#/$defs/color"
+            }
           }
         }
       ]
@@ -531,6 +559,9 @@
             "minimal26",
             "minimal9"
           ]
+        },
+        "engine": {
+          "const": "studio"
         }
       }
     },

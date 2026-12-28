@@ -154,7 +154,7 @@ class Visual(unittest.TestCase):
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
         self.assertIn("PackPalette.fetch(this@ControlCenter,access)",control)
         for expected in ["addresses.all(::publicAddress)","InetSocketAddress(addresses.first(),443)",
-                         'endpointIdentificationAlgorithm="HTTPS"',"GET ${asset.path}","Proxy.NO_PROXY","tls.startHandshake()",
+                         'endpointIdentificationAlgorithm="HTTPS"',"GET ${access.resourcePath}","Proxy.NO_PROXY","tls.startHandshake()",
                          "a==169 && b==254","a==172 && b in 16..31","a==192","a==100 && b in 64..127"]:
             self.assertIn(expected,network)
         self.assertNotIn("PackPalette.fetch",web)

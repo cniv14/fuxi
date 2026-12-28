@@ -25,6 +25,42 @@ class Interface(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate({"pack.json":json.dumps(doc).encode()})
 
+    def test_studio(self):
+        files=read_files(DOC/"examples/terrace")
+        validate(files)
+        # Unpinned source is allowed only by the explicit Studio engine.
+        files["tiles.html"]=files["tiles.html"].replace(b"18,",b"12,")
+        doc=validate(files)
+        del doc["keyHtml"]["engine"]
+        with self.assertRaises(ValueError):
+            validate({**files,"pack.json":json.dumps(doc).encode()})
+        for malformed in [b"<script>1</script>",files["dunes.html"].replace(b"#18344B",b"url(file:///foo)"),
+                          files["dunes.html"]+b"<script>42</script>"]:
+            with self.assertRaises(ValueError):
+                validate({**files,"dunes.html":malformed})
+        art=(SOURCE/"StudioArt.kt").read_text()
+        for token in ("JS_FEATURE_ISOLATE_TERMINATION","JS_FEATURE_ISOLATE_MAX_HEAP_SIZE",
+                      "setMaxEvaluationReturnSizeBytes(32768)","get(2,TimeUnit.SECONDS)",
+                      "List(4){ row.getInt(it) }","require(++count<=256)","isolate.close()","sandbox.close()"):
+            self.assertIn(token,art)
+        for token in ("android.webkit","addJavascriptInterface","java.net.","InputConnection","ClipboardManager"):
+            self.assertNotIn(token,art)
+        self.assertNotIn("StudioArt",(SOURCE/"FuxiKeyboard.kt").read_text())
+        self.assertNotIn(".render(",(SOURCE/"LiquidScene.kt").read_text())
+
+    def test_fixed_path(self):
+        files=read_files(DOC/"examples/tide")
+        doc=json.loads((DOC/"fixtures/theme.json").read_text())
+        for path in ("/brand/dusk.json","//bad.json","/../bad.json","/x%2Fy.json",
+                     "/logo.png","/dusk.json?q=x","https://localhost/file.json","/dusk.json\r\nx:1"):
+            doc["background"]["assetPath"]=path
+            candidate={**files,"pack.json":json.dumps(doc).encode()}
+            if path=="/brand/dusk.json":
+                validate(candidate)
+            else:
+                with self.assertRaises(ValueError):
+                    validate(candidate)
+
     def test_legacy(self):
         for name in ["nine","aurora","jade","pages","lagoon"]:
             doc=validate(read_files(DOC/"examples"/name))

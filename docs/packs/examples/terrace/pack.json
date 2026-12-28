@@ -1,0 +1,10 @@
+{
+  "api":2,"id":"terrace","version":1,
+  "pages":{"minimal26":{"preset":"qwerty"},"minimal9":{"preset":"nine"}},
+  "background":{"type":"studio","src":"dunes.html","base":"#1A3242"},
+  "keyHtml":{"engine":"studio","panel":"minimal26","src":"tiles.html","ink":"#173543","pressedInk":"#FFFFFF"},
+  "themes":[
+    {"name":"陶土","day":["#FFECE2","#FFF6EC","#44251F","#EFD2BE","#9F472E","#813411","#245D51","#473E89","#7B5341"]},
+    {"name":"蓝调","day":["#173543","#1D4152","#D9F6F7","#315869","#81DFDE","#FFCA93","#97E8B5","#AAC9FF","#C6DBE3"]}
+  ]
+}

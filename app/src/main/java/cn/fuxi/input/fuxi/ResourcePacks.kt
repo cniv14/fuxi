@@ -20,8 +20,8 @@ internal data class PackPattern(val marks:Map<String,String>,val icons:Map<Strin
 internal data class PackCaps(val base:PackStyle,val styles:Map<String,PackStyle>,val pattern:PackPattern)
 internal data class PackEffect(val shape:String,val duration:Int,val reach:Int)
 internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
-    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap(),val document:String?=null,val access:PackAccess?=null)
-internal data class KeyHtml(val document:String,val ink:Int,val pressedInk:Int,val access:PackAccess,val panel:String?)
+    val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap(),val document:String?=null,val access:PackAccess?=null,val studio:StudioArt?=null)
+internal data class KeyHtml(val document:String?,val ink:Int,val pressedInk:Int,val access:PackAccess,val panel:String?,val studio:StudioArt?)
 internal data class KeyAtlas(val bitmap:android.graphics.Bitmap,val ink:Int,val pressedInk:Int,val geometry:String?)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
                                 val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?,val keyHtml:KeyHtml?,
@@ -364,9 +364,14 @@ internal object ResourcePacks {
                     if(verify) validateMedia(f)
                     feedback(PackWall(type,media=f))
                 }
+                "studio"->{
+                    require(api==2)
+                    b.only("type","src","base")
+                    PackWall(type,base=color(b.str("base")),studio=StudioArt.read(asset(b.str("src"),"html")))
+                }
                 "html"->{
                     require(api==2) { "离线 H5 需要 API 2" }
-                    b.only("type","src","base","accent","paletteHost","assetKind")
+                    b.only("type","src","base","accent","paletteHost","assetKind","assetPath")
                     PackWall(type,base=color(b.str("base")),accent=color(b.str("accent")),
                         effects=mapOf("idle" to PackEffect("ring",1600,60)),
                         document=ReviewedWall.document(asset(b.str("src"),"html")))
@@ -387,23 +392,34 @@ internal object ResourcePacks {
             }
         } else null
         val template=if(m.has("keyHtml"))m.getJSONObject("keyHtml") else null
+        var author:StudioArt?=null
         val sheet=template?.let {
-            it.only("src","ink","pressedInk","panel")
+            it.only("src","ink","pressedInk","panel","engine")
             if(it.has("panel"))require(it.str("panel") in targets) { "未知 H5 面板页面" }
-            ReviewedWall.document(asset(it.str("src"),"html"),true,it.has("panel"))
+            if(it.has("engine")){
+                require(it.str("engine")=="studio")
+                author=StudioArt.read(asset(it.str("src"),"html"))
+                null
+            }else ReviewedWall.document(asset(it.str("src"),"html"),true,it.has("panel"))
         }
         require(used==dir.list()?.toSet()) { "包内有未引用的文件" }
-        val access=if(wall?.document!=null || sheet!=null){
+        val access=if(wall?.document!=null || wall?.studio!=null || template!=null){
             val bg=m.optJSONObject("background")
             val host=if(bg!=null && bg.has("paletteHost")) PackPalette.domain(bg.str("paletteHost")) else null
             require(bg?.has("assetKind")!=true || host!=null) { "联网资源必须声明唯一主机" }
             val kind=bg?.str("assetKind","color") ?: "color"
             val remote=RemoteVisual.values().singleOrNull { it.id==kind } ?: error("未知联网资源类型")
-            PackAccess.identify(dir,title,host,remote)
+            val path=if(bg!=null && bg.has("assetPath")){
+                val requested=bg.str("assetPath")
+                require(host!=null && requested.matches(Regex("/(?:[a-z0-9_-]{1,32}/){0,3}[a-z0-9_-]{1,40}[.](json|png|txt)")) &&
+                    requested.substringAfterLast('.')==remote.path.substringAfterLast('.')) { "网络资源路径或扩展名不匹配" }
+                requested
+            }else remote.path
+            PackAccess.identify(dir,title,host,remote,path)
         }else null
-        val html=if(sheet!=null && template!=null)KeyHtml(sheet,color(template.str("ink")),
-            color(template.str("pressedInk")),requireNotNull(access),template.str("panel").ifEmpty { null }) else null
-        return ResourcePack(dir,title,pages,caps,decoration,if(wall?.document!=null)wall.copy(access=access) else wall,html,themes,preferred).also { require(it.parts.isNotEmpty() || themes.isNotEmpty()) }
+        val html=if(template!=null)KeyHtml(sheet,color(template.str("ink")),
+            color(template.str("pressedInk")),requireNotNull(access),template.str("panel").ifEmpty { null },author) else null
+        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred).also { require(it.parts.isNotEmpty() || themes.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri){

@@ -44,7 +44,7 @@ internal object PackPalette {
                 tls.sslParameters=tls.sslParameters.apply { endpointIdentificationAlgorithm="HTTPS" }
                 tls.startHandshake()
                 check(authorized())
-                val request="GET ${asset.path} HTTP/1.1\r\nHost: $host\r\nAccept: ${asset.mime}\r\nConnection: close\r\n\r\n"
+                val request="GET ${access.resourcePath} HTTP/1.1\r\nHost: $host\r\nAccept: ${asset.mime}\r\nConnection: close\r\n\r\n"
                 tls.outputStream.write(request.toByteArray(Charsets.US_ASCII))
                 val input=tls.inputStream.buffered()
                 val deadline=android.os.SystemClock.elapsedRealtime()+5000L

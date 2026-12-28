@@ -153,6 +153,25 @@ def png(data, icon):
     raise ValueError("missing PNG end")
 
 
+def studio(data):
+    # Parse only the container. Never run a supplied script in the tool.
+    html=data.decode("utf-8")
+    def block(tag):
+        start,end=f"<{tag}>",f"</{tag}>"
+        require(html.count(start)==1 and end in html and html.index(start)<html.index(end), f"invalid {tag} block")
+        return html.split(start,1)[1].split(end,1)[0].strip()
+    css=block("style")
+    require(css.startswith(":root{") and css.endswith("}"),"expected :root color variables")
+    names=set()
+    for row in css[6:-1].strip().removesuffix(";").split(";"):
+        key,sep,value=row.partition(":")
+        key=key.strip()
+        require(sep and re.fullmatch("--[a-z][a-z0-9-]{0,23}",key) and key not in names and
+                len(names)<24 and re.fullmatch("#[a-fA-F0-9]{6}",value.strip()),"invalid color variable")
+        names.add(key)
+    require(block("script"),"empty script")
+
+
 def validate(files):
     doc=json.loads(files["pack.json"].decode("utf-8"),object_pairs_hook=unique)
     require(isinstance(doc,dict) and type(doc.get("api")) is int and doc["api"] in (1,2), "expected api 1 or 2")
@@ -190,14 +209,22 @@ def validate(files):
         png(data,True)
     if "keyHtml" in doc:
         template=asset(doc["keyHtml"]["src"])
-        role="PANEL_HASH" if "panel" in doc["keyHtml"] else "KEY_HASH"
-        approved=re.search(role+r'="([a-f0-9]{64})"',(SOURCE/"ReviewedWall.kt").read_text(encoding="utf-8"))
-        require(approved and hashlib.sha256(template).hexdigest()==approved[1],"unreviewed key template")
+        if doc["keyHtml"].get("engine")=="studio":
+            studio(template)
+        else:
+            role="PANEL_HASH" if "panel" in doc["keyHtml"] else "KEY_HASH"
+            approved=re.search(role+r'="([a-f0-9]{64})"',(SOURCE/"ReviewedWall.kt").read_text(encoding="utf-8"))
+            require(approved and hashlib.sha256(template).hexdigest()==approved[1],"unreviewed key template")
     bg=doc.get("background",{})
     kind=bg.get("type")
     if "src" in bg:
         data=asset(bg["src"])
-        if kind=="html":
+        if kind=="studio":
+            studio(data)
+        elif kind=="html":
+            if "assetPath" in bg:
+                suffix={"color":".txt","theme":".json","image":".png"}[bg.get("assetKind","color")]
+                require(bg["assetPath"].endswith(suffix),"assetPath extension does not match assetKind")
             approved=re.findall(r'^\s*"([a-f0-9]{64})"',(SOURCE/"ReviewedWall.kt").read_text(encoding="utf-8"),re.M)
             require(hashlib.sha256(data).hexdigest() in approved,"unreviewed H5 document")
         elif kind=="video":

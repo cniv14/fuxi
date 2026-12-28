@@ -75,10 +75,10 @@ internal class LiquidScene(c:Context):FrameLayout(c){
         background=skin.backdrop()
         val mode=when(pack?.type){
             "solid"->2
-            "canvas","image","video","html"->4
+            "canvas","image","video","html","studio"->4
             else->SkinPack.mode(p)
         }
-        if(pack!=null && (pack.type=="canvas" || pack.type=="html"))setBackgroundColor(pack.base)
+        if(pack!=null && (pack.type=="canvas" || pack.type=="html" || pack.type=="studio"))setBackgroundColor(pack.base)
         if(pack!=null && pack.effects.isNotEmpty()){
             val fallback=PackCanvas(context,pack)
             canvasFx=fallback
@@ -106,6 +106,13 @@ internal class LiquidScene(c:Context):FrameLayout(c){
         art.shade=p.number("wall_shade",26).coerceIn(0,80)*255/100
         val file=if(pack!=null)pack.media else if(mode==4)SkinPack.asset(context,p,"wall_file") else if(mode==2)null else layout.picture(context.filesDir)
         art.configure(mode,p,skin)
+        if(pack?.studio!=null){
+            loading=scope.launch {
+                val image=withContext(Dispatchers.IO){ pack.access?.background(context) }
+                media.setImageBitmap(image)
+            }
+            return
+        }
         if(file==null)return
         val liveId=p.string("wall_live")
         if(pack==null && mode==4 && liveId.isNotEmpty() && p.flag("run_live",true) &&

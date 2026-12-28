@@ -1,0 +1,15 @@
+<!doctype html><html><head>
+<style>:root{--tile:#FDF4E7;--band:#C9E7E6;--rim:#E4AE80;}</style>
+</head><body><canvas width="960" height="400"></canvas>
+<script>
+function paint(w,h,colors,cells) {
+  const shapes=[];
+  for(const [x,y,width,height] of cells) {
+    if(width<24 || height<24)continue;
+    const r=Math.min(18,Math.floor((Math.min(width,height)-12)/2));
+    shapes.push([x+4,y+5,width-8,height-8,r,colors.rim]);
+    shapes.push([x+4,y+3,width-8,height-9,r,y>=h*0.7?colors.band:colors.tile]);
+  }
+  return shapes;
+}
+</script></body></html>
