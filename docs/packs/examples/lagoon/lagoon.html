@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-bGFnb29ucGFuZWw='; style-src 'nonce-bGFnb29ucGFuZWw='; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<style nonce="bGFnb29ucGFuZWw=">
+:root{--north:#235975;--south:#146c66;--foam:#f2fcfa;--sea:#b6e9e3}
+body{margin:0;background:#e3f1ed}canvas{width:100%;height:auto}
+</style></head>
+<body><canvas width="960" height="400"></canvas>
+<script nonce="bGFnb29ucGFuZWw=">
+"use strict";
+const canvas=document.querySelector("canvas"),ctx=canvas.getContext("2d");
+const css=getComputedStyle(document.documentElement);
+const color=k=>css.getPropertyValue("--"+k).trim();
+function gradient(a,b){
+  const g=ctx.createLinearGradient(0,0,960,400);
+  g.addColorStop(0,color(a));g.addColorStop(1,color(b));return g;
+}
+window.fxPanel=function(cells){
+  ctx.fillStyle=gradient("north","south");ctx.fillRect(0,0,960,400);
+  ctx.strokeStyle="#ffffff33";ctx.lineWidth=3;
+  for(let i=0;i<9;i++){
+    ctx.beginPath();ctx.moveTo(0,34*i);
+    ctx.bezierCurveTo(360,250+34*i,600,34*i-175,960,34*i+56);ctx.stroke();
+  }
+  const surface=gradient("foam","sea");
+  for(const [x,y,w,h,label] of cells){
+    if(w<12||h<12)continue;
+    const r=Math.min(17,(w-8)/2,(h-8)/2);
+    ctx.beginPath();ctx.moveTo(x+4+r,y+4);
+    ctx.arcTo(x+w-4,y+4,x+w-4,y+h-4,r);
+    ctx.arcTo(x+w-4,y+h-4,x+4,y+h-4,r);
+    ctx.arcTo(x+4,y+h-4,x+4,y+4,r);
+    ctx.arcTo(x+4,y+4,x+w-4,y+4,r);
+    ctx.closePath();ctx.fillStyle=surface;ctx.fill();
+    if(label && w>=52 && h>=48){
+      ctx.fillStyle="#296b7166";ctx.font="bold 13px sans-serif";
+      ctx.fillText(label,x+10,y+h-12,w-20);
+    }
+  }
+  return canvas.toDataURL("image/png").split(",")[1];
+};
+</script></body></html>

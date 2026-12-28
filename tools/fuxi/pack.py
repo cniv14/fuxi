@@ -184,7 +184,8 @@ def validate(files):
         png(data,True)
     if "keyHtml" in doc:
         template=asset(doc["keyHtml"]["src"])
-        approved=re.search(r'KEY_HASH="([a-f0-9]{64})"',(SOURCE/"ReviewedWall.kt").read_text(encoding="utf-8"))
+        role="PANEL_HASH" if "panel" in doc["keyHtml"] else "KEY_HASH"
+        approved=re.search(role+r'="([a-f0-9]{64})"',(SOURCE/"ReviewedWall.kt").read_text(encoding="utf-8"))
         require(approved and hashlib.sha256(template).hexdigest()==approved[1],"unreviewed key template")
     bg=doc.get("background",{})
     kind=bg.get("type")

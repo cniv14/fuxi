@@ -506,6 +506,14 @@
         },
         "pressedInk": {
           "$ref": "#/$defs/color"
+        },
+        "panel": {
+          "enum": [
+            "full",
+            "numbers",
+            "minimal26",
+            "minimal9"
+          ]
         }
       }
     }

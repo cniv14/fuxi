@@ -607,6 +607,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val page=layout.screens[screen] ?: layout[tab]
         val kind=page.usageKind(tab)
         val grid=KeyboardGrid(ime,page)
+        val panelTarget=when {
+            screen!=null || editing || searchPanel!=null -> ""
+            numbers -> "numbers"
+            !simple -> "full"
+            prefs.flag("minimal_nine",false) -> "minimal9"
+            else -> "minimal26"
+        }
+        painter.panel(page,panelTarget)?.let {
+            grid.background=android.graphics.drawable.BitmapDrawable(resources,it).apply { gravity=Gravity.FILL }
+        }
         neighbours=emptyMap()
         val letters=tab==KeyboardPage.Letters && screen==null && !privateField && !direct
         val spelling=!simple && letters && prefs.flag("drag_spell",false) && searchPanel==null

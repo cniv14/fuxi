@@ -1010,7 +1010,7 @@ class ControlCenter : ComponentActivity() {
         fun refresh(){
             box.removeAllViews()
             box.note("内容指纹 SHA-256 "+access.fingerprint)
-            box.note("纯外观仅提供主题、尺寸和显示状态。任何模式均不向网页提供输入文字、键位、坐标、候选内容或剪贴板。撤销运行会一并清除交互、联网与配色。")
+            box.note("纯外观仅提供主题、尺寸和显示状态。任何模式均不向网页提供输入文字、实际按键、触摸坐标、候选内容或剪贴板。撤销运行会一并清除交互、联网与配色。")
             fun option(flag:String,title:String,risk:String){
                 val on=allowed(flag)
                 box.button((if(on)"撤销 · " else "允许 · ")+title,on){
@@ -1024,13 +1024,15 @@ class ControlCenter : ComponentActivity() {
             }
             pack.keyHtml?.let { template ->
                 val enabled=allowed("keys")
+                val panel=template.panel?.let { PanelGeometry.page(pack) }
+                if(panel!=null)box.note("整页面板 · ${template.panel}。仅在设置中提供包内或预设键位矩形、静态字母和数字。布局不匹配时保留原生键面。")
                 box.button(if(enabled)"撤销 H5 键面" else "授权生成 H5 键面",enabled){
                     if(enabled){
                         access.set(this@ControlCenter,"keys",false)
                         refresh()
-                    }else confirm("允许此版本的审核模板在设置页离线运行一次？系统 WebView 存在安全风险。仅保存普通和按下两种图片，不提供按键数据。启用 H5 键面组件后重新打开键盘生效。"){
+                    }else confirm("允许此版本的审核模板在设置页离线运行一次？系统 WebView 存在安全风险。只生成本地键面图片，不提供用户输入或触摸事件。启用 H5 键面组件后重新打开键盘生效。"){
                         dialog.dismiss()
-                        if(pack.dir.isDirectory)generateKeyAtlas(template)
+                        if(pack.dir.isDirectory)generateKeyAtlas(template,panel)
                     }
                 }
             }
@@ -1056,13 +1058,13 @@ class ControlCenter : ComponentActivity() {
     }
 
     @android.annotation.TargetApi(29)
-    private fun generateKeyAtlas(template:KeyHtml){
+    private fun generateKeyAtlas(template:KeyHtml,panel:KeyPage?){
         val holder=FrameLayout(this)
         val hint=label("正在生成离线键面…",15,ink)
         holder.addView(hint,FrameLayout.LayoutParams(-1,dp(96)))
         val popup=AlertDialog.Builder(this).setView(holder).setCancelable(false).show()
         template.access.set(this,"keys",true)
-        val renderer=OfflineWall(holder,hint,template.access){ ok ->
+        val renderer=OfflineWall(holder,hint,template.access,panel){ ok ->
             if(!ok)template.access.set(this,"keys",false)
             popup.dismiss()
             if(!isDestroyed)toast(if(ok)"键面已生成，请选择 H5 键面组件" else "生成失败，保留原生键面")
@@ -1073,8 +1075,16 @@ class ControlCenter : ComponentActivity() {
 
     private fun previewResource(pack:ResourcePack,part:String=pack.pages.keys.firstOrNull().orEmpty()){
         val scene=LiquidScene(this)
-        val page=pack.pages[part] ?: CustomLayout.default.letters
-        val painter=KeyPainter(this,part.startsWith("极简"),pack.caps,pack.pattern,pack.keyHtml)
+        val target=when(part){
+            "极简26"->"minimal26"
+            "极简九宫"->"minimal9"
+            "数字页"->"numbers"
+            "布局"->"full"
+            else->pack.keyHtml?.panel ?: "full"
+        }
+        val page=pack.pages[part] ?: if(pack.keyHtml?.panel!=null)PanelGeometry.page(pack) else CustomLayout.default.letters
+        val painter=KeyPainter(this,target.startsWith("minimal"),pack.caps,pack.pattern,pack.keyHtml)
+        val backdrop=painter.panel(page,target)
         val sample=object:View(this@ControlCenter){
             private var slots=emptyList<Slot>()
             private var touched:Position?=null
@@ -1102,6 +1112,7 @@ class ControlCenter : ComponentActivity() {
                 return true
             }
         }
+        if(backdrop!=null)sample.background=android.graphics.drawable.BitmapDrawable(resources,backdrop).apply { gravity=Gravity.FILL }
         val frame=FrameLayout(this)
         frame.addView(scene,FrameLayout.LayoutParams(-1,dp(230)))
         frame.addView(sample,FrameLayout.LayoutParams(-1,dp(230)))

@@ -59,8 +59,23 @@ class Visual(unittest.TestCase):
         self.assertNotIn("WebView",code)
         self.assertIn("if(privateField || prefs.flag",(SOURCE/"FuxiKeyboard.kt").read_text())
         access=(SOURCE/"PackAccess.kt").read_text()
-        self.assertIn("opts.outWidth!=192 || opts.outHeight!=96",access)
+        self.assertIn("opts.outWidth!=(if(panel)960 else 192)",access)
         self.assertIn('edit.remove(key("atlas"))',access)
+
+    def test_panel(self):
+        files=read_files(DOC/"examples/lagoon")
+        doc=validate(files)
+        doc["keyHtml"].pop("panel")
+        with self.assertRaises(ValueError):
+            validate({**files,"pack.json":json.dumps(doc).encode()})
+        geometry=(SOURCE/"PanelGeometry.kt").read_text()
+        for forbidden in ("caption","action(","inputConnection","EditorInfo","prefs.","MotionEvent"):
+            self.assertNotIn(forbidden,geometry.replace("custom captions",""))
+        for expected in ("page.slots(960,400)","singleOrNull()","JSONArray()"):
+            self.assertIn(expected,geometry)
+        painter=(SOURCE/"FuxiKeyView.kt").read_text()
+        self.assertIn("panelTarget==target && it.geometry==PanelGeometry.encode(page)",painter)
+        self.assertIn("grid.background=",(SOURCE/"FuxiKeyboard.kt").read_text())
 
     def test_permissions(self):
         network=(SOURCE/"PackPalette.kt").read_text()
