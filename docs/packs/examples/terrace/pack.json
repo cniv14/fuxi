@@ -1,8 +1,12 @@
 {
-  "api":2,"id":"terrace","version":1,
+  "api":2,"id":"terrace","version":2,
   "pages":{"minimal26":{"preset":"qwerty"},"minimal9":{"preset":"nine"}},
   "background":{"type":"studio","src":"dunes.html","base":"#1A3242"},
   "keyHtml":{"engine":"studio","panel":"minimal26","src":"tiles.html","ink":"#173543","pressedInk":"#FFFFFF"},
+  "controls":[
+    {"id":"rounding","type":"slider","label":"键帽圆角","min":0,"max":24,"step":2,"default":18},
+    {"id":"edge","type":"color","label":"键帽底边","choices":["#E4AE80","#197D83","#914D6A"],"default":0}
+  ],
   "themes":[
     {"name":"陶土","day":["#FFECE2","#FFF6EC","#44251F","#EFD2BE","#9F472E","#813411","#245D51","#473E89","#7B5341"]},
     {"name":"蓝调","day":["#173543","#1D4152","#D9F6F7","#315869","#81DFDE","#FFCA93","#97E8B5","#AAC9FF","#C6DBE3"]}

@@ -20,16 +20,23 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
     val files get()=JSONObject(current)
     fun open():StudioFrame {
         require(root.mkdir())
-        if(source==null){
+        val sourcePack=if(source==null){
             File(root,"pack.json").writeText("""{"api":2,"id":"$id","version":1,"pages":{"full":{"preset":"qwerty"}},"keys":{"face":"#FFFFFF","pressed":"#D0DDEA","ink":"#193249","radius":9}}""")
+            null
         }else{
             require(source in ResourcePacks.installed(context))
-            ResourcePacks.read(source,true)
+            val installed=ResourcePacks.read(source,true)
             for(f in requireNotNull(source.listFiles()))f.copyTo(File(root,f.name))
+            installed
         }
         val manifest=File(root,"pack.json")
         val data=ResourcePacks.parse(manifest)
         api=data.getInt("api")
+        sourcePack?.let { pack ->
+            pack.controls.forEachIndexed { index,option ->
+                data.getJSONArray("controls").getJSONObject(index).put("default",option.value(context,pack.title))
+            }
+        }
         manifest.writeText(data.put("id",id).put("version",1).toString())
         for(f in requireNotNull(root.listFiles()))if(names.matches(f.name)){
             require(f.length()<=32768)

@@ -809,7 +809,12 @@ class ControlCenter : ComponentActivity() {
                 }
                 if(o.help.isNotEmpty())note(o.help)
             }
-            note("重新打开键盘生效。离线脚本图像需撤销后重新生成。")
+            note("重新打开键盘生效。")
+            if(pack.wall?.studio!=null || pack.keyHtml?.studio!=null){
+                note("脚本不自动运行。调整参数后，按需重新生成图片。")
+                if(android.os.Build.VERSION.SDK_INT>=29)button("生成图片与管理权限"){visualAccess(pack)}
+                button("预览已生成的主题"){previewResource(pack)}
+            }
             button("恢复本主题参数默认值"){pack.controls.forEach { it.save(ctx,pack.title,it.initial) };show()}
         }
     }
@@ -1392,11 +1397,12 @@ class ControlCenter : ComponentActivity() {
                 val flag=if(background)"studio" else "keys"
                 val name=if(background)"离线背景" else "离线键面"
                 val enabled=allowed(flag)
-                box.button((if(enabled)"撤销并删除 · " else "授权生成 · ")+name,enabled){
-                    if(enabled){
-                        access.set(this@ControlCenter,flag,false)
-                        refresh()
-                    }else confirm("该版本含第三方 JavaScript，可能耗电或运行失败。仅在设置页隔离执行一次，禁止联网、输入事件和设备接口。整页模板仅接收预设或包内的静态矩形。确认生成$name？"){
+                if(enabled)box.button("撤销并删除 · "+name,true){
+                    access.set(this@ControlCenter,flag,false)
+                    refresh()
+                }
+                box.button((if(enabled)"按当前参数重新生成 · " else "授权生成 · ")+name){
+                    confirm("该版本含第三方 JavaScript，可能耗电或运行失败。仅在设置页隔离执行一次，禁止联网、输入事件和设备接口。整页模板仅接收预设或包内的静态矩形。确认生成$name？"){
                         dialog.dismiss()
                         work("正在隔离生成$name…"){
                             check(pack.dir.isDirectory)
@@ -1406,7 +1412,7 @@ class ControlCenter : ComponentActivity() {
                             access.set(this@ControlCenter,flag,true)
                             val ok=if(background)access.saveBackground(this@ControlCenter,encoded)
                                 else access.saveAtlas(this@ControlCenter,encoded,geometry)
-                            if(!ok)access.set(this@ControlCenter,flag,false)
+                            if(!ok && !enabled)access.set(this@ControlCenter,flag,false)
                             check(ok) { "无法保存离线图片" }
                         }
                     }

@@ -37,7 +37,7 @@ python3 -B tools/fuxi/pack.py pack docs/packs/examples/terrace terrace.zip
 
 可选 controls 声明 1–16 项。每项有唯一 id（小写英文字母起始，允许数字与下划线，最长 24）、label、type、整数 default，可附 help 和 visibleIf（引用前面的开关 id）。switch 取 0 或 1，slider 需要整数 min、max、step，范围 0–10000 且端点和默认值须对齐。enum 与 color 提供 2–16 项 choices，default 从 0 索引，颜色用 #RRGGBB。保留 enabled 开关、duration 时长滑块（100–900 毫秒）、motion 枚举（波纹、上浮）、tint 颜色供原生效果读取。配置页可预览和重置，参数按主题版本保留。另存会将当前值写为新默认，多个配置源有冲突时拒绝合并。
 
-Studio 的第五个参数 options 仅包含本主题声明的配置，枚举和颜色传选中的字符串，其余传整数。修改后需在网页权限中撤销并重新生成静态图。已审核实时网页不读取这些配置。
+Studio 的第五个参数 options 仅包含本主题声明的配置，枚举和颜色传选中的字符串，其余传整数。修改后在配置页点「生成图片与管理权限」，确认后按当前参数重新生成静态图。Terrace v2 展示键帽圆角和底边颜色。工作室复制主题时会把已保存的参数作为副本默认值。已审核实时网页不读取这些配置。
 
 ## 自动识别
 
