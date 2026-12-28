@@ -933,7 +933,7 @@ class ControlCenter : ComponentActivity() {
         card("组合资源包 · API 1 / 2"){
             note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局、极简26、极简九宫分别替换对应字母页，数字页通用，背景仅用于完整模式普通输入框。键帽两种模式通用。")
             note("原生画布接受 fx.on 声明。H5 只运行内置审核清单中的完整离线页面。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
-            note("H5 默认关闭。每个版本单独授权，纯外观不接收输入反馈。联网只在设置中手动获取颜色。")
+            note("H5 默认关闭。每个版本单独授权，纯外观不接收输入反馈。联网只在设置中手动获取已声明的颜色、主题或纹理。")
             button("导入资源包 ZIP"){ pick("pack_in") }
             button("导出当前组合 ZIP"){ pick("pack_out","Fuxi-Mix.zip") }
             note("只导出已启用的包组件和引用素材，不包含编辑器布局、词库及其他设置。")
@@ -1010,7 +1010,7 @@ class ControlCenter : ComponentActivity() {
         fun refresh(){
             box.removeAllViews()
             box.note("内容指纹 SHA-256 "+access.fingerprint)
-            box.note("纯外观仅提供主题、尺寸和显示状态。任何模式均不向网页提供输入文字、实际按键、触摸坐标、候选内容或剪贴板。撤销运行会一并清除交互、联网与配色。")
+            box.note("纯外观仅提供主题、尺寸和显示状态。任何模式均不向网页提供输入文字、实际按键、触摸坐标、候选内容或剪贴板。撤销运行会一并清除交互、联网与网络缓存。")
             fun option(flag:String,title:String,risk:String){
                 val on=allowed(flag)
                 box.button((if(on)"撤销 · " else "允许 · ")+title,on){
@@ -1041,13 +1041,14 @@ class ControlCenter : ComponentActivity() {
             if(allowed("run")){
                 option("interaction","交互反馈","网页将感知按下、松开、候选栏显示与消失，交互时序可能暴露打字节奏。仍不发送具体按键或文字。确认允许？")
                 access.domain?.let { host ->
-                    box.note("唯一地址 https://"+host+PackPalette.PATH)
-                    option("network","手动获取网络配色","允许向 $host 发起手动 HTTPS 请求？对方可看到 IP、请求时间和设备网络特征，可能关联身份。不会发送输入内容或交互事件。")
-                    if(allowed("network"))box.button("立即获取配色"){
+                    val remote=access.remote
+                    box.note("唯一地址 https://"+host+remote.path+" · "+remote.mime+" · 上限 "+remote.limit+" 字节")
+                    option("network","手动获取"+remote.title,"允许手动从 $host 获取${remote.title}并在本机缓存？撤销后删除。对方可看到 IP、请求时间和设备网络特征，可能关联身份。不会发送输入内容或交互事件。")
+                    if(allowed("network"))box.button("立即获取"+remote.title){
                         dialog.dismiss()
-                        work("正在获取配色…"){
-                            val color=PackPalette.fetch(this@ControlCenter,access)
-                            withContext(Dispatchers.Main){ access.saveTint(this@ControlCenter,color) }
+                        work("正在获取"+remote.title+"…"){
+                            val data=PackPalette.fetch(this@ControlCenter,access)
+                            withContext(Dispatchers.Main){ access.saveAsset(this@ControlCenter,data) }
                         }
                     }
                 }

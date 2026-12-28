@@ -240,7 +240,19 @@
             "paletteHost": {
               "type": "string",
               "pattern": "^(?=.{1,253}$)(?!(?:.*[.])(?:localhost|local|internal|lan|home|arpa|onion)$)(?:(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$"
+            },
+            "assetKind": {
+              "enum": [
+                "color",
+                "theme",
+                "image"
+              ]
             }
+          },
+          "dependentRequired": {
+            "assetKind": [
+              "paletteHost"
+            ]
           }
         }
       ]

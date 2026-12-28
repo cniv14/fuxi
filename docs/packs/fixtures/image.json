@@ -1,0 +1,13 @@
+{
+  "api": 2,
+  "id": "tide-image",
+  "version": 1,
+  "background": {
+    "type": "html",
+    "src": "tide.html",
+    "base": "#132140",
+    "accent": "#6BE4FB",
+    "paletteHost": "assets.example.invalid",
+    "assetKind": "image"
+  }
+}

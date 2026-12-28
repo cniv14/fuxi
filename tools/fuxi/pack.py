@@ -61,6 +61,9 @@ def schema_check(doc, schema):
             require(value in rule["enum"], f"{loc}: expected one of {rule['enum']}")
         if isinstance(value, dict):
             require(len(value) >= rule.get("minProperties", 0), f"{loc}: empty object")
+            for name, required in rule.get("dependentRequired", {}).items():
+                if name in value:
+                    require(all(k in value for k in required), f"{loc}: {name} requires {required}")
             for key in rule.get("required", []):
                 require(key in value, f"{loc}: missing {key}")
             for key, item in value.items():

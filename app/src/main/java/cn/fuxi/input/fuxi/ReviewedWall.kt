@@ -40,7 +40,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
     }
     private fun applyTint(){
         if(onAtlas!=null)return
-        browser?.foreground=access.tint(host.context)?.let { android.graphics.drawable.ColorDrawable((it and 0xffffff) or 0x48000000) }
+        browser?.foreground=access.overlay(host.context)
     }
     private var browser:WebView?=null
     private var ready=false

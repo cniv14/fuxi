@@ -343,7 +343,7 @@ internal object ResourcePacks {
                 }
                 "html"->{
                     require(api==2) { "离线 H5 需要 API 2" }
-                    b.only("type","src","base","accent","paletteHost")
+                    b.only("type","src","base","accent","paletteHost","assetKind")
                     PackWall(type,base=color(b.str("base")),accent=color(b.str("accent")),
                         effects=mapOf("idle" to PackEffect("ring",1600,60)),
                         document=ReviewedWall.document(asset(b.str("src"),"html")))
@@ -372,7 +372,11 @@ internal object ResourcePacks {
         require(used==dir.list()?.toSet()) { "包内有未引用的文件" }
         val access=if(wall?.document!=null || sheet!=null){
             val bg=m.optJSONObject("background")
-            PackAccess.identify(dir,title,if(bg!=null && bg.has("paletteHost")) PackPalette.domain(bg.str("paletteHost")) else null)
+            val host=if(bg!=null && bg.has("paletteHost")) PackPalette.domain(bg.str("paletteHost")) else null
+            require(bg?.has("assetKind")!=true || host!=null) { "联网资源必须声明唯一主机" }
+            val kind=bg?.str("assetKind","color") ?: "color"
+            val remote=RemoteVisual.values().singleOrNull { it.id==kind } ?: error("未知联网资源类型")
+            PackAccess.identify(dir,title,host,remote)
         }else null
         val html=if(sheet!=null && template!=null)KeyHtml(sheet,color(template.str("ink")),
             color(template.str("pressedInk")),requireNotNull(access),template.str("panel").ifEmpty { null }) else null

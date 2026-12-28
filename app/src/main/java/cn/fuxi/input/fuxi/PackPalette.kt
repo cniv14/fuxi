@@ -1,20 +1,18 @@
 package cn.fuxi.input.fuxi
 
 import android.content.Context
-import android.graphics.Color
 import java.net.*
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
 /** Only invoked from the explicit Settings refresh action. No URL or headers supplied by JS. */
 internal object PackPalette {
-    const val PATH="/.well-known/fuxi-color.txt"
     fun domain(name:String):String {
         val labels=name.split('.')
         require(name.length<=253 && labels.size>=2 && labels.all {
             it.matches(Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) && !it.startsWith("xn--")
         } && labels.last().matches(Regex("[a-z]{2,63}")) &&
-            labels.last() !in setOf("localhost","local","internal","lan","home","arpa","onion")) { "配色域名无效" }
+            labels.last() !in setOf("localhost","local","internal","lan","home","arpa","onion")) { "资源域名无效" }
         return name
     }
     private fun publicAddress(address:InetAddress):Boolean {
@@ -28,7 +26,8 @@ internal object PackPalette {
     }
 
     @android.annotation.TargetApi(29)
-    fun fetch(c:Context,access:PackAccess):Int {
+    fun fetch(c:Context,access:PackAccess):String {
+        val asset=access.remote
         val host=domain(requireNotNull(access.domain))
         fun authorized()=access.allows(c,"network") && access.allows(c,"run")
         check(authorized())
@@ -36,6 +35,7 @@ internal object PackPalette {
         require(addresses.isNotEmpty() && addresses.all(::publicAddress)) { "仅允许公网 IPv4 地址" }
         Socket(Proxy.NO_PROXY).use { socket ->
             check(authorized())
+            require(NetworkInterface.getByInetAddress(addresses.first())==null) { "禁止访问本机地址" }
             socket.connect(InetSocketAddress(addresses.first(),443),4000)
             socket.soTimeout=4000
             val factory=SSLSocketFactory.getDefault() as SSLSocketFactory
@@ -44,7 +44,7 @@ internal object PackPalette {
                 tls.sslParameters=tls.sslParameters.apply { endpointIdentificationAlgorithm="HTTPS" }
                 tls.startHandshake()
                 check(authorized())
-                val request="GET $PATH HTTP/1.1\r\nHost: $host\r\nAccept: text/plain\r\nConnection: close\r\n\r\n"
+                val request="GET ${asset.path} HTTP/1.1\r\nHost: $host\r\nAccept: ${asset.mime}\r\nConnection: close\r\n\r\n"
                 tls.outputStream.write(request.toByteArray(Charsets.US_ASCII))
                 val input=tls.inputStream.buffered()
                 val deadline=android.os.SystemClock.elapsedRealtime()+5000L
@@ -64,13 +64,21 @@ internal object PackPalette {
                     require(name !in setOf("transfer-encoding","content-encoding","location","set-cookie"))
                     require(fields.put(name,line.substringAfter(':').trim())==null)
                 }
-                require(fields["content-type"]?.lowercase() in listOf("text/plain","text/plain; charset=utf-8"))
-                require(fields["content-length"]=="7") { "只接受 7 字节 #RRGGBB 配色" }
-                val color=ByteArray(7)
-                java.io.DataInputStream(input).readFully(color)
-                val value=color.toString(Charsets.US_ASCII)
-                require(value.matches(Regex("#[a-fA-F0-9]{6}")))
-                return Color.parseColor(value)
+                val mime=fields["content-type"]?.lowercase()
+                require(mime==asset.mime || asset!=RemoteVisual.IMAGE && mime==asset.mime+"; charset=utf-8") { "资源类型不匹配" }
+                val length=requireNotNull(fields["content-length"])
+                require(length.matches(Regex("[1-9][0-9]{0,5}")) && length.toInt()<=asset.limit) { "资源长度超限" }
+                val body=ByteArray(length.toInt())
+                var pos=0
+                while(pos<body.size){
+                    val remaining=deadline-android.os.SystemClock.elapsedRealtime()
+                    require(remaining>0 && authorized())
+                    tls.soTimeout=remaining.toInt()
+                    val n=input.read(body,pos,body.size-pos)
+                    require(n>0) { "资源响应不完整" }
+                    pos+=n
+                }
+                return asset.validate(body)
             }
         }
     }

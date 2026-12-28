@@ -1,5 +1,7 @@
 """Offline format model and source wiring checks. No DNS or external requests."""
 import json
+import struct
+import zlib
 import re
 import unittest
 from pack import DOC, SOURCE, read_files, validate
@@ -77,13 +79,82 @@ class Visual(unittest.TestCase):
         self.assertIn("panelTarget==target && it.geometry==PanelGeometry.encode(page)",painter)
         self.assertIn("grid.background=",(SOURCE/"FuxiKeyboard.kt").read_text())
 
+    def test_remote_kinds(self):
+        files=read_files(DOC/"examples/tide")
+        for kind in ("image","theme"):
+            doc=json.loads((DOC/f"fixtures/{kind}.json").read_text())
+            validate({**files,"pack.json":json.dumps(doc).encode()})
+            doc["background"].pop("paletteHost")
+            with self.assertRaises(ValueError):
+                validate({**files,"pack.json":json.dumps(doc).encode()})
+        doc["background"].update(paletteHost="assets.example.invalid",assetKind="script")
+        with self.assertRaises(ValueError):
+            validate({**files,"pack.json":json.dumps(doc).encode()})
+        code=(SOURCE/"RemoteVisual.kt").read_text()
+        for fragment in ('"image/png",131072','"application/json",1024','input.int in 1..512',
+                         'crc.value.toInt()', 'name !in result', 'result.size==4', 'n in 5..45'):
+            self.assertIn(fragment,code)
+        access=(SOURCE/"PackAccess.kt").read_text()
+        for flag in ("run","network"):
+            self.assertTrue(any(f'!on && flag=="{flag}"' in line and 'remove(key("asset"))' in line
+                                for line in access.splitlines()))
+        self.assertNotIn("saveAsset",(SOURCE/"ResourcePacks.kt").read_text())
+
+    def test_theme_fixture(self):
+        def accepted(obj):
+            return (set(obj)=={"start","end","axis","opacity"} and
+                    all(re.fullmatch(r"#[a-fA-F0-9]{6}",obj[k]) for k in ("start","end")) and
+                    obj["axis"] in ("vertical","horizontal","diagonal") and
+                    type(obj["opacity"]) is int and 5<=obj["opacity"]<=45)
+        theme=json.loads((DOC/"fixtures/theme-response.json").read_text())
+        self.assertTrue(accepted(theme))
+        for change in ({"start":"red"},{"url":"https://localhost"},{"opacity":46},{"opacity":0.5},{"axis":"script"}):
+            self.assertFalse(accepted({**theme,**change}))
+
+    def test_png_structure(self):
+        # Synthetic chunk framing only, not Android image decoding.
+        def chunk(tag,data):
+            return struct.pack(">I",len(data))+tag+data+struct.pack(">I",zlib.crc32(tag+data))
+        def png(w=1,extra=b""):
+            return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,1,8,2,0,0,0))+
+                    extra+chunk(b"IDAT",zlib.compress(b"\0\0\0\0"))+chunk(b"IEND",b""))
+        def accepted(data):
+            if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data)>131072:
+                return False
+            pos,payload=8,0
+            for i in range(64):
+                if pos+12>len(data):
+                    return False
+                size,tag=struct.unpack_from(">I4s",data,pos)
+                end=pos+8+size
+                if end+4>len(data) or zlib.crc32(data[pos+4:end])!=struct.unpack_from(">I",data,end)[0]:
+                    return False
+                if i==0:
+                    if tag!=b"IHDR" or size!=13:
+                        return False
+                    w,h,bits,kind,compression,filtering,lace=struct.unpack_from(">IIBBBBB",data,pos+8)
+                    if not (1<=w<=512 and 1<=h<=512 and bits==8 and kind in (2,6) and not (compression or filtering or lace)):
+                        return False
+                elif tag==b"IDAT":
+                    payload+=size
+                elif tag==b"IEND":
+                    return payload>0 and size==0 and end+4==len(data)
+                else:
+                    return False
+                pos=end+4
+            return False
+        self.assertTrue(accepted(png()))
+        for bad in (png(513),png(0),png()[:-1],png()+b"x",png().replace(b"IDAT",b"xDAT"),
+                    png(extra=chunk(b"acTL",b"x")),png()+bytes(131072)):
+            self.assertFalse(accepted(bad))
+
     def test_permissions(self):
         network=(SOURCE/"PackPalette.kt").read_text()
         web=(SOURCE/"ReviewedWall.kt").read_text()
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
         self.assertIn("PackPalette.fetch(this@ControlCenter,access)",control)
         for expected in ["addresses.all(::publicAddress)","InetSocketAddress(addresses.first(),443)",
-                         'endpointIdentificationAlgorithm="HTTPS"',"GET $PATH","Proxy.NO_PROXY","tls.startHandshake()",
+                         'endpointIdentificationAlgorithm="HTTPS"',"GET ${asset.path}","Proxy.NO_PROXY","tls.startHandshake()",
                          "a==169 && b==254","a==172 && b in 16..31","a==192","a==100 && b in 64..127"]:
             self.assertIn(expected,network)
         self.assertNotIn("PackPalette.fetch",web)

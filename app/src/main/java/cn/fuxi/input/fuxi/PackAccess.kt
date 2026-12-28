@@ -5,21 +5,28 @@ import java.io.File
 import java.security.MessageDigest
 
 /** The pack cannot supply grant values. A new install also clears any orphan grants. */
-internal class PackAccess private constructor(val prefix:String,val fingerprint:String,val domain:String?) {
+internal class PackAccess private constructor(val prefix:String,val fingerprint:String,val domain:String?,val remote:RemoteVisual) {
     private fun key(flag:String)="$prefix$fingerprint/$flag"
     fun allows(c:Context,flag:String)=store(c).getBoolean(key(flag),false)
     fun set(c:Context,flag:String,on:Boolean){
         val edit=store(c).edit().putBoolean(key(flag),on)
-        if(!on && flag=="run")edit.remove(key("interaction")).remove(key("network")).remove(key("color"))
+        if(!on && flag=="run")edit.remove(key("interaction")).remove(key("network")).remove(key("color")).remove(key("asset"))
         if(!on && flag=="keys")edit.remove(key("atlas")).remove(key("geometry"))
-        if(!on && flag=="network")edit.remove(key("color"))
+        if(!on && flag=="network")edit.remove(key("color")).remove(key("asset"))
         edit.apply()
     }
-    fun tint(c:Context):Int?=if(allows(c,"network") && store(c).contains(key("color")))
-        store(c).getInt(key("color"),0) else null
-    fun saveTint(c:Context,color:Int){
+    fun overlay(c:Context):android.graphics.drawable.Drawable? {
+        if(!allows(c,"run") || !allows(c,"network"))return null
+        val prefs=store(c)
+        val data=prefs.getString(key("asset"),null)
+        if(data!=null)return runCatching { remote.drawable(c,data) }.getOrNull()
+        if(remote==RemoteVisual.COLOR && prefs.contains(key("color")))
+            return android.graphics.drawable.ColorDrawable((prefs.getInt(key("color"),0) and 0xffffff) or 0x48000000)
+        return null
+    }
+    fun saveAsset(c:Context,data:String){
         check(allows(c,"run") && allows(c,"network"))
-        store(c).edit().putInt(key("color"),color).apply()
+        store(c).edit().remove(key("color")).putString(key("asset"),data).apply()
     }
     private fun image(encoded:String,panel:Boolean):android.graphics.Bitmap? {
         if(encoded.length !in 1..(if(panel)524288 else 65536))return null
@@ -51,7 +58,7 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
             p.all.keys.filter { it.startsWith("$title/") }.forEach { edit.remove(it) }
             check(edit.commit()) { "无法清除旧授权" }
         }
-        fun identify(dir:File,title:String,domain:String?):PackAccess {
+        fun identify(dir:File,title:String,domain:String?,remote:RemoteVisual):PackAccess {
             val digest=MessageDigest.getInstance("SHA-256")
             digest.update("visual-policy-1/".toByteArray())
             val buffer=ByteArray(16384)
@@ -65,7 +72,7 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
                     }
                 }
             }
-            return PackAccess("$title/",digest.digest().joinToString("") { "%02x".format(it) },domain)
+            return PackAccess("$title/",digest.digest().joinToString("") { "%02x".format(it) },domain,remote)
         }
     }
 }
