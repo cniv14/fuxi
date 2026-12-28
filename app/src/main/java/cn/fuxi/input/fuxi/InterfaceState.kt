@@ -25,7 +25,7 @@ internal object InterfaceState {
         (owner(c)==null && ResourcePacks.slots.any { store(c).contains(it) })
     fun title(c:Context):String=when {
         mixed(c)->"自定义组合"
-        else->owner(c) ?: "系统内置"
+        else->owner(c)?.let { ResourcePacks.displayName(c,it) } ?: "系统内置"
     }
     fun edit(c:Context):SharedPreferences.Editor {
         val p=store(c)

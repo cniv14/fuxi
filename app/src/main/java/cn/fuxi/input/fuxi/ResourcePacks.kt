@@ -119,7 +119,7 @@ internal object ResourcePacks {
         input.seek(stop+4)
         require(u16()==0 && u16()==0) { "不支持分卷 ZIP" }
         val count=u16()
-        require(count in 1..12 && count==u16()) { "需要 1–12 个文件" }
+        require(count in 1..512 && count==u16()) { "压缩包目录最多 512 项" }
         val length=u32()
         val offset=u32()
         require(stop+22+u16()==size && offset+length==stop && length<=4*MB) { "ZIP 目录长度错误" }
@@ -132,12 +132,14 @@ internal object ResourcePacks {
             input.seek(input.filePointer+18)
             val n=u16()
             val skip=u16()+u16()
-            require(n in 1..53)
+            require(n in 1..384)
             input.seek(input.filePointer+8)
             val local=u32()
             val bytes=ByteArray(n).also { input.readFully(it) }
-            val name=bytes.toString(Charsets.US_ASCII)
-            require(path.matches(name) && names.add(name)) { "文件名不合法或重复" }
+            val name=bytes.decodeToString(throwOnInvalidSequence=true)
+            val parts=name.removeSuffix("/").split('/')
+            require(parts.size<=12 && parts.all { it.isNotBlank() && it!="." && it!=".." } &&
+                name.none { it.isISOControl() || it==':' || it=='\\' } && names.add(name)) { "文件名不合法或重复" }
             val next=input.filePointer+skip
             require(local+30+n<=offset && next<=stop)
             input.seek(local)
@@ -145,7 +147,7 @@ internal object ResourcePacks {
             input.seek(local+26)
             require(u16()==n)
             val extra=u16()
-            require(local+30+n+extra<offset && bytes.contentEquals(ByteArray(n).also { input.readFully(it) })) { "ZIP 本地文件名不匹配" }
+            require(local+30+n+extra<=offset && bytes.contentEquals(ByteArray(n).also { input.readFully(it) })) { "ZIP 本地文件名不匹配" }
             input.seek(next)
         }
         require(input.filePointer==stop)
@@ -154,6 +156,10 @@ internal object ResourcePacks {
 
     private fun original(c:Context,title:String)=File(root(c),".original-"+title)
     fun report(c:Context,title:String)=prefs(c).getString("report/"+title,null)
+    fun displayName(c:Context,title:String):String {
+        val report=report(c,title) ?: return title
+        return if(report.startsWith("中文兔 · "))report.substringBefore(" · 配色")+" · "+title.takeLast(7) else title
+    }
     @Synchronized fun install(c:Context,uri:Uri):String {
         require(uri.scheme=="content")
         val base=root(c)
@@ -185,7 +191,9 @@ internal object ResourcePacks {
             val report=if(!binary)ThemeImport.convert(zip,stage) else {
                 val expected=checkDirectory(zip)
                 ZipFile(zip).use { z ->
-                    require(z.size()==expected) { "需要 1–12 个根目录文件" }
+                    require(z.size()==expected)
+                    if(z.getEntry("pack.json")==null)return@use ForeignThemes.convert(z,stage)
+                    require(expected<=12) { "伏羲主题最多 12 个根目录文件" }
                     var left=32*MB
                     for(e in z.entries()) {
                         require(path.matches(e.name) && !e.isDirectory) { "文件名或类型不支持" }
@@ -197,17 +205,18 @@ internal object ResourcePacks {
                         require(target.length()==e.size && crc==e.crc) { "资源校验失败" }
                         left-=e.size
                     }
+                    "伏羲主题已安装"
                 }
-                "伏羲主题已安装"
             }
             val pack=read(stage,true)
             val dest=File(base,pack.title)
             require(!dest.exists()) { "此版本已安装" }
             PackAccess.clear(c,pack.title)
             val source=original(c,pack.title)
-            if(!binary)zip.copyTo(source,overwrite=true)
+            if(!binary && !zip.readText().contains(Regex("(?i)(ai_config|asr_config|api_key|password|token)")))
+                zip.copyTo(source,overwrite=true)
             if(!stage.renameTo(dest)){source.delete();error("安装失败")}
-            if(!binary)prefs(c).edit().putString("report/"+pack.title,report).apply()
+            prefs(c).edit().putString("report/"+pack.title,report).apply()
             return pack.title+" · "+report
         } finally { stage.deleteRecursively();zip.delete() }
     }

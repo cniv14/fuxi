@@ -56,3 +56,11 @@ Studio 的第五个参数 options 仅包含本主题声明的配置，枚举和�
 模型返回单一 JSON 对象，键为已存在的文件名，值为替换后的完整字符串。仅可改 pack.json 和包内已有的 HTML/CSS/JS，不能新增路径、修改 API、ID、version 或联网声明。单文件 32 KiB，响应正文中的修改对象限 65536 字符。全部文件重新通过主题校验后才刷新预览。工作室不执行模板或命令。
 
 截图工具采用应用内协议。模型可单独返回 `{"skill":"theme_preview"}`，应用只提示用户。使用支持图像的模型时勾选「截图返回预览」，提交前显示待发送的 960×400 键面图。它重绘当前虚拟键盘页面，去掉触摸状态、二进制图标、背景、视频及脚本图层。确认后将此 PNG 作为本次多模态消息中的 image_url 一并发送。每次勾选仅生效一次。没有自动工具循环、系统截屏或真实输入画面。
+
+## 第三方 ZIP 的静态转换
+
+统一导入入口还接受同文 YAML 压缩包（单个 YAML 或明确的 trime.yaml）和[同文增强版](https://github.com/nirenr/trime_pro/blob/master/app/src/main/assets/rime/trime.yaml)中相同的色表结构。只读取指定文档，跳过 build 副本和 .custom 补丁。
+
+[中文兔（trime2）](https://github.com/nirenr/trime2/tree/develop/app/src/main/assets/themes/default)可将一个主题文件夹压成 ZIP，根目录或子目录中包含 main.lua、styles/配色目录/main.lua，可选 keyboards/qwerty26.lua 和 keyboards/t9.lua。见[独立合成示例](fixtures/rabbit)。只读取简单字面量，不加载 Lua。支持 name、style、background、key 和 candidate 中四空格缩进的背景、文字及按下颜色，最多 16 套。首套键帽固定，透明度忽略。识别标准 QWERTY 字母顺序及九宫 2–9 键分组后映射到伏羲原生布局，不复刻自定义宽度、按键动作、动态函数、样式继承、图片和字体。导入结果可在已安装主题中查看。
+
+外来 ZIP 上限 34 MiB、512 个目录项、12 层路径。选读文本每份最多 512 KiB，总计最多 2 MiB，逐份校验 CRC。不会以包内路径解压文件。只安装生成的 pack.json，原始 ZIP、Lua、AI 与语音配置均不进入工作区或导出文件。伏羲 ZIP 仍限 12 个根目录文件。其他名为“中文”的产品需先核对样例。

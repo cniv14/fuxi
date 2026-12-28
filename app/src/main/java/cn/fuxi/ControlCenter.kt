@@ -671,10 +671,10 @@ class ControlCenter : ComponentActivity() {
                 InterfaceState.select(this@ControlCenter,null)
                 show()
             }
-            if(installed.isEmpty())note("还没有导入主题。支持伏羲 ZIP、JSON 和同文 YAML。导入后可在这里切换，不会自动授权网页或联网。")
+            if(installed.isEmpty())note("还没有导入主题。支持伏羲 ZIP、JSON、同文 YAML 或 ZIP、中文兔主题 ZIP。导入后可在这里切换，不会自动授权网页或联网。")
             for(dir in installed){
                 val checked=owner==dir.name && !mixed
-                button((if(checked)"✓ " else "")+dir.name,checked){
+                button((if(checked)"✓ " else "")+ResourcePacks.displayName(this@ControlCenter,dir.name),checked){
                     work("正在切换主题…",false){
                         val pack=ResourcePacks.read(dir)
                         InterfaceState.select(this@ControlCenter,pack)
@@ -816,7 +816,7 @@ class ControlCenter : ComponentActivity() {
 
     private fun chooseStudio(){
         val installed=ResourcePacks.installed(this)
-        val names=listOf("新建 · 标准 26 键")+installed.map { "复制 · "+it.name }
+        val names=listOf("新建 · 标准 26 键")+installed.map { "复制 · "+ResourcePacks.displayName(this,it.name) }
         AlertDialog.Builder(this).setTitle("选择主题工作区").setItems(names.toTypedArray()){ _,i ->
             val source=installed.getOrNull(i-1)
             val studio=ThemeStudio(applicationContext,source)
@@ -1314,7 +1314,7 @@ class ControlCenter : ComponentActivity() {
             card("已安装的主题"){
                 if(entries.isEmpty())note("暂无主题。导入后可在这里预览、授权和删除。")
                 for((dir,entry) in entries){
-                    item(dir.name,if(entry==null)"文件损坏 · 删除后重试" else "预览、权限与删除"){
+                    item(ResourcePacks.displayName(this@ControlCenter,dir.name),if(entry==null)"文件损坏 · 删除后重试" else "预览、权限与删除"){
                         resourceCard(dir,entry?.first,entry?.second==true)
                     }
                 }

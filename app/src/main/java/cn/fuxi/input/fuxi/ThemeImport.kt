@@ -9,16 +9,19 @@ import java.security.MessageDigest
 internal object ThemeImport {
     fun convert(input:File,stage:File):String {
         require(input.length() in 1..524288L) { "请选择伏羲主题 ZIP、配色 JSON 或同文主题 YAML（512 KiB 内）" }
-        val bytes=input.readBytes()
-        val text=bytes.decodeToString(throwOnInvalidSequence=true).removePrefix("\uFEFF").trim()
+        return convertText(input.readBytes().decodeToString(throwOnInvalidSequence=true),stage)
+    }
+    fun convertText(raw:String,stage:File):String {
+        val bytes=raw.toByteArray()
+        val text=raw.removePrefix("\uFEFF").trim()
         val hash=MessageDigest.getInstance("SHA-256").digest(bytes).take(10).joinToString("") { "%02x".format(it.toInt() and 255) }
         val out=JSONObject().put("api",2).put("version",1)
         val themes=JSONArray()
         val report=if(text.startsWith("{")){
-            require(input.length()<=32768)
-            val json=ResourcePacks.parse(input)
+            require(bytes.size<=32768)
+            val json=ResourcePacks.parseText(text)
             if(json.has("api")){
-                input.copyTo(File(stage,"pack.json"))
+                File(stage,"pack.json").writeText(text)
                 return "已读取伏羲主题清单。含素材的主题请导入 ZIP。"
             }
             require(json.optString("format")=="fuxi.v1") { "无法识别配色 JSON" }
