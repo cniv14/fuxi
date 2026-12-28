@@ -38,3 +38,9 @@ python3 -B tools/fuxi/pack.py pack docs/packs/examples/terrace terrace.zip
 可选 controls 声明 1–16 项。每项有唯一 id（小写英文字母起始，允许数字与下划线，最长 24）、label、type、整数 default，可附 help 和 visibleIf（引用前面的开关 id）。switch 取 0 或 1，slider 需要整数 min、max、step，范围 0–10000 且端点和默认值须对齐。enum 与 color 提供 2–16 项 choices，default 从 0 索引，颜色用 #RRGGBB。保留 enabled 开关、duration 时长滑块（100–900 毫秒）、motion 枚举（波纹、上浮）、tint 颜色供原生效果读取。配置页可预览和重置，参数按主题版本保留。另存会将当前值写为新默认，多个配置源有冲突时拒绝合并。
 
 Studio 的第五个参数 options 仅包含本主题声明的配置，枚举和颜色传选中的字符串，其余传整数。修改后需在网页权限中撤销并重新生成静态图。已审核实时网页不读取这些配置。
+
+## 自动识别
+
+「主题 → 导入主题」接受伏羲 API 1/2 ZIP、无外部文件的清单 JSON、fuxi.v1 配色 JSON，以及 UTF-8 [同文 YAML](fixtures/sample.trime.yaml)。原始文本单独保存在应用私有目录，删除版本时清理，不随组合导出。点已安装版本可重看转换报告。旧 skin.json 皮肤包请走旧版皮肤迁移，避免误覆盖。
+
+同文适配依据 [Trime 官方配置](https://github.com/osfans/trime/blob/develop/app/src/main/assets/shared/trime.yaml)。仅接受 512 KiB 内的原始文本，识别 style 和 preset_color_schemes 两级缩进表，读取前 16 套有 back_color 与 candidate_text_color 或 text_color 的十六进制颜色。忽略八位色值的 alpha，键帽取首套。仅在 preset_keyboards.qwerty.keys 的单字母 click 顺序完整匹配时映射标准 26 键。不会解析 YAML 标签、执行脚本、展开引用或导入自定义动作、字体、图片。其他格式需提供可核对的原始样例。

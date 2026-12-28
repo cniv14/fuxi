@@ -1,0 +1,11 @@
+style:
+  color_scheme: garden
+preset_color_schemes:
+  garden:
+    back_color: 0xFFFFFF
+    text_color: 0x123456
+    key_back_color: 0xEEF2EE
+    hilited_text_color: 0x008877
+  ink:
+    back_color: 0xFF112233
+    candidate_text_color: 0xFFFAFAFA

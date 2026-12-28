@@ -509,10 +509,13 @@ class ControlCenter : ComponentActivity() {
         "theme_in" -> "正在检查配色…"
         "sync_in","sync_dir" -> "正在合并个人词库…"
         else -> "正在导出…"
-    },kind!="import") {
+    },kind!="import" && kind!="pack_in") {
         when(kind) {
             "pack_out" -> ResourcePacks.export(this,uri)
-            "pack_in" -> ResourcePacks.install(this,uri)
+            "pack_in" -> {
+                val result=ResourcePacks.install(this,uri)
+                withContext(Dispatchers.Main){toast(result)}
+            }
             "skin_out" -> SkinPack.export(this,uri)
             "skin_in" -> {
                 SkinPack.load(this,uri,kind)
@@ -660,7 +663,7 @@ class ControlCenter : ComponentActivity() {
                 InterfaceState.select(this@ControlCenter,null)
                 show()
             }
-            if(installed.isEmpty())note("还没有导入主题。导入后可在这里切换，不会自动授权网页或联网。")
+            if(installed.isEmpty())note("还没有导入主题。支持伏羲 ZIP、JSON 和同文 YAML。导入后可在这里切换，不会自动授权网页或联网。")
             for(dir in installed){
                 val checked=owner==dir.name && !mixed
                 button((if(checked)"✓ " else "")+dir.name,checked){
@@ -1160,6 +1163,7 @@ class ControlCenter : ComponentActivity() {
         val popup=AlertDialog.Builder(this).setTitle(dir.name).setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton("关闭",null).create()
         with(box){
+            ResourcePacks.report(this@ControlCenter,dir.name)?.let { note(it) }
             if(parts==null)note("资源损坏或版本不兼容，建议删除后重新导入")
             else {
                 note(parts.joinToString(" · ").ifEmpty { "配色包" })

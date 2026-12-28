@@ -50,6 +50,8 @@ internal object ResourcePacks {
         require(dir.parentFile==root(c) && slot.matches(dir.name))
         InterfaceState.forget(c,dir)
         PackAccess.clear(c,dir.name)
+        prefs(c).edit().remove("report/"+dir.name).apply()
+        original(c,dir.name).delete()
         cache.remove(dir)
         check(dir.deleteRecursively()) { "删除未完成" }
     }
@@ -126,7 +128,9 @@ internal object ResourcePacks {
         count
     }
 
-    @Synchronized fun install(c:Context,uri:Uri) {
+    private fun original(c:Context,title:String)=File(root(c),".original-"+title)
+    fun report(c:Context,title:String)=prefs(c).getString("report/"+title,null)
+    @Synchronized fun install(c:Context,uri:Uri):String {
         require(uri.scheme=="content")
         val base=root(c)
         require(installed(c).size<32) { "最多安装 32 个版本" }
@@ -135,31 +139,42 @@ internal object ResourcePacks {
         try {
             require(stage.deleteRecursively() && stage.mkdir())
             requireNotNull(c.contentResolver.openInputStream(uri)).use { copy(it,zip,34*MB) }
-            val expected=checkDirectory(zip)
-            ZipFile(zip).use { z ->
-                require(z.size()==expected) { "需要 1–12 个根目录文件" }
-                var left=32*MB
-                for(e in z.entries()) {
-                    require(path.matches(e.name) && !e.isDirectory) { "文件名或类型不支持" }
-                    require(e.method==java.util.zip.ZipEntry.STORED || e.method==java.util.zip.ZipEntry.DEFLATED)
-                    val target=File(stage,e.name)
-                    val max=when(target.extension){"mp4"->32*MB;"png","jpg"->6*MB;else->32768L}
-                    require(!target.exists() && e.size in 1L..minOf(left,max)) { "重复文件或大小不合法" }
-                    val crc=z.getInputStream(e).use { copy(it,target,e.size) }
-                    require(target.length()==e.size && crc==e.crc) { "资源校验失败" }
-                    left-=e.size
+            val binary=zip.inputStream().use { it.read()==80 && it.read()==75 }
+            val report=if(!binary)ThemeImport.convert(zip,stage) else {
+                java.util.zip.ZipInputStream(zip.inputStream()).use {
+                    require(it.nextEntry?.name!="skin.json") { "旧皮肤会替换本机布局，请使用编辑 → 添加布局与组件 → 旧版皮肤迁移" }
                 }
+                val expected=checkDirectory(zip)
+                ZipFile(zip).use { z ->
+                    require(z.size()==expected) { "需要 1–12 个根目录文件" }
+                    var left=32*MB
+                    for(e in z.entries()) {
+                        require(path.matches(e.name) && !e.isDirectory) { "文件名或类型不支持" }
+                        require(e.method==java.util.zip.ZipEntry.STORED || e.method==java.util.zip.ZipEntry.DEFLATED)
+                        val target=File(stage,e.name)
+                        val max=when(target.extension){"mp4"->32*MB;"png","jpg"->6*MB;else->32768L}
+                        require(!target.exists() && e.size in 1L..minOf(left,max)) { "重复文件或大小不合法" }
+                        val crc=z.getInputStream(e).use { copy(it,target,e.size) }
+                        require(target.length()==e.size && crc==e.crc) { "资源校验失败" }
+                        left-=e.size
+                    }
+                }
+                "伏羲主题已安装"
             }
             val pack=read(stage,true)
             val dest=File(base,pack.title)
             require(!dest.exists()) { "此版本已安装" }
             PackAccess.clear(c,pack.title)
-            check(stage.renameTo(dest)) { "安装失败" }
+            val source=original(c,pack.title)
+            if(!binary)zip.copyTo(source,overwrite=true)
+            if(!stage.renameTo(dest)){source.delete();error("安装失败")}
+            if(!binary)prefs(c).edit().putString("report/"+pack.title,report).apply()
+            return pack.title+" · "+report
         } finally { stage.deleteRecursively();zip.delete() }
     }
 
     // Strict JSON with bounded nesting and unique object keys.
-    private fun parse(file:File):JSONObject {
+    internal fun parse(file:File):JSONObject {
         require(file.length() in 1L..32768L) { "缺少 pack.json 或清单过大" }
         return JsonReader(file.readBytes().decodeToString(throwOnInvalidSequence=true).reader()).use { r ->
             fun value(depth:Int):Any {
