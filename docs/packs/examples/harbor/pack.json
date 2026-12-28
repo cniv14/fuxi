@@ -1,0 +1,13 @@
+{
+  "api":2,"id":"harbor","version":1,
+  "pages":{"full":{"preset":"qwerty"},"minimal9":{"preset":"nine"},"minimal26":{"preset":"qwerty"},"numbers":{"preset":"numbers"}},
+  "defaultTheme":"海盐",
+  "themes":[
+    {"name":"海盐",
+     "day":["#DCEEEF","#F6FFFF","#103239","#C5E4EA","#0B6F79","#175E72","#08765D","#2D5E9C","#596F78"],
+     "night":["#0C242B","#15343C","#F3FCFF","#235261","#77DEEC","#8BDDD3","#9CE7A1","#A9C7FF","#BDCFD3"]},
+    {"name":"砂岩","day":["#F6E4CE","#FFF9EF","#42281C","#EBD3B9","#994521","#823621","#326143","#284F87","#765544"]},
+    {"name":"深海","day":["#091C34","#142D4A","#F5FBFF","#364D70","#8BDCED","#93E5CC","#C3EDB7","#B6CCFF","#B7C6DE"]}
+  ],
+  "pattern":{"marks":{" ":"✦"},"pressedMarks":{" ":"★"}}
+}

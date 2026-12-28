@@ -28,8 +28,8 @@ class ControlCenter : ComponentActivity() {
     private val p by lazy { FuxiPrefs(this) }
     private val files by lazy { FuxiFiles(this) }
     private val db by lazy { Profile.get(this) }
-    private val titles=listOf("主题外观","自定义键盘","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
-    private val notes=listOf("日夜配色 · 调色盘 · 渐变","编码、整句与候选","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
+    private val titles=listOf("界面","编辑界面","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
+    private val notes=listOf("选择界面 导入界面包 配色 主题 外观","布局 资源包 皮肤包 H5 背景 权限 轮盘 玻璃","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
     private val ink get()=if(systemNight) 0xffe3eef2.toInt() else Color.rgb(21,48,55)
     private val hero get()=if(systemNight) 0xff1b393f.toInt() else ink
     private val surface get()=if(systemNight) 0xff1b292f.toInt() else Color.WHITE
@@ -284,14 +284,14 @@ class ControlCenter : ComponentActivity() {
             put(label("自动保存",12,muted))
         }
         when(page) {
-            0 -> appearance()
-            1 -> {
-                card("键盘设计") {
-                    item("动态皮肤","液态玻璃、轮盘与皮肤包") { go(0) }
-                    item("布局编辑器","按键、页面、工具栏、背景图与预设") { openEditor() }
-                    item("候选栏设置","单双列、字体、间距、键盘高度与手势") { go(13) }
-                    item("剪贴板布局","侧栏位置、按钮顺序与卡片样式") { go(15) }
+            0 -> interfacePicker()
+            1 -> editInterface()
+            in 20..24 -> {
+                body.line(0){
+                    put(chip(" ‹ 返回 "){ back() })
+                    put(label(listOf("壁纸","键帽与玻璃","编辑配色","轮盘","界面组件")[page-20],21,ink,true),12,1f)
                 }
+                appearance()
             }
             19 -> pluginCenter()
             18 -> writingSettings()
@@ -329,7 +329,9 @@ class ControlCenter : ComponentActivity() {
             Triple("极简模式","简洁模式 极简模式 暗夜模式 完整模式",-1),
             Triple("自定义键盘","工具栏 背景图 按键 九宫格 编辑 预设",1),
             Triple("插件管理","插件 APK 安装 更新 卸载 壁纸 MPKG 语音",19),
-            Triple("主题外观","键帽 无边框 文字加粗 粗体 实时反色 十字光标",0),
+            Triple("键帽与玻璃","键帽 无边框 文字加粗 粗体 实时反色 十字光标",21),
+            Triple("界面组件","H5 MP4 皮肤包 联网 图案 权限",24),
+            Triple("编辑配色","调色盘 日夜 配色 渐变",22),Triple("键盘壁纸","背景 壁纸",20),
             Triple("语音与 AI 润色","听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
             Triple("剪贴板与常用语","剪切板 复制 粘贴 置顶 历史",15),
             Triple("私有云同步","服务器 登录 密钥 连接检测 账号 密码 同步词库",16),
@@ -358,13 +360,6 @@ class ControlCenter : ComponentActivity() {
             fun open(index:Int) {
                 val target=matches.getOrNull(index)?.third ?: return
                 dialog.dismiss()
-                if(target==0)skinTab=when{
-                    terms.any { it.contains("玻璃") || it.contains("反色") || it.contains("边框") || it.contains("加粗") || it.contains("粗体") || it.contains("键帽") || it.contains("十字") }->1
-                    terms.any { it.contains("配色") || it.contains("日夜") }->2
-                    terms.any { it.contains("轮盘") }->3
-                    terms.any { it.contains("皮肤包") }->4
-                    else->0
-                }
                 if(target==13) candidateTab=when {
                     terms.any { it.contains("轮盘") || it.contains("分词") } -> 3
                     terms.any { it.contains("滑") || it.contains("拼字") || it.contains("拖键") || it.contains("手势") || it.contains("振动") || it.contains("纠错") } -> 2
@@ -410,9 +405,8 @@ class ControlCenter : ComponentActivity() {
             item("语音与 AI 润色","语音输入 · 润色模型 · 风格学习") { go(18) }
         }
         card("键盘与外观") {
-            item("主题外观","壁纸 · 玻璃 · 配色 · 轮盘 · 皮肤包") { go(0) }
+            item("界面",InterfaceState.title(this@ControlCenter)+" · 选择、导入或编辑") { go(0) }
             item("插件管理","安装与检查 · 动态壁纸 · 离线语音") { go(19) }
-            item("自定义键盘","布局编辑器 · 候选栏 · 按键手势") { go(1) }
             item("剪贴板与常用语","侧栏布局 · 历史上限 ${p.clipLimit} 条") { go(15) }
         }
         card("数据与同步") {
@@ -520,7 +514,11 @@ class ControlCenter : ComponentActivity() {
             "pack_out" -> ResourcePacks.export(this,uri)
             "pack_in" -> ResourcePacks.install(this,uri)
             "skin_out" -> SkinPack.export(this,uri)
-            "skin_in","wall_in","wall_folder","wall_pano" -> SkinPack.load(this,uri,kind)
+            "skin_in" -> {
+                SkinPack.load(this,uri,kind)
+                InterfaceState.select(this,null,legacy=true)
+            }
+            "wall_in","wall_folder","wall_pano" -> SkinPack.load(this,uri,kind)
             "config_in","config_out" -> ExternalData(this).config(uri,kind=="config_out")
             "scheme_send","scheme_get" -> PrivateSync(this).scheme(uri,kind=="scheme_send")
             "sync_dir" -> ProfileSync.connect(this,uri)
@@ -538,7 +536,8 @@ class ControlCenter : ComponentActivity() {
                 require(total<bytes.size) { "配色文件不能超过 64 KB" }
                 val spec=ThemeSpec.decode(String(bytes,0,total,Charsets.UTF_8))
                 p.set(p.themeKey("previous_theme"),p.theme().encode())
-                p.setTheme(spec)
+                InterfaceState.customize(this,p.night,spec.colors.withIndex().associate { it.index to it.value })
+                p.set(p.themeKey("gradient"),spec.depth)
             }
             "theme_out" -> contentResolver.openOutputStream(uri,"wt")!!.bufferedWriter().use { it.write(p.theme().encode()) }
             "import" -> {
@@ -645,9 +644,89 @@ class ControlCenter : ComponentActivity() {
         menu()
     }
     private var candidateTab=0
-    private var skinTab=0
+    private fun interfacePicker(){
+        val owner=InterfaceState.owner(this)
+        val mixed=InterfaceState.mixed(this)
+        val installed=ResourcePacks.installed(this)
+        val menu=column()
+        card("当前 · "+InterfaceState.title(this)){
+            put(menu)
+            line {
+                button("导入界面包"){pick("pack_in")}
+                button("编辑界面",true){go(1)}
+            }
+        }
+        fun render(options:List<InterfaceTheme>){
+            val chosen=InterfaceState.scheme(this)
+            menu.button("配色  ·  "+(chosen ?: "沿用原设置")+"  ›"){
+                val names=listOf("沿用原设置")+options.map { it.name }
+                AlertDialog.Builder(this).setTitle("选择配色").setSingleChoiceItems(names.toTypedArray(),
+                    if(chosen==null)0 else names.indexOf(chosen)){ dialog,index ->
+                    InterfaceState.palette(this,options.getOrNull(index-1))
+                    dialog.dismiss()
+                    show()
+                }.show()
+            }
+        }
+        if(owner==null)render(InterfaceState.builtins)
+        else {
+            val token=generation
+            lifecycleScope.launch {
+                val themes=withContext(Dispatchers.IO){
+                    installed.find { it.name==owner }?.let { runCatching { ResourcePacks.read(it).themes }.getOrNull() }
+                }
+                if(token==generation){
+                    if(themes==null)menu.note("界面文件缺失或不兼容，请重新导入，或选择系统内置。")
+                    else render(themes.ifEmpty { InterfaceState.builtins })
+                }
+            }
+        }
+        card("选择界面"){
+            button(if(owner==null && !mixed)"✓ 系统内置" else "系统内置",owner==null && !mixed){
+                InterfaceState.select(this@ControlCenter,null)
+                show()
+            }
+            if(installed.isEmpty())note("还没有导入界面包。导入 ZIP 后可在这里切换，不会自动授权网页或联网。")
+            for(dir in installed){
+                val checked=owner==dir.name && !mixed
+                button((if(checked)"✓ " else "")+dir.name,checked){
+                    work("正在切换界面…",false){
+                        val pack=ResourcePacks.read(dir)
+                        InterfaceState.select(this@ControlCenter,pack)
+                    }
+                }
+            }
+            note("整包切换会替换当前组合。未提供的组件沿用本机设置，重新打开键盘生效。")
+        }
+    }
+
+    private fun editInterface(){
+        card("正在编辑 · "+InterfaceState.title(this)){
+            note("组件和颜色单独保存，不改写原包。布局编辑器与原有键盘设置仍单独保存。")
+            if(InterfaceState.canUndo(this@ControlCenter))button("撤销上次界面、组件或配色切换"){
+                InterfaceState.undo(this@ControlCenter)
+                show()
+            }
+            button("另存界面包 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
+            note("仅保存已选包组件和配色，不包含授权、本机布局预设或输入数据。")
+        }
+        card("布局与素材"){
+            item("添加布局与组件","完整、极简、数字页 · 图案 · H5 · 视频 · 联动与权限"){go(24)}
+            item("本机布局编辑器","新建或修改键位、工具栏与预设"){openEditor()}
+            item("候选栏与操作","键盘高度、手势、字体与候选"){go(13)}
+            item("剪贴板布局","侧栏位置、按钮顺序与卡片样式"){go(15)}
+        }
+        card("外观细节"){
+            item("配色","日夜切换、调色盘、渐变"){go(22)}
+            item("键帽与玻璃","文字、边框、透明度"){go(21)}
+            item("壁纸","图片、视频和四维背景"){go(20)}
+            item("轮盘","轮盘外观与动作"){go(23)}
+        }
+    }
+
+    private val skinTab get()=page-20
     private fun appearance() {
-        card {
+        if(page==13 || page==22)card {
             line(0) {
                 put(label("候选预览",17,ink,true),0,1f)
                 put(chip(" 切换示例 ") { demo=(demo+1)%3; show() })
@@ -798,12 +877,7 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
-        } else if(page==0) {
-            body.line(10) {
-                listOf("壁纸","玻璃","配色","轮盘","皮肤包").forEachIndexed { i,title ->
-                    button(title,skinTab==i){skinTab=i;show(0)}
-                }
-            }
+        } else if(page in 20..24) {
             if(skinTab!=2){dynamicSkin();return}
             card("日夜切换") {
                 toggle("键盘跟随系统深色模式","auto_dark",true,true)
@@ -820,7 +894,9 @@ class ControlCenter : ComponentActivity() {
                 }
                 note("支持伏羲 JSON，或按下方调色盘顺序排列的九个 #RRGGBB 色值，用空格、逗号或换行分隔。")
                 if(p.string(p.themeKey("previous_theme")).isNotBlank()) button("恢复导入前的配色") {
-                    p.setTheme(ThemeSpec.decode(p.string(p.themeKey("previous_theme"))))
+                    val previous=ThemeSpec.decode(p.string(p.themeKey("previous_theme")))
+                    InterfaceState.customize(this@ControlCenter,p.night,previous.colors.withIndex().associate { it.index to it.value })
+                    p.set(p.themeKey("gradient"),previous.depth)
                     p.store.edit().remove(p.themeKey("previous_theme")).apply()
                     show()
                 }
@@ -829,7 +905,7 @@ class ControlCenter : ComponentActivity() {
                         palettes.forEachIndexed { j,t ->
                             val checked=FuxiPrefs.colors.indices.all { p.color(it)==Color.parseColor("#"+t[it+1]) }
                             val ind=row*2+j
-                            put(chip("Aa    "+t[0]+if(checked) "  ✓" else "") { p.palette(ind); show() }.apply {
+                            put(chip("Aa    "+t[0]+if(checked) "  ✓" else "") { InterfaceState.palette(this@ControlCenter,InterfaceState.builtins[ind]); show() }.apply {
                                 background=tile(Color.parseColor("#"+t[2]),13).apply { setStroke(dp(if(checked) 3 else 1),Color.parseColor("#"+t[5])) }
                                 setTextColor(Color.parseColor("#"+t[3]))
                                 minHeight=dp(56)
@@ -839,14 +915,14 @@ class ControlCenter : ComponentActivity() {
                 }
             }
         }
-        if(page==0) card("调色盘 · 点色块调整") {
+        if(page==22) card("调色盘 · 点色块调整") {
             FuxiPrefs.colors.forEachIndexed { i,title ->
                 val hex="#%06X".format(p.color(i) and 0xffffff)
                 line(8) {
                     put(label(title),0,1f)
                     put(chip("  $hex  ") {
                         chooseColor(this@ControlCenter,title,p.color(i)) { selected ->
-                            p.set(p.themeKey("color$i"),selected)
+                            InterfaceState.customize(this@ControlCenter,p.night,mapOf(i to selected))
                             show()
                         }
                     }.apply {
@@ -930,13 +1006,12 @@ class ControlCenter : ComponentActivity() {
     }
 
     private fun resourceCards(){
-        card("组合资源包 · API 1 / 2"){
+        card("添加或替换组件"){
             note("仅安装可信 ZIP。按类别独立选择，再点一次停用。重新打开键盘生效。布局、极简26、极简九宫分别替换对应字母页，数字页通用，背景仅用于完整模式普通输入框。键帽两种模式通用。")
             note("原生画布接受 fx.on 声明。H5 只运行内置审核清单中的完整离线页面。资源包独立保存，不随皮肤或配置备份，请保留原 ZIP。")
             note("H5 默认关闭。每个版本单独授权，纯外观不接收输入反馈。联网只在设置中手动获取已声明的颜色、主题或纹理。")
-            button("导入资源包 ZIP"){ pick("pack_in") }
-            button("导出当前组合 ZIP"){ pick("pack_out","Fuxi-Mix.zip") }
-            note("只导出已启用的包组件和引用素材，不包含编辑器布局、词库及其他设置。")
+            item("返回界面选择与导入","导入更多包含布局的界面包"){go(0)}
+            if(ResourcePacks.installed(this@ControlCenter).isEmpty())note("暂无可添加的组件，请先在界面页导入界面包。")
         }
         val token=generation
         loadingSections++
@@ -1216,11 +1291,11 @@ class ControlCenter : ComponentActivity() {
             }
         }
         if(skinTab==4)resourceCards()
-        if(skinTab==4)card("皮肤包"){
+        if(skinTab==4)card("旧版皮肤迁移"){
             note("包含日夜配色、当前布局与自定义按键、图标、轮盘设置和已导入的壁纸。分享前请确认资源许可和按键内容。")
             line {
-                button("导入 ZIP"){pick("skin_in")}
-                button("导出 ZIP",true){pick("skin_out","Fuxi-Skin.zip")}
+                button("导入旧皮肤"){pick("skin_in")}
+                button("导出旧皮肤",true){pick("skin_out","Fuxi-Skin.zip")}
             }
         }
     }

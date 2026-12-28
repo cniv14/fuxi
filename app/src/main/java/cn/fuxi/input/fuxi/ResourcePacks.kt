@@ -24,13 +24,15 @@ internal data class PackWall(val type:String,val solid:String="",val media:File?
 internal data class KeyHtml(val document:String,val ink:Int,val pressedInk:Int,val access:PackAccess,val panel:String?)
 internal data class KeyAtlas(val bitmap:android.graphics.Bitmap,val ink:Int,val pressedInk:Int,val geometry:String?)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
-                                val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?,val keyHtml:KeyHtml?) {
+                                val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?,val keyHtml:KeyHtml?,
+                                val themes:List<InterfaceTheme>,val defaultTheme:String?) {
     val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},keyHtml?.let{"H5键面"},wall?.let{"背景"})
 }
 
 internal object ResourcePacks {
     private val targets=linkedMapOf("full" to "布局","minimal26" to "极简26","minimal9" to "极简九宫","numbers" to "数字页")
     private val components=linkedMapOf("键帽" to "keys","图案" to "pattern","H5键面" to "keyHtml","背景" to "background")
+    val slots=targets.values+components.keys
     private const val MB=1048576L
     private val path=Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(json|png|jpg|mp4|html|css|js)")
     private val slot=Regex("[a-z][a-z0-9_-]{0,39}-[1-9][0-9]{0,8}")
@@ -40,12 +42,13 @@ internal object ResourcePacks {
     fun choose(c:Context,part:String,pack:ResourcePack?) {
         require(pack==null || part in pack.parts && pack.dir.isDirectory)
         if(pack!=null)cache.put(pack.dir,pack)
-        prefs(c).edit().putString(part,pack?.dir?.name).apply()
+        if(selected(c,part)==pack?.title)return
+        InterfaceState.edit(c).putBoolean("mixed",true).putString(part,pack?.title).apply()
     }
     fun installed(c:Context)=root(c).listFiles().orEmpty().filter { slot.matches(it.name) }.sortedBy { it.name }
     @Synchronized fun remove(c:Context,dir:File) {
         require(dir.parentFile==root(c) && slot.matches(dir.name))
-        for(part in targets.values+components.keys) if(selected(c,part)==dir.name) choose(c,part,null)
+        InterfaceState.forget(c,dir)
         PackAccess.clear(c,dir.name)
         cache.remove(dir)
         check(dir.deleteRecursively()) { "删除未完成" }
@@ -248,7 +251,27 @@ internal object ResourcePacks {
         val api=m.get("api") as Int
         require(api in 1..2) { "仅支持资源包 API 1 和 2" }
         if(api==1)m.only("api","id","version","layout","keys","background")
-        else m.only("api","id","version","pages",*components.values.toTypedArray())
+        else m.only("api","id","version","pages","themes","defaultTheme",*components.values.toTypedArray())
+        val themes=if(m.has("themes")){
+            val items=m.getJSONArray("themes")
+            require(items.length() in 1..16) { "界面包需要 1 到 16 套配色" }
+            val names=mutableSetOf<String>()
+            List(items.length()){ i ->
+                val t=items.getJSONObject(i)
+                t.only("name","day","night")
+                val name=t.str("name")
+                require(name.matches(Regex("[一-鿿A-Za-z0-9_-]{1,24}")) && names.add(name)) { "配色名称无效或重复" }
+                fun tones(field:String):List<Int>{
+                    val a=t.getJSONArray(field)
+                    require(a.length()==9) { "每套配色需要九个颜色" }
+                    return List(9){ color(a.get(it) as String) }
+                }
+                val day=tones("day")
+                InterfaceTheme(name,day,if(t.has("night"))tones("night") else day)
+            }
+        }else emptyList()
+        val preferred=if(m.has("defaultTheme"))m.str("defaultTheme") else themes.firstOrNull()?.name
+        require(preferred==null || themes.any { it.name==preferred }) { "找不到默认配色" }
         val title=m.str("id")+"-"+(m.get("version") as Int)
         require(slot.matches(title) && m.str("id").matches(Regex("[a-z][a-z0-9_-]{0,39}")) && (m.get("version") as Int)>0)
         val used=mutableSetOf("pack.json")
@@ -380,7 +403,7 @@ internal object ResourcePacks {
         }else null
         val html=if(sheet!=null && template!=null)KeyHtml(sheet,color(template.str("ink")),
             color(template.str("pressedInk")),requireNotNull(access),template.str("panel").ifEmpty { null }) else null
-        return ResourcePack(dir,title,pages,caps,decoration,if(wall?.document!=null)wall.copy(access=access) else wall,html).also { require(it.parts.isNotEmpty()) }
+        return ResourcePack(dir,title,pages,caps,decoration,if(wall?.document!=null)wall.copy(access=access) else wall,html,themes,preferred).also { require(it.parts.isNotEmpty() || themes.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri){
@@ -424,6 +447,22 @@ internal object ResourcePacks {
                     src.optJSONObject("feedback")?.let { transfer(it,"js") }
                 }
                 m.put(key,src)
+            }
+            val base=InterfaceState.owner(c)?.let { id ->
+                val dir=installed(c).firstOrNull { it.name==id }
+                requireNotNull(dir) { "当前界面包缺失，请重新选择" }
+                read(dir)
+            }
+            val current=InterfaceState.current(c)
+            val options=base?.themes.orEmpty().toMutableList()
+            if(current!=null){
+                options.removeAll { it.name==current.name }
+                options.add(0,current)
+            }
+            require(options.size<=16) { "组合超过 16 套配色，请选择原包预设" }
+            if(options.isNotEmpty()){
+                m.put("themes",JSONArray(options.map { it.json() }))
+                m.put("defaultTheme",options.first().name)
             }
             require(m.length()>3) { "请先启用资源包组件" }
             File(stage,"pack.json").writeText(m.toString())

@@ -66,7 +66,8 @@ internal class FuxiPrefs(private val context: Context) {
         2 -> true
         else -> context.systemNight
     }
-    fun simpleColor(i:Int):Int = if(minimalDark) when(i) {
+    private val overlay by lazy { InterfaceState.store(context) }
+    fun simpleColor(i:Int):Int = InterfaceState.overlay(overlay,when(i){5->3;6->0;7->2;else->i},minimalDark) ?: if(minimalDark) when(i) {
         0 -> 0xff16191f.toInt()
         1 -> 0xff30353e.toInt()
         2 -> 0xfff2f5fa.toInt()
@@ -99,7 +100,9 @@ internal class FuxiPrefs(private val context: Context) {
             apply()
         }
     }
-    fun color(i:Int)=if(night) number(nightKeys[i],nightDefaults[i]) else number(dayKeys[i],dayDefaults[i])
+    fun tone(i:Int,dark:Boolean):Int=InterfaceState.overlay(overlay,i,dark) ?:
+        if(dark)number(nightKeys[i],nightDefaults[i]) else number(dayKeys[i],dayDefaults[i])
+    fun color(i:Int)=tone(i,night)
     fun font(key: String): Typeface = when (number(key, 0)) {
         1 -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
         2 -> Typeface.create("sans-serif-light", Typeface.NORMAL)

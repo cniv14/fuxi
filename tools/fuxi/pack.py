@@ -158,6 +158,9 @@ def validate(files):
     require(isinstance(doc,dict) and type(doc.get("api")) is int and doc["api"] in (1,2), "expected api 1 or 2")
     schema=DOC/("pack.schema.json" if doc["api"]==1 else "pack2.schema.json")
     schema_check(doc,json.loads(schema.read_text(encoding="utf-8")))
+    names=[t["name"] for t in doc.get("themes",[])]
+    require(len(names)==len(set(names)), "duplicate theme name")
+    require("defaultTheme" not in doc or doc["defaultTheme"] in names,"unknown default theme")
     pages=doc.get("pages",{"full":doc.get("layout",{})})
     for target,page in pages.items():
         if "rows" not in page:
