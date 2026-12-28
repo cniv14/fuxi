@@ -11,6 +11,7 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
     fun set(c:Context,flag:String,on:Boolean){
         val edit=store(c).edit().putBoolean(key(flag),on)
         if(!on && flag=="run")edit.remove(key("interaction")).remove(key("network")).remove(key("color"))
+        if(!on && flag=="keys")edit.remove(key("atlas"))
         if(!on && flag=="network")edit.remove(key("color"))
         edit.apply()
     }
@@ -19,6 +20,26 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
     fun saveTint(c:Context,color:Int){
         check(allows(c,"run") && allows(c,"network"))
         store(c).edit().putInt(key("color"),color).apply()
+    }
+    private fun image(encoded:String):android.graphics.Bitmap? {
+        if(encoded.length !in 1..65536)return null
+        val data=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP)
+        val opts=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true }
+        android.graphics.BitmapFactory.decodeByteArray(data,0,data.size,opts)
+        if(opts.outMimeType!="image/png" || opts.outWidth!=192 || opts.outHeight!=96)return null
+        return android.graphics.BitmapFactory.decodeByteArray(data,0,data.size)
+    }
+    fun saveAtlas(c:Context,encoded:String):Boolean {
+        if(!allows(c,"keys"))return false
+        val checked=runCatching { image(encoded) }.getOrNull() ?: return false
+        checked.recycle()
+        store(c).edit().putString(key("atlas"),encoded).apply()
+        return true
+    }
+    fun atlas(c:Context,template:KeyHtml):KeyAtlas? {
+        if(!allows(c,"keys"))return null
+        val data=store(c).getString(key("atlas"),null) ?: return null
+        return runCatching { image(data)?.let { KeyAtlas(it,template.ink,template.pressedInk) } }.getOrNull()
     }
     companion object {
         fun store(c:Context)=c.getSharedPreferences("fx_visual_grants",0)

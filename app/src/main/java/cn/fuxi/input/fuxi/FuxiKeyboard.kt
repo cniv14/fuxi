@@ -378,7 +378,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
         fun selected(part:String)=ResourcePacks.active(ime,part)
         applyPackPages(prefs.flag("minimal_nine",false))
-        painter=KeyPainter(ime,simple,selected("键帽")?.caps,selected("图案")?.pattern)
+        painter=KeyPainter(ime,simple,selected("键帽")?.caps,selected("图案")?.pattern,
+            if(privateField || prefs.flag("private",false))null else selected("H5键面")?.keyHtml)
         packWall=if(privateField) null else selected("背景")?.wall
         canAnimate=!simple && supports(info)&&!prefs.flag("private",false)
         typing=if(direct) TypingMode() else prefs.typingMode

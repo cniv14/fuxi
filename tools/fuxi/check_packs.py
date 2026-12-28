@@ -46,6 +46,8 @@ class PackContracts(unittest.TestCase):
                 files = {p.name: p.read_bytes() for p in manifest.parent.iterdir()}
                 bg = doc.get("background", {})
                 refs = {bg[k] for k in ("src", "html", "css", "js") if k in bg}
+                if "keyHtml" in doc:
+                    refs.add(doc["keyHtml"]["src"])
                 if "feedback" in bg:
                     refs.add(bg["feedback"]["js"])
                 for component in ("keys","pattern"):

@@ -310,7 +310,19 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 }
 
-internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false,private val palette:PackCaps?=null,private val pattern:PackPattern?=null) {
+internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false,private val palette:PackCaps?=null,private val pattern:PackPattern?=null,template:KeyHtml?=null) {
+    private val atlas=template?.let { it.access.atlas(context,it) }
+    private val source=Rect()
+    private val target=RectF()
+    private val atlasPaint=Paint(Paint.FILTER_BITMAP_FLAG)
+    private fun htmlFace(canvas:Canvas,w:Float,h:Float,pressed:Boolean):Boolean {
+        val sheet=atlas ?: return false
+        source.set(if(pressed)96 else 0,0,if(pressed)192 else 96,96)
+        target.set(0f,0f,w,h)
+        canvas.drawBitmap(sheet.bitmap,source,target,atlasPaint)
+        return true
+    }
+    private fun htmlInk(pressed:Boolean)=atlas?.let { if(pressed)it.pressedInk else it.ink }
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
     val skin=KeyboardSkin(prefs,simple)
@@ -357,11 +369,13 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         val gap=2*d
         val caps=styleFor(key)
         val r=minOf((caps?.radius ?: 6)*d,w*.5f,h*.5f)
-        paint.color=simpleTones[6]
-        canvas.drawRoundRect(gap,4*d,w-gap,h-2*d,r,r,paint)
-        paint.color=caps?.let { if(pressed) it.pressed else it.face } ?: when { pressed->simpleTones[5]; light->skin.surface; else->simpleTones[3] }
-        canvas.drawRoundRect(gap,3*d,w-gap,h-3*d,r,r,paint)
-        val ink=caps?.let { if(pressed)it.pressedInk else it.ink } ?: skin.ink
+        if(!htmlFace(canvas,w,h,pressed)){
+            paint.color=simpleTones[6]
+            canvas.drawRoundRect(gap,4*d,w-gap,h-2*d,r,r,paint)
+            paint.color=caps?.let { if(pressed) it.pressed else it.face } ?: when { pressed->simpleTones[5]; light->skin.surface; else->simpleTones[3] }
+            canvas.drawRoundRect(gap,3*d,w-gap,h-3*d,r,r,paint)
+        }
+        val ink=htmlInk(pressed) ?: caps?.let { if(pressed)it.pressedInk else it.ink } ?: skin.ink
         val icon=if(key.caption.isEmpty())icons[key.main] else null
         if(icon!=null){
             val radius=minOf(12*d,w*.31f,h*.26f).toInt()
@@ -434,7 +448,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         val bottom=skin.alpha(skin.mix(face,if(colored) Color.BLACK else if(special) color else skin.accent,
             (if(colored) .20f else .08f)*skin.depth),alpha)
         paint.style=Paint.Style.FILL
-        if(!bare || pushed) {
+        if(!htmlFace(canvas,w,h,pushed) && (!bare || pushed)) {
             paint.color=if(liquid)0x16000000 else skin.alpha(if(skin.dark) Color.BLACK else 0xff1f3851.toInt(),minOf(alpha/2,if(skin.dark) 80 else 37))
             if(border && !bare) canvas.drawRoundRect(gap,gap+1.25f*d,w-gap,h-gap+1.25f*d,radius,radius,paint)
             paint.color=Color.WHITE
@@ -498,6 +512,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         fun draw(text:String,x:Float,y:Float,size:Float,bright:Boolean=false) {
             if(text.isEmpty()) return
             paint.color=when {
+                atlas!=null -> if(pushed)atlas.pressedInk else atlas.ink
                 caps!=null -> if(pushed)caps.pressedInk else caps.ink
                 bright || (colored && (!bare || pushed)) -> skin.onPrimary
                 y==cy || key.main in listOf("分词","锁定") -> fg
@@ -548,7 +563,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
             }
             icon!=null -> {
                 val r=minOf(main*.58f,w*.32f)
-                icon.setTint(caps?.let { if(pushed)it.pressedInk else it.ink } ?: if(colored && (!bare || pushed)) skin.onPrimary else glyphTint(if(arrow) mainText else key.main))
+                icon.setTint(htmlInk(pushed) ?: caps?.let { if(pushed)it.pressedInk else it.ink } ?: if(colored && (!bare || pushed)) skin.onPrimary else glyphTint(if(arrow) mainText else key.main))
                 icon.setBounds((cx-r).toInt(),(cy-r).toInt(),(cx+r).toInt(),(cy+r).toInt())
                 icon.draw(canvas)
             }

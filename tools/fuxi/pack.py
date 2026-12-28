@@ -182,6 +182,10 @@ def validate(files):
         data=asset(name)
         require(len(data)<=65536, f"{name}: icon exceeds 64 KiB")
         png(data,True)
+    if "keyHtml" in doc:
+        template=asset(doc["keyHtml"]["src"])
+        approved=re.search(r'KEY_HASH="([a-f0-9]{64})"',(SOURCE/"ReviewedWall.kt").read_text(encoding="utf-8"))
+        require(approved and hashlib.sha256(template).hexdigest()==approved[1],"unreviewed key template")
     bg=doc.get("background",{})
     kind=bg.get("type")
     if "src" in bg:

@@ -18,22 +18,27 @@ internal object ReviewedWall {
     private val approved=setOf(
         "bd94f1da04437a83e92d96e5565b3d21f9d70e17726b68af4b5f5a7370c88563" // tide.html
     )
-    fun document(file:File):String {
+    private const val KEY_HASH="daa210bc3732205964cc33d15192278eaac48d5885894abe7251e7c1660ed7b4"
+    fun document(file:File,keys:Boolean=false):String {
         require(file.length() in 1L..32768L)
         val bytes=file.readBytes()
         val hash=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        require(hash in approved) { "H5 页面未通过内置审核清单，请使用原版示例或原生画布" }
+        require(if(keys)hash==KEY_HASH else hash in approved) { "H5 页面未通过内置审核清单，请使用原版示例或原生画布" }
         return Base64.encodeToString(bytes,Base64.NO_WRAP)
     }
 
 }
 
 @android.annotation.TargetApi(29)
-internal class OfflineWall(private val host:FrameLayout,private val fallback:View,private val access:PackAccess) {
+internal class OfflineWall(private val host:FrameLayout,private val fallback:View,private val access:PackAccess,
+                           private val onAtlas:((Boolean)->Unit)?=null) {
+    private val grant=if(onAtlas==null)"run" else "keys"
+    private var finished=false
     private val changes=android.content.SharedPreferences.OnSharedPreferenceChangeListener { _,_ ->
-        if(!access.allows(host.context,"run"))close() else applyTint()
+        if(!access.allows(host.context,grant))close() else applyTint()
     }
     private fun applyTint(){
+        if(onAtlas!=null)return
         browser?.foreground=access.tint(host.context)?.let { android.graphics.drawable.ColorDrawable((it and 0xffffff) or 0x48000000) }
     }
     private var browser:WebView?=null
@@ -45,7 +50,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
 
     @Suppress("DEPRECATION")
     fun open(document:String){
-        if(!access.allows(host.context,"run"))return
+        if(!access.allows(host.context,grant))return
         PackAccess.store(host.context).registerOnSharedPreferenceChangeListener(changes)
         try {
             val view=object:WebView(host.context){
@@ -119,6 +124,18 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
                     }
                     override fun onPageFinished(v:WebView,url:String){
                         if(browser!==v || ready)return
+                        if(onAtlas!=null){
+                            v.evaluateJavascript("window.fxAtlas"){ raw ->
+                                if(browser===v && !finished){
+                                    val encoded=runCatching { org.json.JSONArray("["+raw+"]").getString(0) }.getOrNull()
+                                    val ok=encoded!=null && access.saveAtlas(host.context,encoded)
+                                    finished=true
+                                    close()
+                                    onAtlas.invoke(ok)
+                                }
+                            }
+                            return
+                        }
                         v.evaluateJavascript("window.fxReady===true"){ result ->
                             if(browser!==v)return@evaluateJavascript
                             if(result!="true"){close();return@evaluateJavascript}
@@ -183,5 +200,9 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
         }
         fallback.visibility=View.VISIBLE
         fallback.invalidate()
+        if(onAtlas!=null && !finished){
+            finished=true
+            onAtlas.invoke(false)
+        }
     }
 }

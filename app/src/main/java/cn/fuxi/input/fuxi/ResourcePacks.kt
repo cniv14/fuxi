@@ -21,14 +21,16 @@ internal data class PackCaps(val base:PackStyle,val styles:Map<String,PackStyle>
 internal data class PackEffect(val shape:String,val duration:Int,val reach:Int)
 internal data class PackWall(val type:String,val solid:String="",val media:File?=null,
     val base:Int=Color.BLACK,val accent:Int=Color.CYAN,val effects:Map<String,PackEffect> = emptyMap(),val document:String?=null,val access:PackAccess?=null)
+internal data class KeyHtml(val document:String,val ink:Int,val pressedInk:Int,val access:PackAccess)
+internal data class KeyAtlas(val bitmap:android.graphics.Bitmap,val ink:Int,val pressedInk:Int)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
-                                val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?) {
-    val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},wall?.let{"背景"})
+                                val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?,val keyHtml:KeyHtml?) {
+    val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},keyHtml?.let{"H5键面"},wall?.let{"背景"})
 }
 
 internal object ResourcePacks {
     private val targets=linkedMapOf("full" to "布局","minimal26" to "极简26","minimal9" to "极简九宫","numbers" to "数字页")
-    private val components=linkedMapOf("键帽" to "keys","图案" to "pattern","背景" to "background")
+    private val components=linkedMapOf("键帽" to "keys","图案" to "pattern","H5键面" to "keyHtml","背景" to "background")
     private const val MB=1048576L
     private val path=Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(json|png|jpg|mp4|html|css|js)")
     private val slot=Regex("[a-z][a-z0-9_-]{0,39}-[1-9][0-9]{0,8}")
@@ -361,12 +363,19 @@ internal object ResourcePacks {
                 else->error("未知背景类型")
             }
         } else null
+        val template=if(m.has("keyHtml"))m.getJSONObject("keyHtml") else null
+        val sheet=template?.let {
+            it.only("src","ink","pressedInk")
+            ReviewedWall.document(asset(it.str("src"),"html"),true)
+        }
         require(used==dir.list()?.toSet()) { "包内有未引用的文件" }
-        val access=if(wall?.document!=null){
-            val bg=m.getJSONObject("background")
-            PackAccess.identify(dir,title,if(bg.has("paletteHost")) PackPalette.domain(bg.str("paletteHost")) else null)
+        val access=if(wall?.document!=null || sheet!=null){
+            val bg=m.optJSONObject("background")
+            PackAccess.identify(dir,title,if(bg!=null && bg.has("paletteHost")) PackPalette.domain(bg.str("paletteHost")) else null)
         }else null
-        return ResourcePack(dir,title,pages,caps,decoration,wall?.copy(access=access)).also { require(it.parts.isNotEmpty()) }
+        val html=if(sheet!=null && template!=null)KeyHtml(sheet,color(template.str("ink")),
+            color(template.str("pressedInk")),requireNotNull(access)) else null
+        return ResourcePack(dir,title,pages,caps,decoration,if(wall?.document!=null)wall.copy(access=access) else wall,html).also { require(it.parts.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri){
@@ -402,7 +411,8 @@ internal object ResourcePacks {
                     }
                     obj.put(field,alias)
                 }
-                if(key!="background")src.optJSONObject("icons")?.let { icons ->
+                if(key=="keyHtml")transfer(src,"src")
+                else if(key!="background")src.optJSONObject("icons")?.let { icons ->
                     for(k in icons.keys().asSequence().toList())transfer(icons,k)
                 } else {
                     for(field in listOf("src","html","css","js"))transfer(src,field)

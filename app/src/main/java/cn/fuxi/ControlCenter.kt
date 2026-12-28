@@ -943,17 +943,17 @@ class ControlCenter : ComponentActivity() {
         lifecycleScope.launch {
             val entries=withContext(Dispatchers.IO){
                 ResourcePacks.installed(this@ControlCenter).map { dir ->
-                    dir to runCatching { ResourcePacks.read(dir).parts }.getOrNull()
+                    dir to runCatching { ResourcePacks.read(dir).let { it.parts to (it.wall?.access!=null) } }.getOrNull()
                 }
             }
             if(generation!=token)return@launch
-            for((dir,parts) in entries)resourceCard(dir,parts)
+            for((dir,entry) in entries)resourceCard(dir,entry?.first,entry?.second==true)
             loadingSections--
             restorePosition()
         }
     }
 
-    private fun resourceCard(dir:File,parts:List<String>?){
+    private fun resourceCard(dir:File,parts:List<String>?,web:Boolean){
         fun load(action:(ResourcePack)->Unit){
             val token=generation
             lifecycleScope.launch {
@@ -980,8 +980,10 @@ class ControlCenter : ComponentActivity() {
                         }
                     }
                 }
-                if("背景" in parts && android.os.Build.VERSION.SDK_INT>=29)button("网页权限与联网"){
-                    load { pack -> if(pack.wall?.access==null)toast("原生背景不运行网页") else visualAccess(pack) }
+                if(web || "H5键面" in parts){
+                    if(android.os.Build.VERSION.SDK_INT>=29)button("网页权限与联网"){
+                        load { pack -> visualAccess(pack) }
+                    } else note("H5 需要 Android 10，当前使用原生外观")
                 }
                 button("预览此包 · 点击试触"){ load { pack ->
                     val pages=pack.pages.keys.toList()
@@ -1000,7 +1002,7 @@ class ControlCenter : ComponentActivity() {
     }
 
     private fun visualAccess(pack:ResourcePack){
-        val access=pack.wall?.access ?: return
+        val access=pack.wall?.access ?: pack.keyHtml?.access ?: return
         val box=column().apply { setPadding(dp(20),dp(12),dp(20),dp(16)) }
         val dialog=AlertDialog.Builder(this).setTitle(pack.title+" · H5 实验权限")
             .setView(ScrollView(this).apply { addView(box) }).setPositiveButton("关闭",null).create()
@@ -1020,6 +1022,19 @@ class ControlCenter : ComponentActivity() {
                     if(on)change() else confirm(risk){ change() }
                 }
             }
+            pack.keyHtml?.let { template ->
+                val enabled=allowed("keys")
+                box.button(if(enabled)"撤销 H5 键面" else "授权生成 H5 键面",enabled){
+                    if(enabled){
+                        access.set(this@ControlCenter,"keys",false)
+                        refresh()
+                    }else confirm("允许此版本的审核模板在设置页离线运行一次？系统 WebView 存在安全风险。仅保存普通和按下两种图片，不提供按键数据。启用 H5 键面组件后重新打开键盘生效。"){
+                        dialog.dismiss()
+                        if(pack.dir.isDirectory)generateKeyAtlas(template)
+                    }
+                }
+            }
+            if(pack.wall?.access==null)return
             option("run","本地运行","允许该版本的审核页面使用系统 WebView？默认仅显示外观、禁止联网。可能增加耗电，系统 WebView 仍有安全风险。")
             if(allowed("run")){
                 option("interaction","交互反馈","网页将感知按下、松开、候选栏显示与消失，交互时序可能暴露打字节奏。仍不发送具体按键或文字。确认允许？")
@@ -1040,10 +1055,26 @@ class ControlCenter : ComponentActivity() {
         dialog.show()
     }
 
+    @android.annotation.TargetApi(29)
+    private fun generateKeyAtlas(template:KeyHtml){
+        val holder=FrameLayout(this)
+        val hint=label("正在生成离线键面…",15,ink)
+        holder.addView(hint,FrameLayout.LayoutParams(-1,dp(96)))
+        val popup=AlertDialog.Builder(this).setView(holder).setCancelable(false).show()
+        template.access.set(this,"keys",true)
+        val renderer=OfflineWall(holder,hint,template.access){ ok ->
+            if(!ok)template.access.set(this,"keys",false)
+            popup.dismiss()
+            if(!isDestroyed)toast(if(ok)"键面已生成，请选择 H5 键面组件" else "生成失败，保留原生键面")
+        }
+        popup.setOnDismissListener { renderer.close() }
+        renderer.open(template.document)
+    }
+
     private fun previewResource(pack:ResourcePack,part:String=pack.pages.keys.firstOrNull().orEmpty()){
         val scene=LiquidScene(this)
         val page=pack.pages[part] ?: CustomLayout.default.letters
-        val painter=KeyPainter(this,part.startsWith("极简"),pack.caps,pack.pattern)
+        val painter=KeyPainter(this,part.startsWith("极简"),pack.caps,pack.pattern,pack.keyHtml)
         val sample=object:View(this@ControlCenter){
             private var slots=emptyList<Slot>()
             private var touched:Position?=null

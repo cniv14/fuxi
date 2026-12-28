@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-amFkZWtleWNhcHM='; style-src 'nonce-amFkZWtleWNhcHM='; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<style nonce="amFkZWtleWNhcHM=">
+:root{--light:#fcfffd;--mint:#b7e8d8;--ocean:#26847b;--pine:#105953}
+body{background:#d6e3df;display:grid;place-items:center;height:90vh}
+canvas{width:min(90vw,384px)}
+</style></head><body>
+<canvas width="192" height="96"></canvas>
+<script nonce="amFkZWtleWNhcHM=">
+"use strict";
+const canvas=document.querySelector("canvas"),ctx=canvas.getContext("2d");
+const palette=getComputedStyle(document.documentElement);
+function face(x,down){
+  const y=down?7:3;
+  const fill=ctx.createLinearGradient(0,0,0,96);
+  fill.addColorStop(0,palette.getPropertyValue(down?"--ocean":"--light").trim());
+  fill.addColorStop(1,palette.getPropertyValue(down?"--pine":"--mint").trim());
+  ctx.beginPath();
+  ctx.moveTo(x+19,y);
+  ctx.arcTo(x+93,y,x+93,91,16);
+  ctx.arcTo(x+93,91,x+3,91,16);
+  ctx.arcTo(x+3,91,x+3,y,16);
+  ctx.arcTo(x+3,y,x+93,y,16);
+  ctx.closePath();
+  ctx.fillStyle=fill;
+  ctx.fill();
+  ctx.lineWidth=2;
+  ctx.strokeStyle=down?"#0c4c46":"#82c5b4";
+  ctx.stroke();
+  ctx.fillStyle="#ffffff99";
+  ctx.fillRect(x+26,y+4,44,2);
+}
+face(0,false);
+face(96,true);
+window.fxAtlas=canvas.toDataURL("image/png").split(",")[1];
+</script></body></html>

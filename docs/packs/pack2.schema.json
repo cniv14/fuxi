@@ -27,6 +27,11 @@
       "required": [
         "pattern"
       ]
+    },
+    {
+      "required": [
+        "keyHtml"
+      ]
     }
   ],
   "properties": {
@@ -482,6 +487,27 @@
           }
         }
       ]
+    },
+    "keyHtml": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "ink",
+        "pressedInk"
+      ],
+      "properties": {
+        "src": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,47}[.]html$"
+        },
+        "ink": {
+          "$ref": "#/$defs/color"
+        },
+        "pressedInk": {
+          "$ref": "#/$defs/color"
+        }
+      }
     }
   },
   "$defs": {

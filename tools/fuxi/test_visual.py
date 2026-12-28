@@ -46,6 +46,22 @@ class Visual(unittest.TestCase):
             with self.assertRaises(ValueError):
                 palette(ok.replace("Content-Type:",header+"\r\nContent-Type:"))
 
+    def test_key_template(self):
+        jade=read_files(DOC/"examples/jade")
+        tide=read_files(DOC/"examples/tide")
+        validate(jade)
+        for files in [{**jade,"jade.html":tide["tide.html"]},{**tide,"tide.html":jade["jade.html"]},
+                      {**jade,"jade.html":jade["jade.html"]+b" "}]:
+            with self.assertRaises(ValueError):
+                validate(files)
+        code=(SOURCE/"FuxiKeyView.kt").read_text()
+        self.assertEqual(code.count("htmlFace(canvas,"),2)
+        self.assertNotIn("WebView",code)
+        self.assertIn("if(privateField || prefs.flag",(SOURCE/"FuxiKeyboard.kt").read_text())
+        access=(SOURCE/"PackAccess.kt").read_text()
+        self.assertIn("opts.outWidth!=192 || opts.outHeight!=96",access)
+        self.assertIn('edit.remove(key("atlas"))',access)
+
     def test_permissions(self):
         network=(SOURCE/"PackPalette.kt").read_text()
         web=(SOURCE/"ReviewedWall.kt").read_text()
