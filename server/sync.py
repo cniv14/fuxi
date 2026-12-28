@@ -1,6 +1,8 @@
 """WSGI application. Bind only to loopback behind the TLS/rate-limiting proxy."""
 import base64
 import getpass
+import struct
+import zlib
 import hashlib
 import hmac
 import os
@@ -13,6 +15,78 @@ from http import HTTPStatus
 DB = os.environ.get("FUXI_DB", "/var/lib/fuxi/cloud.sqlite")
 LIMIT = 32 * 1024 * 1024
 NAME = re.compile(r"[a-zA-Z0-9_.-]{1,64}")
+
+
+def valid_scheme(data):
+    """Check a bounded, single-volume classic ZIP before starting a write transaction."""
+    end = data.rfind(b"PK\x05\x06", max(0, len(data) - 65557))
+    if end < 0 or len(data) - end < 22:
+        return False
+    disk, start, n, count, size, pos, comment = struct.unpack_from("<4H2IH", data, end+4)
+    if (disk or start or not 1 <= n == count <= 1500 or pos+size != end
+            or end+22+comment != len(data)):
+        return False
+    directory = pos
+    names, entries = set(), []
+    total = 0
+    try:
+        for _ in range(count):
+            if data[pos:pos+4] != b"PK\x01\x02":
+                return False
+            flags, method, crc, packed, length, nl, extra, note, volume, local = struct.unpack_from(
+                "<HH4xIII4H6xI", data, pos+8)
+            raw = data[pos+46:pos+46+nl]
+            pos += 46+nl+extra+note
+            total += length
+            if (pos > end or volume or flags & ~0x80e or method not in (0, 8)
+                    or total > 192*1024*1024 or not 1 <= nl <= 1200):
+                return False
+            name = raw.decode("utf-8")
+            if (len(name)>300 or name in names or "\\" in name or ":" in name or "\x00" in name
+                    or any(p in ("", ".", "..") for p in name.removesuffix("/").split("/"))
+                    or name.endswith("/") and length):
+                return False
+            names.add(name)
+            entries.append((local, raw, flags, method, crc, packed, length))
+        if pos != end or not total:
+            return False
+        cursor = 0
+        for local, raw, flags, method, crc, packed, length in sorted(entries):
+            if local != cursor or data[local:local+4] != b"PK\x03\x04":
+                return False
+            f, m, c, p, size, nl, extra = struct.unpack_from("<HH4xIIIHH", data, local+6)
+            offset = local+30+nl+extra
+            cursor = offset+packed
+            if (cursor > directory or (f,m) != (flags,method) or raw != data[local+30:local+30+nl]):
+                return False
+            if flags & 8:
+                if data[cursor:cursor+4] == b"PK\x07\x08":
+                    cursor += 4
+                c,p,size = struct.unpack_from("<III", data, cursor)
+                cursor += 12
+            if (c,p,size) != (crc,packed,length):
+                return False
+            contents = memoryview(data)[offset:offset+packed]
+            if method == 0:
+                if packed != length or zlib.crc32(contents) != crc:
+                    return False
+                continue
+            decoder = zlib.decompressobj(-15)
+            actual = checksum = 0
+            for at in range(0, packed, 16384):
+                chunk = contents[at:at+16384]
+                while chunk:
+                    block = decoder.decompress(chunk, 65536)
+                    actual += len(block)
+                    if actual > length or decoder.unused_data:
+                        return False
+                    checksum = zlib.crc32(block,checksum)
+                    chunk = decoder.unconsumed_tail
+            if not decoder.eof or actual != length or checksum != crc:
+                return False
+        return cursor == directory
+    except (struct.error, UnicodeError, zlib.error):
+        return False
 
 
 def password_hash(password, salt):
@@ -190,7 +264,7 @@ def application(env, start):
         if not 0 < size <= LIMIT or (slot == "clip" and not 29 <= size <= 65564):
             return reply(413)
         data = env["wsgi.input"].read(size)
-        if len(data) != size or (slot == "scheme" and not data.startswith(b"PK\x03\x04")):
+        if len(data) != size or (slot == "scheme" and not valid_scheme(data)):
             return reply(400)
         if slot=="delta":
             try:
@@ -203,7 +277,7 @@ def application(env, start):
             return reply(400)
         if slot=="config" and not data.startswith(b"FUXIBK01"):
             return reply(400)
-        # No decryption, archive extraction or interpretation of client files.
+        # No archive entries are written to disk or executed.
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT rev FROM objects WHERE owner=? AND slot=?", (user, slot)).fetchone()
         rev = row[0] if row else 0

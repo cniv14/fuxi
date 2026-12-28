@@ -4,10 +4,34 @@ import sqlite3
 from contextlib import closing
 import tempfile
 import unittest
+import zipfile
 import sync
 
 
+def archive(name="rime/测试.schema.yaml", method=zipfile.ZIP_DEFLATED, streaming=False):
+    class Sink(io.BytesIO):
+        def seek(self,*args):
+            raise io.UnsupportedOperation()
+    out = Sink() if streaming else io.BytesIO()
+    with zipfile.ZipFile(out, "w", method) as z:
+        z.comment = b"sample"
+        z.writestr("rime/", b"")
+        z.writestr(name, b"scheme-source" * 20000)
+    return out.getvalue()
+
+
 class SyncTest(unittest.TestCase):
+    def test_scheme_structure(self):
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            for streaming in (False,True):
+                self.assertTrue(sync.valid_scheme(archive(method=method,streaming=streaming)))
+        data=archive()
+        bad_crc=archive(method=zipfile.ZIP_STORED).replace(b"scheme-source",b"broken-source",1)
+        for damaged in (b"PK\x03\x04",data[:-3],data+b"x",data[:25],bad_crc,
+                        data.replace(b"rime/",b"oops/",1),archive("../bad.yaml"),
+                        archive("/absolute"),archive("C:/bad"),archive("rime/./bad")):
+            self.assertFalse(sync.valid_scheme(damaged))
+
     def test_native_decimal_fields(self):
         device = b"a"*32
         fields = [b"english", b"a", b"A", b"10", b"1", b"-9", b"0",
@@ -71,9 +95,12 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(call("words"),b"one")
             self.assertEqual(self.version,"1")
             self.assertFalse(call("words",user="bob"))
-            call("scheme",400,b"broken")
-            call("scheme",body=b"PK\x03\x04zip")
-            self.assertEqual(call("scheme"),b"PK\x03\x04zip")
+            good=archive()
+            call("scheme",body=good)
+            for bad in (b"PK\x03\x04zip",good[:-9],archive("../bad")):
+                call("scheme",400,bad)
+            self.assertEqual(call("scheme"),good)
+            self.assertEqual(self.version,"1")
             call("clip",413,b"short")
             packet=bytes.fromhex("00"*12+"cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
             call("config",400,b"PK plain zip")
