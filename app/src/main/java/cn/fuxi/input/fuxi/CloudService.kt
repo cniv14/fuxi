@@ -40,11 +40,13 @@ internal object CloudService {
         p.store.edit().putString("cloud_url",endpoint).putString("cloud_model",model)
             .putString("cloud_key",token).putBoolean("cloud_on",false).apply()
     }
+    fun model(p:FuxiPrefs)=if(p.string("cloud_key")=="@default" && p.string("cloud_model").isEmpty())
+        AiProfiles(p.context).model() else p.string("cloud_model")
     fun link(p:FuxiPrefs){
         val profiles=AiProfiles(p.context)
         val url=CloudProtocol.endpoint(profiles.url())
         profiles.token("default",url)
-        p.store.edit().putString("cloud_url",url).putString("cloud_model",profiles.model())
+        p.store.edit().putString("cloud_url",url).remove("cloud_model")
             .putString("cloud_key","@default").putBoolean("cloud_on",false).apply()
     }
     fun clear(p:FuxiPrefs) {
@@ -62,7 +64,7 @@ internal object CloudService {
             cipher.updateAAD(url.toByteArray())
             cipher.doFinal(data,12,data.size-12).decodeToString()
         }
-        val payload=CloudProtocol.request(p.string("cloud_model"),code,schemes)
+        val payload=CloudProtocol.request(model(p),code,schemes)
         val connection=URL(url).openConnection() as HttpsURLConnection
         ensureActive()
         try {

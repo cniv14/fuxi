@@ -1354,7 +1354,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val tools=WritingTools(ime)
         val id=tools.provider
         if(ime.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            toast("请先在伏羲设置 → 语音与 AI 润色中授权麦克风");return
+            toast("请先在伏羲设置 → AI 服务中授权麦克风");return
         }
         if(id==0 && !ime.hasOfflineSpeech()) { toast("请安装伏羲离线语音插件 1.1");return }
         val mic=held ?: VoiceInput()
@@ -1422,7 +1422,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
     private fun polish() {
         val ai=WritingTools(ime)
-        if(!ai.hasPolish) { toast("请先在语音与 AI 润色中设置润色 API");return }
+        if(!ai.hasPolish) { toast("请先在 AI 服务中设置润色 API");return }
         val ic=ime.currentInputConnection ?: return
         val edit=runCatching { PolishEdit.capture(ic) }.getOrElse { toast(it.message ?: "无法读取选区");return }
         var contextOn=false

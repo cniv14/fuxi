@@ -11,22 +11,32 @@ internal class AiProfiles(private val context:Context) {
     fun url(slot:String="default")=store.getString("$slot.url","").orEmpty()
     fun model(slot:String="default")=store.getString("$slot.model","").orEmpty()
     val studio get()=if(url("studio").isEmpty())"default" else "studio"
+    private fun disableLinkedCandidates(slot:String){
+        if(slot!="default")return
+        val p=FuxiPrefs(context)
+        if(p.string("cloud_key")=="@default")p.set("cloud_on",false)
+    }
     fun clear(slot:String){
+        disableLinkedCandidates(slot)
         store.edit().remove("$slot.url").remove("$slot.model").remove("$slot.token").apply()
     }
     fun save(slot:String,raw:String,model:String,key:String){
         val url=CloudProtocol.endpoint(raw)
         require(model.length in 1..128 && model.isNotBlank())
-        val token=key.ifBlank { token(slot,url) }
+        val inherit=slot=="studio" && key.isEmpty() && (this.url(slot)!=url || store.getString("$slot.token",null)=="@default")
+        val token=key.ifBlank { token(if(inherit)"default" else slot,url) }
         require(token.length in 1..4096 && token.all { it.code in 33..126 })
+        disableLinkedCandidates(slot)
         val pair=JSONArray().put(url).put(token).toString()
         val encrypted=Base64.encodeToString(SyncCipher.crypt(vault,pair.toByteArray(),true),Base64.NO_WRAP)
-        check(store.edit().putString("$slot.url",url).putString("$slot.model",model).putString("$slot.token",encrypted).commit())
+        check(store.edit().putString("$slot.url",url).putString("$slot.model",model).putString("$slot.token",if(inherit)"@default" else encrypted).commit())
     }
     fun token(slot:String,address:String):String {
         val message="请先为此地址配置密钥"
         require(address.isNotEmpty() && url(slot)==address) { message }
-        val bytes=Base64.decode(requireNotNull(store.getString("$slot.token",null)){message},Base64.NO_WRAP)
+        val stored=requireNotNull(store.getString("$slot.token",null)){message}
+        if(slot=="studio" && stored=="@default")return token("default",address)
+        val bytes=Base64.decode(stored,Base64.NO_WRAP)
         val pair=JSONArray(SyncCipher.crypt(vault,bytes,false).decodeToString())
         require(pair.getString(0)==address) { message }
         return pair.getString(1)

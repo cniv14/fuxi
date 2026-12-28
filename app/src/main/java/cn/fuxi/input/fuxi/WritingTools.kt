@@ -16,7 +16,8 @@ internal class WritingTools(private val app:Context) {
     val provider get()=prefs.getInt("provider",0)
     val qwen get()=prefs.getString("asr_model","qwen3-asr-flash")!!
     val endpoint get()=prefs.getString("url","https://api.deepseek.com/v1/chat/completions")!!
-    val model get()=prefs.getString("model","deepseek-flash")!!
+    val linked get()=prefs.getString("polish",null)=="@default"
+    val model get()=if(linked && !prefs.contains("model"))AiProfiles(app).model() else prefs.getString("model","deepseek-flash")!!
     val prompt get()=prefs.getString("prompt",SpeechProtocol.defaultPrompt)!!
     val style get()=prefs.getString("style","")!!
     val hasPolish get()=prefs.contains("polish")
@@ -31,22 +32,33 @@ internal class WritingTools(private val app:Context) {
         val shared=AiProfiles(app)
         val target=CloudProtocol.endpoint(shared.url())
         shared.token("default",target)
-        check(prefs.edit().putString("url",target).putString("model",shared.model()).putString("polish","@default").commit())
+        check(prefs.edit().putString("url",target).remove("model").putString("polish","@default").commit())
     }
-    private fun credential(name:String,url:String)=if(prefs.getString(name,null)=="@default")
-        AiProfiles(app).token("default",url) else read(name)
+    private fun credential(name:String,url:String):String {
+        val saved=prefs.all
+        if(name=="polish")require((saved["url"] ?: "https://api.deepseek.com/v1/chat/completions")==url)
+        else require(SpeechProtocol.addresses.getOrNull(name.removePrefix("speech").toInt())==url)
+        val value=saved[name] as? String ?: error("请先配置 API 密钥")
+        if(value=="@default")return AiProfiles(app).token("default",url)
+        return SyncCipher.crypt(vault,Base64.decode(value,Base64.NO_WRAP),false).decodeToString()
+    }
     fun clear() { prefs.edit().clear().commit() }
     fun voice(id:Int,key:String,asrModel:String) {
         require(id in SpeechProtocol.names.indices)
         val edit=prefs.edit()
         if(id!=0) {
             if(!has(id) && key.isBlank()){
+                require(id==2) { "专用语音服务需要独立密钥" }
                 AiProfiles(app).token("default",SpeechProtocol.addresses[id])
                 edit.putString("speech$id","@default")
             }
             if(key.isNotBlank()) edit.putString("speech$id",seal(key))
         }
         check(edit.putInt("provider",id).putString("asr_model",asrModel.ifBlank { "qwen3-asr-flash" }).commit())
+    }
+    fun linkSpeech(){
+        AiProfiles(app).token("default",SpeechProtocol.addresses[2])
+        check(prefs.edit().putString("speech2","@default").commit())
     }
     fun save(url:String,id:String,key:String,system:String,personal:String) {
         val address=CloudProtocol.endpoint(url)

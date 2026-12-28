@@ -333,7 +333,7 @@ class ControlCenter : ComponentActivity() {
             Triple("键帽与玻璃","键帽 无边框 文字加粗 粗体 实时反色 十字光标",21),
             Triple("主题组件","H5 MP4 皮肤包 联网 图案 权限",24),
             Triple("编辑配色","调色盘 日夜 配色 渐变",22),Triple("键盘壁纸","背景 壁纸",20),
-            Triple("语音与 AI 润色","听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
+            Triple("AI 服务","云候选 默认密钥 工作室 润色 语音 听写 DeepSeek 千问 豆包 风格 提示词 离线 插件",18),
             Triple("剪贴板与常用语","剪切板 复制 粘贴 置顶 历史",15),
             Triple("私有云同步","服务器 登录 密钥 连接检测 账号 密码 同步词库",16),
             Triple("外部数据目录","配置 ZIP 导入 导出 备份 迁移 恢复",17),
@@ -402,7 +402,7 @@ class ControlCenter : ComponentActivity() {
         card("输入与智能") {
             item("输入方案","方案管理 · 编码反查 · 模型推理") { go(2) }
             item("本地模型","选择模型 · GPU 加速 · 导入个人模型") { go(14) }
-            item("语音与 AI 润色","语音输入 · 润色模型 · 风格学习") { go(18) }
+            item("AI 服务","语音 · 润色 · 云候选 · 主题工作室") { go(18) }
         }
         card("键盘与外观") {
             item("主题",InterfaceState.title(this@ControlCenter)+" · 选择、导入或编辑") { go(0) }
@@ -2670,7 +2670,7 @@ class ControlCenter : ComponentActivity() {
         val ai=WritingTools(this)
         body.line(0) {
             put(chip(" ‹ 返回 ") { back() })
-            put(label("语音与 AI 润色",21,ink,true),12,1f)
+            put(label("AI 服务",21,ink,true),12,1f)
         }
         fun LinearLayout.field(title:String,value:String="",secret:Boolean=false,multi:Boolean=false):EditText {
             put(label(title,13,muted),8)
@@ -2691,14 +2691,26 @@ class ControlCenter : ComponentActivity() {
             }
         }
         val profiles=AiProfiles(this)
+        card("服务与密钥"){
+            note("默认服务用于主题工作室。原有独立设置保留。关联后跟随默认模型和密钥，手动保存模型可单独覆盖。更换地址必须重新关联。")
+            note("工作室 · "+(profiles.url(profiles.studio).ifEmpty { "未配置" }))
+            note("润色 · "+(if(ai.linked)"关联默认密钥" else if(ai.hasPolish)"独立密钥" else "未配置"))
+            note("云候选 · "+when(p.string("cloud_key")){"@default"->"关联默认密钥";""->"未配置";else->"独立密钥"})
+        }
         for(slot in listOf("default","studio")){
             val common=slot=="default"
             card(if(common)"默认 AI 服务" else "主题工作室 · 独立服务"){
                 note(if(common)"主题工作室默认使用此服务。润色和云候选可分别关联。地址变更后需重新关联，不会跨地址使用密钥。"
-                    else "不单独设置时沿用默认服务。只在确认发送开发要求时请求模型。")
+                    else "不设置时沿用默认服务。首次填写相同地址和独立模型时，密钥留空可关联默认密钥。")
                 val url=field("HTTPS · Chat Completions",profiles.url(slot))
                 val model=field("模型",profiles.model(slot))
                 val key=field("API 密钥 · 原地址留空沿用",secret=true)
+                providers.chunked(2).forEach { pair ->
+                    line { for(provider in pair)button(provider.title){
+                        url.setText(provider.endpoint);model.setText(provider.model);key.text.clear()
+                    } }
+                }
+                if(common)note("保存或清除默认服务后，已关联的云候选会关闭，请按需重新开启。")
                 line {
                     button("保存",true){
                         val values=listOf(url,model,key).map { it.text.toString().trim() }
@@ -2710,7 +2722,18 @@ class ControlCenter : ComponentActivity() {
                 }
             }
         }
+        card {
+            button((if(expandCloud) "收起" else "展开")+"云端候选 · "+if(p.flag("cloud_on",false)) "已开启" else "已关闭") {
+                expandCloud=!expandCloud;show()
+            }
+        }
+        if(expandCloud) cloudSettings()
         card("语音输入 · 长按空格或下滑 Shift") {
+            if(profiles.url()==SpeechProtocol.addresses[2])button("千问语音关联默认密钥"){
+                confirm("替换千问语音的密钥？识别模型和录音权限保持独立。"){
+                    work("正在关联…"){ai.linkSpeech()}
+                }
+            }
             toggle("语音波形和 AI 润色动效","ai_motion")
             note("长按空格说话，松开自动识别。云端模式松开会发送本次录音。画圈或下滑 Shift 时手动停止。预览后点插入。密码框和隐私模式禁用。")
             if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -2814,7 +2837,7 @@ class ControlCenter : ComponentActivity() {
             note("会将输入停顿 0.6 秒后的 3 至 48 位小写字母编码及方案类型发送给所选服务，可能产生费用。编码也可能含有私人信息。")
             note("不发送输入框上文、剪贴板、日志、已锁定的词和本地候选。密码、网址、隐私模式、英文直输和手动切分时不请求。服务端可能保存请求。")
             if(configured) {
-                put(label(p.string("cloud_model"),16,accent,true),12)
+                put(label(CloudService.model(p),16,accent,true),12)
                 note(p.string("cloud_url"))
                 button(if(enabled) "关闭云端候选" else "启用云端候选",!enabled) {
                     if(enabled) { p.set("cloud_on",false); show() }
@@ -2843,10 +2866,11 @@ class ControlCenter : ComponentActivity() {
                 inputType=android.text.InputType.TYPE_CLASS_TEXT or (if(secret) android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
                     else android.text.InputType.TYPE_TEXT_VARIATION_URI)
                 imeOptions=imeOptions or 0x1000000
+                if(secret && android.os.Build.VERSION.SDK_INT>=26)importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
                 setText(value)
             }
             val url=field("HTTPS 地址",p.string("cloud_url",providers.first().endpoint))
-            val model=field("模型名称",p.string("cloud_model",providers.first().model))
+            val model=field("模型名称",CloudService.model(p).ifEmpty { providers.first().model })
             val key=field(if(configured) "留空沿用当前地址的密钥" else "API 密钥","",true)
             providers.chunked(2).forEach { pair ->
                 line { for(provider in pair) button(provider.title) {
@@ -2902,11 +2926,10 @@ class ControlCenter : ComponentActivity() {
             note("上屏后在本机读取编辑器允许提供的上下文，结合光标两侧和重复短语预测 8 个字词。上下文不保存、不上传，隐私输入时关闭。")
         }
         card {
-            button((if(expandCloud) "收起" else "展开")+"云端候选 · "+if(p.flag("cloud_on",false)) "已开启" else "已关闭") {
-                expandCloud=!expandCloud;show()
+            item("云端候选 · "+if(p.flag("cloud_on",false)) "已开启" else "已关闭","前往 AI 服务管理端点、模型和密钥"){
+                expandCloud=true;go(18)
             }
         }
-        if(expandCloud) cloudSettings()
         card("本地推理") {
             toggle("启用模型排序","model_enabled",true,true)
             toggle("尝试使用 GPU 加速","gpu",false,true)
