@@ -51,6 +51,14 @@ internal class PackCanvas(context:Context,private val wall:PackWall):View(contex
             event("idle")
             return
         }
+        paintEffect(canvas,current,t,x,y)
+        postInvalidateDelayed(34L)
+    }
+    fun sample(canvas:Canvas){
+        val fx=wall.effects["press"] ?: wall.effects["idle"] ?: wall.effects.values.firstOrNull() ?: return
+        paintEffect(canvas,fx,.42f,width*.5f,height*.6f)
+    }
+    private fun paintEffect(canvas:Canvas,current:PackEffect,t:Float,x:Float,y:Float){
         val r=(.04f+current.reach*.01f*t)*minOf(width,height)
         brush.alpha=((1-t)*if(current.shape=="pulse") 120 else 225).toInt()
         brush.style=if(current.shape=="ring") Paint.Style.STROKE else Paint.Style.FILL
@@ -58,6 +66,5 @@ internal class PackCanvas(context:Context,private val wall:PackWall):View(contex
             val a=i*Math.PI/4
             canvas.drawCircle(x+r*cos(a).toFloat(),y+r*sin(a).toFloat(),brush.strokeWidth*2,brush)
         } else canvas.drawCircle(x,y,r,brush)
-        postInvalidateDelayed(34L)
     }
 }

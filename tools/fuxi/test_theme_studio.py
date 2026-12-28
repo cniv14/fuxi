@@ -29,19 +29,48 @@ class Studio(unittest.TestCase):
                      "Runtime.getRuntime","SharedPreferences","java.net","evaluateJavaScript","AiProfiles"):
             self.assertNotIn(text,code)
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
-        self.assertIn("if(include)preview.capture() else null",control)
+        self.assertIn("if(include)preview.capture(rich) else null",control)
         self.assertIn("image?.let(studio::screenshot)",control)
         view=(SOURCE/"StudioPreview.kt").read_text()
         for text in ["scene.begin(","wall.copy(document=null,access=null,studio=null)","effects.emit(marker","renderer.drawKey","onPause","scene.end()"]:
             self.assertIn(text,view)
-        snap=view.split("fun capture():Bitmap")[1]
-        for text in ["Bitmap.createBitmap(960,400","copy(icons=emptyMap())","paintKeys(canvas,960,400,safe,null,null)"]:
+        snap=view.split("fun capture(full:Boolean):Bitmap")[1]
+        for text in ["Bitmap.createBitmap(960,400","copy(icons=emptyMap())","paintKeys(canvas,width,height,safe,null,null)"]:
             self.assertIn(text,snap)
-        for text in ["window","scene.","wallpaper","previewAtlas","InputConnection","PixelCopy"]:
+        for text in ["window","scene.draw(","wallpaper","previewAtlas","InputConnection","PixelCopy","pressed","dispatchDraw","MediaProjection"]:
             self.assertNotIn(text,snap)
+        self.assertLess(snap.index("return bitmap"),snap.index("scene.paintDraft"))
+        for item in ("draft.wall?.let","paintKeys(canvas,width,height,painter,panel,null)","effects.sample(","requireNotNull(localWall)"):
+            self.assertIn(item,snap)
+        self.assertIn("file.canonicalFile.parentFile==pack.dir.canonicalFile",view)
+        scene=(SOURCE/"LiquidScene.kt").read_text()
+        local=scene.split("fun paintDraft(")[1].split("fun end()")[0]
+        for item in ("wall===draftWall","offline==null","liveView==null","prepared && surface.isAvailable",
+                     "surface.getBitmap(960,400)","media.draw(canvas)","canvasFx?.sample(canvas)"):
+            self.assertIn(item,local)
+        self.assertIn("pack.access==null && pack.document==null && pack.studio==null",scene)
         self.assertIn('capture.isChecked=false',control)
         self.assertIn('studio.patch(WritingTools',control)
         self.assertIn('perform(true) { studio.save();null }',control)
+
+    def test_review_loop(self):
+        control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
+        body=control.split("fun reviewRequest(")[1].split('box.button("发送开发要求"')[0]
+        for item in ("val rich=include && full.isChecked","setImageBitmap(image)","snapshot!==frame",
+                     "target!=profiles.url(profiles.studio)","model!=profiles.model(profiles.studio)",
+                     "files.toString()!=studio.files.toString()","if(!include && review.isChecked)",
+                     "offerPreview={reviewRequest(request,files,true,true)}"):
+            self.assertIn(item,body)
+        order=[body.index(item) for item in ("preview.capture(rich)","setImageBitmap(image)",
+               'setPositiveButton("确认发送")',"image?.let(studio::screenshot)",".design(target,model")]
+        self.assertEqual(sorted(order),order)
+        self.assertEqual(body.count("preview.capture("),1)
+        self.assertEqual(body.count(".design("),1)
+        design=(SOURCE/"WritingTools.kt").read_text().split("fun design(")[1]
+        self.assertIn("require(!reply || png!=null)",design)
+        self.assertIn('put("theme_preview",scope)',design)
+        self.assertIn("data:image/png;base64,",design)
+        self.assertEqual(design.count("post(target,key,"),1)
 
     def test_credentials(self):
         code=(SOURCE/"AiProfiles.kt").read_text()

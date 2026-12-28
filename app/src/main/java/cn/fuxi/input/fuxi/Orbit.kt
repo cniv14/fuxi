@@ -360,6 +360,42 @@ internal class KeyEffects(private val host:View,private val skin:()->KeyboardSki
         }
         layer.postInvalidateOnAnimation()
     }
+    // A deterministic sample independent of live popup state or touch history.
+    fun sample(canvas:Canvas,spec:ThemeMotion,x:Float,y:Float,aim:PointF){
+        drawPulse(canvas,skin(),Pulse(x,y,0L,spec,"A"),.36f,aim)
+    }
+    private fun drawPulse(canvas:Canvas,colors:KeyboardSkin,p:Pulse,t:Float,aim:PointF?){
+        val fade=minOf(1f,(1-t)*4)
+        if(!p.spec.fly) {
+            paint.style=Paint.Style.STROKE
+            paint.strokeWidth=d*(2.8f-2*t)
+            paint.color=colors.alpha(p.spec.tint ?: colors.accent,(165*(1-t)).toInt())
+            canvas.drawCircle(p.x,p.y,d*(8+48*t),paint)
+            paint.style=Paint.Style.FILL
+            repeat(7) { i ->
+                val a=i*2*PI/7+t*.65f
+                val dist=(9+36*t)*d
+                canvas.drawCircle(p.x+dist*cos(a).toFloat(),p.y+dist*sin(a).toFloat(),2.1f*d*(1-t),paint)
+            }
+            return
+        }
+        if(aim!=null && (p.end==null || t<.60f)) p.end=aim
+        val end=p.end ?: return
+        val speed=1-(1-t)*(1-t)
+        val x=p.x+(end.x-p.x)*speed+sin(t*PI).toFloat()*9*d
+        val y=p.y+(end.y-p.y)*speed
+        canvas.save()
+        canvas.translate(x,y)
+        canvas.rotate(8*sin(t*2*PI).toFloat())
+        paint.textSize=(20-7*t)*d
+        val w=paint.measureText(p.glyph)/2+(8-3*t)*d
+        val h=(15-6*t)*d
+        paint.color=colors.alpha(p.spec.tint ?: colors.primary,(245*fade).toInt())
+        canvas.drawRoundRect(-w,-h,w,h,h*.68f,h*.68f,paint)
+        paint.color=colors.alpha(colors.onPrimary,(255*fade).toInt())
+        canvas.drawText(p.glyph,0f,-(paint.ascent()+paint.descent())/2,paint)
+        canvas.restore()
+    }
     private fun drawFlights(canvas:Canvas) {
         val colors=skin()
         val now=SystemClock.uptimeMillis()
@@ -371,36 +407,7 @@ internal class KeyEffects(private val host:View,private val skin:()->KeyboardSki
             val p=it.next()
             val t=(now-p.time)/p.spec.duration.toFloat()
             if(t>=1f) { it.remove(); continue }
-            val fade=minOf(1f,(1-t)*4)
-            if(!p.spec.fly) {
-                paint.style=Paint.Style.STROKE
-                paint.strokeWidth=d*(2.8f-2*t)
-                paint.color=colors.alpha(p.spec.tint ?: colors.accent,(165*(1-t)).toInt())
-                canvas.drawCircle(p.x,p.y,d*(8+48*t),paint)
-                paint.style=Paint.Style.FILL
-                repeat(7) { i ->
-                    val a=i*2*PI/7+t*.65f
-                    val dist=(9+36*t)*d
-                    canvas.drawCircle(p.x+dist*cos(a).toFloat(),p.y+dist*sin(a).toFloat(),2.1f*d*(1-t),paint)
-                }
-                continue
-            }
-            if(aim!=null && (p.end==null || t<.60f)) p.end=aim
-            val end=p.end ?: continue
-            val speed=1-(1-t)*(1-t)
-            val x=p.x+(end.x-p.x)*speed+sin(t*PI).toFloat()*9*d
-            val y=p.y+(end.y-p.y)*speed
-            canvas.save()
-            canvas.translate(x,y)
-            canvas.rotate(8*sin(t*2*PI).toFloat())
-            paint.textSize=(20-7*t)*d
-            val w=paint.measureText(p.glyph)/2+(8-3*t)*d
-            val h=(15-6*t)*d
-            paint.color=colors.alpha(p.spec.tint ?: colors.primary,(245*fade).toInt())
-            canvas.drawRoundRect(-w,-h,w,h,h*.68f,h*.68f,paint)
-            paint.color=colors.alpha(colors.onPrimary,(255*fade).toInt())
-            canvas.drawText(p.glyph,0f,-(paint.ascent()+paint.descent())/2,paint)
-            canvas.restore()
+            drawPulse(canvas,colors,p,t,aim)
         }
         if(active.isNotEmpty()) layer.postInvalidateOnAnimation()
         else layer.post { if(active.isEmpty()) window.dismiss() }

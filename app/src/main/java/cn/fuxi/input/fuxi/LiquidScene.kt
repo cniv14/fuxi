@@ -35,7 +35,29 @@ internal class LiquidScene(c:Context):FrameLayout(c){
             runCatching { if(visibility==VISIBLE)mp.start() else if(mp.isPlaying)mp.pause() }
         }
     }
+    private var draftWall:PackWall?=null
+    /** Only an explicitly bound local draft may supply pixels. No view-tree capture. */
+    fun paintDraft(canvas:Canvas,wall:PackWall) {
+        check(wall===draftWall && offline==null && liveView==null)
+        background?.draw(canvas)
+        when(wall.type){
+            "video"->{
+                val surface=requireNotNull(video)
+                check(prepared && surface.isAvailable)
+                val still=requireNotNull(surface.getBitmap(960,400))
+                try { canvas.drawBitmap(still,null,Rect(0,0,width,height),null) }
+                finally { still.recycle() }
+            }
+            "image"->{
+                check(media.drawable!=null)
+                media.draw(canvas)
+            }
+        }
+        art.draw(canvas)
+        canvasFx?.sample(canvas)
+    }
     fun end(){
+        draftWall=null
         offline?.close();offline=null
         prepared=false
         composing=false
@@ -69,9 +91,13 @@ internal class LiquidScene(c:Context):FrameLayout(c){
     private fun playbackFailed(){
         Toast.makeText(context,"壁纸播放失败，请改用 H.264 MP4 或 WebP",Toast.LENGTH_SHORT).show()
     }
-    fun begin(p:FuxiPrefs,layout:CustomLayout,scope:CoroutineScope,pack:PackWall?=null){
+    fun begin(p:FuxiPrefs,layout:CustomLayout,scope:CoroutineScope,pack:PackWall?=null,draftSkin:KeyboardSkin?=null){
         end()
-        val skin=KeyboardSkin(p)
+        if(draftSkin!=null){
+            require(pack!=null && pack.access==null && pack.document==null && pack.studio==null)
+            draftWall=pack
+        }
+        val skin=draftSkin ?: KeyboardSkin(p)
         background=skin.backdrop()
         val mode=when(pack?.type){
             "solid"->2

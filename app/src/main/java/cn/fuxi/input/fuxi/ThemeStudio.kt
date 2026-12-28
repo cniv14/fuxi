@@ -122,7 +122,7 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
     fun screenshot(bitmap:Bitmap):ByteArray {
         require(bitmap.width==960 && bitmap.height==400)
         val out=ByteArrayOutputStream()
-        check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out) && out.size()<=524288)
+        check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out) && out.size()<=2*1024*1024)
         return out.toByteArray()
     }
 }

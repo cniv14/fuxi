@@ -20,6 +20,7 @@ internal class StudioPreview(c:Context,private val owner:LifecycleOwner):FrameLa
     private val scene=LiquidScene(c)
     private val wallpaper=ImageView(c).apply { scaleType=ImageView.ScaleType.FIT_XY }
     private var frame:StudioFrame?=null
+    private var localWall:PackWall?=null
     private var index=0
     private var scheme=0
     private var night=false
@@ -89,6 +90,7 @@ internal class StudioPreview(c:Context,private val owner:LifecycleOwner):FrameLa
     private fun stopScene(){
         effects.clear()
         pressed=null
+        localWall=null
         scene.end()
     }
     private fun startScene(){
@@ -97,8 +99,15 @@ internal class StudioPreview(c:Context,private val owner:LifecycleOwner):FrameLa
         val wall=pack.wall
         // Never start a WebView, resolve grants, or use the installed wallpaper.
         if(wall==null)scene.setBackgroundColor(colors[0])
-        else scene.begin(FuxiPrefs(context),CustomLayout.default,owner.lifecycleScope,
-            wall.copy(document=null,access=null,studio=null))
+        else {
+            wall.media?.let { file ->
+                require(pack.dir.parentFile==context.cacheDir && pack.dir.name.startsWith("theme-") &&
+                    file.parentFile==pack.dir && file.canonicalFile.parentFile==pack.dir.canonicalFile)
+            }
+            val safe=wall.copy(document=null,access=null,studio=null)
+            scene.begin(FuxiPrefs(context),CustomLayout.default,owner.lifecycleScope,safe,painter.skin)
+            localWall=safe
+        }
     }
     fun bind(next:StudioFrame,advancePage:Boolean=false,advanceColor:Boolean=false):String {
         val pack=next.pack
@@ -141,15 +150,25 @@ internal class StudioPreview(c:Context,private val owner:LifecycleOwner):FrameLa
             canvas.restore()
         }
     }
-    /** Replay the same native key layer at rest. Never capture the window or binary assets. */
-    fun capture():Bitmap {
-        val pack=requireNotNull(frame).pack
+    /** Render only owned draft layers, using a fixed sample instead of touch state. */
+    fun capture(full:Boolean):Bitmap {
+        val draft=requireNotNull(frame)
+        check(active && width>0 && height>0 && isAttachedToWindow)
         val bitmap=Bitmap.createBitmap(960,400,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(bitmap)
         canvas.drawColor(colors[0])
-        val pattern=(pack.pattern ?: pack.caps?.pattern)?.copy(icons=emptyMap())
-        val safe=KeyPainter(context,target.startsWith("minimal"),pack.caps,pattern,previewColors=colors)
-        paintKeys(canvas,960,400,safe,null,null)
+        canvas.scale(960f/width,400f/height)
+        if(!full){
+            val pack=draft.pack
+            val pattern=(pack.pattern ?: pack.caps?.pattern)?.copy(icons=emptyMap())
+            val safe=KeyPainter(context,target.startsWith("minimal"),pack.caps,pattern,previewColors=colors)
+            paintKeys(canvas,width,height,safe,null,null)
+            return bitmap
+        }
+        if(draft.pack.wall!=null)scene.paintDraft(canvas,requireNotNull(localWall))
+        draft.wall?.let { canvas.drawBitmap(it,null,Rect(0,0,width,height),null) }
+        paintKeys(canvas,width,height,painter,panel,null)
+        motion?.let { effects.sample(canvas,it,width*.5f,height*.6f,PointF(width*.5f,height*.1f)) }
         return bitmap
     }
 }

@@ -857,7 +857,10 @@ class ControlCenter : ComponentActivity() {
             isSaveEnabled=false
             imeOptions=imeOptions or 0x1000000
         }
-        val capture=CheckBox(this).apply { text="截图返回预览 · 发送前核对脱敏图" }
+        val capture=CheckBox(this).apply { text="本次附带预览图 · 先核对再发送" }
+        val full=CheckBox(this).apply { text="包含本地素材、视频帧及已生成的模板图" }
+        val review=CheckBox(this).apply { text="本次工作室会话允许模型请求看图 · 每次确认" }
+        var offerPreview:(()->Unit)?=null
         val status=label("工作区仅保留到关闭，原主题不变。",13,muted)
         val popup=AlertDialog.Builder(this).setTitle("AI 工作室 · "+name)
             .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("关闭",null).create()
@@ -873,7 +876,9 @@ class ControlCenter : ComponentActivity() {
                 try{
                     val result=withContext(Dispatchers.IO){task()}
                     if(result==null && !saving){
-                        status.text="模型请求预览。确认上图可分享后，勾选截图并再次发送。"
+                        status.text="模型请求预览。核对图片和服务后可继续，或手动勾选附图再发。"
+                        val offer=offerPreview
+                        if(offer!=null && review.isChecked)box.post { if(!closed && !running && review.isChecked)offer() }
                     }else if(result==null){
                         popup.dismiss()
                         toast("已另存主题。请在主题列表选择，编辑页可导出 ZIP。")
@@ -888,6 +893,7 @@ class ControlCenter : ComponentActivity() {
                 catch(_:Exception){status.text="操作未完成。请检查服务配置、额度、图像支持、返回格式或主题限制。"}
                 finally{
                     running=false
+                    offerPreview=null
                     if(closed || isDestroyed)withContext(NonCancellable+Dispatchers.IO){studio.close()}
                     else{
                         popup.setCancelable(true)
@@ -922,6 +928,9 @@ class ControlCenter : ComponentActivity() {
         box.note(if(target.isEmpty())"尚未配置模型。关闭后在「AI 服务」设置。" else "$model · $target")
         box.put(prompt)
         box.put(capture)
+        box.put(full)
+        box.put(review)
+        box.note("完整图可能含私人照片或视频画面。只分享有权发送的内容。未勾选素材时仅重绘键面。")
         box.button("查看将发送的主题源码"){
             if(!running)inspect("主题源码",studio.files.toString(2))
         }
@@ -946,25 +955,71 @@ class ControlCenter : ComponentActivity() {
                     }.show()
             }.show()
         }
+        fun reviewRequest(request:String,files:org.json.JSONObject,include:Boolean,reply:Boolean){
+            if(running || closed)return
+            val snapshot=frame
+            val rich=include && full.isChecked
+            val image=try { if(include)preview.capture(rich) else null }
+            catch(_:Exception){
+                status.text="预览尚未就绪或无法读取本地帧，未发送。请稍后重试或取消包含素材。"
+                return
+            }
+            val scope=when {
+                !include->"不附图"
+                !rich->"仅原生键面，不含二进制素材或模板图"
+                else->"工作区本地素材与已渲染模板，动画使用固定示例"+
+                    (if(snapshot.pack.wall?.type=="video")" · 含本地 MP4 单帧" else "")+
+                    (if(snapshot.pack.wall?.type=="html")" · 网页为原生回退" else "")+
+                    (if(snapshot.pack.wall?.studio!=null && snapshot.wall==null ||
+                        snapshot.pack.keyHtml?.studio!=null && snapshot.atlas==null)" · Studio 未生成，采用原生回退" else "")
+            }
+            val body=column().apply {
+                setPadding(dp(16),dp(8),dp(16),dp(16))
+                put(label("服务 · "+target+"\n模型 · "+model,15,ink,true))
+                note("工作区 · "+name+" · "+description.text)
+                note(scope)
+                if(image!=null)put(ImageView(this@ControlCenter).apply {
+                    adjustViewBounds=true
+                    setImageBitmap(image)
+                },8)
+                note("将发送下列要求、当前清单和 HTML/CSS/JS 源码"+(if(include)"及上图" else "")+"。请检查隐私、素材许可与密钥，服务商可能保存数据并收费。")
+                put(label(request,14,ink),8)
+                button("核对本次源码"){inspect("将发送的源码",files.toString(2))}
+            }
+            AlertDialog.Builder(this).setTitle(if(reply)"模型请求查看预览" else "核对本次发送")
+                .setView(ScrollView(this).apply { addView(body) })
+                .setNegativeButton("取消",null)
+                .apply {
+                    if(include)setNeutralButton(if(rich)"仅键面" else "包含素材"){ _,_ ->
+                        full.isChecked=!rich
+                        reviewRequest(request,files,true,reply)
+                    }
+                }
+                .setPositiveButton("确认发送"){ _,_ ->
+                    if(closed || running || snapshot!==frame || target!=profiles.url(profiles.studio) ||
+                        model!=profiles.model(profiles.studio) || files.toString()!=studio.files.toString()){
+                        toast("工作区或服务已变化，请重新核对")
+                        return@setPositiveButton
+                    }
+                    capture.isChecked=false
+                    if(include)full.isChecked=false
+                    if(!include && review.isChecked){
+                        offerPreview={reviewRequest(request,files,true,true)}
+                    }
+                    perform {
+                        val png=image?.let(studio::screenshot)
+                        studio.patch(WritingTools(applicationContext).design(target,model,request,files,png,
+                            if(png==null)null else scope,reply))
+                    }
+                }.show()
+        }
         box.button("发送开发要求",true){
             if(running)return@button
             val request=prompt.text.toString().trim()
             if(request.length !in 1..3000 || target.isEmpty()){toast("请配置服务并输入 1–3000 字开发要求");return@button}
             val files=studio.files
             if(files.toString().length>65536){toast("源码超过 65536 字符，请精简主题");return@button}
-            val include=capture.isChecked
-            val image=if(include)preview.capture() else null
-            val message="将开发要求、当前副本的清单及 HTML/CSS/JS 源码"+(if(include)"和下方键面图（不含背景、图片、视频或脚本渲染）" else "")+
-                "发送至 $target ？可能产生费用。请先检查源码是否包含隐私或密钥。"
-            val dialog=AlertDialog.Builder(this).setMessage(message).setNegativeButton("取消",null)
-            if(image!=null)dialog.setView(ImageView(this).apply { adjustViewBounds=true;setImageBitmap(image) })
-            dialog.setPositiveButton("确认发送"){ _,_ ->
-                capture.isChecked=false
-                perform {
-                    val png=image?.let(studio::screenshot)
-                    studio.patch(WritingTools(applicationContext).design(target,model,request,files,png))
-                }
-            }.show()
+            reviewRequest(request,files,capture.isChecked,false)
         }
         box.line {
             button("查看差异"){if(!running)inspect("相对原始副本",studio.changes())}
