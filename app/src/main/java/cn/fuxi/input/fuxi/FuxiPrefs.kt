@@ -7,7 +7,7 @@ import android.graphics.Typeface
 internal val Context.systemNight get()=resources.configuration.uiMode and
     android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
 
-internal class FuxiPrefs(private val context: Context) {
+internal class FuxiPrefs(internal val context: Context) {
     companion object {
         val palettes = listOf(
             "潮汐 152934 192f3b eff7fa 254955 60e1c7 efc486 72e4ce 9abdff a9bfca",

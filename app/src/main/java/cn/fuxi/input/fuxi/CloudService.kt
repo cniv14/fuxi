@@ -40,6 +40,13 @@ internal object CloudService {
         p.store.edit().putString("cloud_url",endpoint).putString("cloud_model",model)
             .putString("cloud_key",token).putBoolean("cloud_on",false).apply()
     }
+    fun link(p:FuxiPrefs){
+        val profiles=AiProfiles(p.context)
+        val url=CloudProtocol.endpoint(profiles.url())
+        profiles.token("default",url)
+        p.store.edit().putString("cloud_url",url).putString("cloud_model",profiles.model())
+            .putString("cloud_key","@default").putBoolean("cloud_on",false).apply()
+    }
     fun clear(p:FuxiPrefs) {
         p.store.edit().remove("cloud_key").remove("cloud_url").remove("cloud_model").remove("cloud_on").apply()
     }
@@ -47,11 +54,14 @@ internal object CloudService {
     suspend fun suggest(p:FuxiPrefs,code:String,schemes:List<String>):List<Segment> = withContext(requests) {
         if(!p.flag("cloud_on",false) || p.flag("private",false)) return@withContext emptyList()
         val url=CloudProtocol.endpoint(p.string("cloud_url"))
-        val data=Base64.decode(p.string("cloud_key"),Base64.NO_WRAP)
-        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE,secret(false),GCMParameterSpec(128,data.copyOfRange(0,12)))
-        cipher.updateAAD(url.toByteArray())
-        val key=cipher.doFinal(data,12,data.size-12).decodeToString()
+        val saved=p.string("cloud_key")
+        val key=if(saved=="@default")AiProfiles(p.context).token("default",url) else {
+            val data=Base64.decode(saved,Base64.NO_WRAP)
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE,secret(false),GCMParameterSpec(128,data.copyOfRange(0,12)))
+            cipher.updateAAD(url.toByteArray())
+            cipher.doFinal(data,12,data.size-12).decodeToString()
+        }
         val payload=CloudProtocol.request(p.string("cloud_model"),code,schemes)
         val connection=URL(url).openConnection() as HttpsURLConnection
         ensureActive()

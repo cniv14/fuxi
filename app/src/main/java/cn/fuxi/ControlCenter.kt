@@ -806,8 +806,158 @@ class ControlCenter : ComponentActivity() {
         }
     }
 
+    private fun chooseStudio(){
+        val installed=ResourcePacks.installed(this)
+        val names=listOf("新建 · 标准 26 键")+installed.map { "复制 · "+it.name }
+        AlertDialog.Builder(this).setTitle("选择主题工作区").setItems(names.toTypedArray()){ _,i ->
+            val source=installed.getOrNull(i-1)
+            val studio=ThemeStudio(applicationContext,source)
+            val token=generation
+            lifecycleScope.launch {
+                var opened=false
+                try{
+                    val picture=withContext(Dispatchers.IO){studio.open()}
+                    if(token==generation && !isFinishing){
+                        studioDialog(studio,source?.name ?: "新主题",picture)
+                        opened=true
+                    }
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){toast("主题无法读取，请检查安装文件与大小")}
+                finally{if(!opened)withContext(NonCancellable+Dispatchers.IO){studio.close()}}
+            }
+        }.show()
+    }
+
+    private fun studioDialog(studio:ThemeStudio,name:String,initial:Bitmap){
+        var image=initial
+        val profiles=AiProfiles(this)
+        val slot=profiles.studio
+        val target=profiles.url(slot)
+        val model=profiles.model(slot)
+        val box=column().apply { setPadding(dp(16),dp(8),dp(16),dp(12)) }
+        val preview=ImageView(this).apply {
+            adjustViewBounds=true
+            contentDescription="主题工作区预览"
+            setImageBitmap(image)
+        }
+        val prompt=EditText(this).apply {
+            hint="开发要求，例如改成浅蓝圆角键帽"
+            minLines=2
+            maxLines=6
+            isSaveEnabled=false
+            imeOptions=imeOptions or 0x1000000
+        }
+        val capture=CheckBox(this).apply { text="截图返回预览 · 本次附带上图（需视觉模型）" }
+        val status=label("工作区仅保留到关闭，原主题不变。",13,muted)
+        val popup=AlertDialog.Builder(this).setTitle("AI 工作室 · "+name)
+            .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("关闭",null).create()
+        var running=false
+        var closed=false
+        fun perform(saving:Boolean=false,task:()->Bitmap?){
+            if(running || closed)return
+            running=true
+            popup.setCancelable(false)
+            popup.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled=false
+            status.text="正在处理…"
+            lifecycleScope.launch {
+                try{
+                    val result=withContext(Dispatchers.IO){task()}
+                    if(result==null && !saving){
+                        status.text="模型请求预览。确认上图可分享后，勾选截图并再次发送。"
+                    }else if(result==null){
+                        popup.dismiss()
+                        toast("已另存主题。请在主题列表选择，编辑页可导出 ZIP。")
+                        show()
+                    }else{
+                        image=result
+                        preview.setImageBitmap(image)
+                        status.text="预览已更新。请检查差异，确认后另存。"
+                    }
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){status.text="操作未完成。请检查服务配置、额度、图像支持、返回格式或主题限制。"}
+                finally{
+                    running=false
+                    if(closed || isDestroyed)withContext(NonCancellable+Dispatchers.IO){studio.close()}
+                    else{
+                        popup.setCancelable(true)
+                        popup.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled=true
+                    }
+                }
+            }
+        }
+        fun inspect(title:String,text:String){
+            val content=label(text,13,ink).apply { setPadding(dp(16),dp(8),dp(16),dp(8)) }
+            AlertDialog.Builder(this).setTitle(title).setView(ScrollView(this).apply { addView(content) })
+                .setPositiveButton("返回",null).show()
+        }
+        box.put(preview)
+        box.note("仅模拟第一页布局、日间色、键帽和文字标记。不会运行脚本、播放媒体或读取当前键盘。")
+        box.put(status,8)
+        box.note(if(target.isEmpty())"尚未配置模型。关闭后在「AI 服务」设置。" else "$model · $target")
+        box.put(prompt)
+        box.put(capture)
+        box.button("查看将发送的主题源码"){
+            if(!running)inspect("主题源码",studio.files.toString(2))
+        }
+        box.button("手动编辑源码"){
+            if(running)return@button
+            val files=studio.files
+            val names=files.keys().asSequence().toList().toTypedArray()
+            AlertDialog.Builder(this).setTitle("选择工作区文件").setItems(names){ _,index ->
+                val file=names[index]
+                val editor=EditText(this).apply {
+                    isSaveEnabled=false
+                    typeface=Typeface.MONOSPACE
+                    textSize=13f
+                    imeOptions=imeOptions or 0x1000000
+                    maxLines=16
+                    setText(files.getString(file))
+                }
+                AlertDialog.Builder(this).setTitle(file).setView(editor).setNegativeButton("取消",null)
+                    .setPositiveButton("校验并预览"){ _,_ ->
+                        val patch=org.json.JSONObject().put(file,editor.text.toString()).toString()
+                        perform { studio.patch(patch) }
+                    }.show()
+            }.show()
+        }
+        box.button("发送开发要求",true){
+            if(running)return@button
+            val request=prompt.text.toString().trim()
+            if(request.length !in 1..3000 || target.isEmpty()){toast("请配置服务并输入 1–3000 字开发要求");return@button}
+            val files=studio.files
+            if(files.toString().length>65536){toast("源码超过 65536 字符，请精简主题");return@button}
+            val include=capture.isChecked
+            confirm("将开发要求、当前副本的清单及 HTML/CSS/JS 源码"+(if(include)"和上方预览图" else "")+
+                "发送至 $target ？可能产生费用。请先检查源码是否包含隐私或密钥。"){
+                capture.isChecked=false
+                perform {
+                    val png=if(include)studio.screenshot(image) else null
+                    studio.patch(WritingTools(applicationContext).design(target,model,request,files,png))
+                }
+            }
+        }
+        box.line {
+            button("查看差异"){if(!running)inspect("相对原始副本",studio.changes())}
+            button("撤销一步"){
+                if(!running && studio.undoable)perform { studio.undo() } else toast("没有可撤销的修改")
+            }
+        }
+        box.button("另存为新主题"){
+            if(!running)confirm("确认将当前副本安装为独立主题？不会自动启用或授权。"){
+                perform(true) { studio.save();null }
+            }
+        }
+        popup.setOnDismissListener {
+            closed=true
+            if(!running)lifecycleScope.launch(NonCancellable+Dispatchers.IO){studio.close()}
+        }
+        popup.show()
+    }
+
     private fun editInterface(){
         card("正在编辑 · "+InterfaceState.title(this)){
+            item("AI 工作室","复制主题、提交开发要求、预览与另存"){chooseStudio()}
+            item("AI 服务","默认密钥与工作室独立配置"){go(18)}
             note("组件和颜色单独保存，不改写原包。布局编辑器与原有键盘设置仍单独保存。")
             if(InterfaceState.canUndo(this@ControlCenter))button("撤销上次主题、组件或配色切换"){
                 InterfaceState.undo(this@ControlCenter)
@@ -2514,6 +2664,26 @@ class ControlCenter : ComponentActivity() {
                 put(this)
             }
         }
+        val profiles=AiProfiles(this)
+        for(slot in listOf("default","studio")){
+            val common=slot=="default"
+            card(if(common)"默认 AI 服务" else "主题工作室 · 独立服务"){
+                note(if(common)"主题工作室默认使用此服务。润色和云候选可分别关联。地址变更后需重新关联，不会跨地址使用密钥。"
+                    else "不单独设置时沿用默认服务。只在确认发送开发要求时请求模型。")
+                val url=field("HTTPS · Chat Completions",profiles.url(slot))
+                val model=field("模型",profiles.model(slot))
+                val key=field("API 密钥 · 原地址留空沿用",secret=true)
+                line {
+                    button("保存",true){
+                        val values=listOf(url,model,key).map { it.text.toString().trim() }
+                        work("正在加密保存…"){profiles.save(slot,values[0],values[1],values[2])}
+                    }
+                    button(if(common)"清除默认服务" else "恢复默认服务"){
+                        confirm("移除此服务的本地配置？"){profiles.clear(slot);show()}
+                    }
+                }
+            }
+        }
         card("语音输入 · 长按空格或下滑 Shift") {
             toggle("语音波形和 AI 润色动效","ai_motion")
             note("长按空格说话，松开自动识别。云端模式松开会发送本次录音。画圈或下滑 Shift 时手动停止。预览后点插入。密码框和隐私模式禁用。")
@@ -2544,7 +2714,7 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
-            note("云端识别会把本次录音发送给所选服务，可能产生费用。应用不保存录音。")
+            note("未单独配置时，留空仅可关联地址完全相同的默认密钥。云端识别会把本次录音发送给所选服务，可能产生费用。应用不保存录音。")
             line {
                 button("保存语音设置",true) {
                     val id=choice.selectedItemPosition
@@ -2559,6 +2729,9 @@ class ControlCenter : ComponentActivity() {
         }
         card("AI 润色 · 下滑退格") {
             note("先选中文字，未选择时取光标前的当前段落。确认后发送原文、提示词及保存的风格示例，预览后再替换。下滑 Z（Undo）撤销。点「加上文」可带入当前输入会话上次润色结果的末尾 2000 字，关闭键盘后清空。")
+            if(profiles.url().isNotEmpty())button("关联默认服务 · "+profiles.model()){
+                confirm("替换润色服务为 "+profiles.url()+" 并使用默认密钥？"){work("正在关联…"){ai.linkPolish()}}
+            }
             val url=field("兼容 Chat Completions 的 HTTPS 地址",ai.endpoint)
             val model=field("模型或推理接入点 ID",ai.model)
             val key=field(if(ai.hasPolish) "密钥 · 同地址留空沿用" else "润色 API 密钥",secret=true)
@@ -2606,6 +2779,12 @@ class ControlCenter : ComponentActivity() {
         val configured=p.string("cloud_key").isNotEmpty()
         val enabled=p.flag("cloud_on",false)
         card("仅在点选后上屏") {
+            val shared=AiProfiles(this@ControlCenter)
+            if(shared.url().isNotEmpty())button("关联默认服务 · "+shared.model()){
+                confirm("替换候选服务为 "+shared.url()+" 并关闭云候选，之后需手动启用。"){
+                    work("正在关联…"){CloudService.link(p)}
+                }
+            }
             note("会将输入停顿 0.6 秒后的 3 至 48 位小写字母编码及方案类型发送给所选服务，可能产生费用。编码也可能含有私人信息。")
             note("不发送输入框上文、剪贴板、日志、已锁定的词和本地候选。密码、网址、隐私模式、英文直输和手动切分时不请求。服务端可能保存请求。")
             if(configured) {

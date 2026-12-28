@@ -62,6 +62,28 @@ internal object ResourcePacks {
         return cache.get(dir) ?: runCatching { read(dir).also { cache.put(dir,it) } }.getOrNull()
     }
 
+    @Synchronized fun saveDraft(c:Context,source:File):String {
+        require(source.parentFile==c.cacheDir && source.name.startsWith("theme-"))
+        val base=root(c)
+        val stage=File(base,".draft")
+        require(installed(c).size<32)
+        try {
+            require(stage.deleteRecursively() && stage.mkdir())
+            val entries=requireNotNull(source.listFiles())
+            require(entries.size<=12 && entries.sumOf { it.length() }<=32*MB)
+            for(f in entries){
+                require(path.matches(f.name) && f.isFile)
+                f.copyTo(File(stage,f.name))
+            }
+            val pack=read(stage,true)
+            val dest=File(base,pack.title)
+            require(!dest.exists())
+            PackAccess.clear(c,pack.title)
+            check(stage.renameTo(dest))
+            return pack.title
+        }finally{stage.deleteRecursively()}
+    }
+
     private fun copy(input:InputStream,file:File,limit:Long):Long {
         val crc=CRC32()
         val buffer=ByteArray(16384)
@@ -176,7 +198,11 @@ internal object ResourcePacks {
     // Strict JSON with bounded nesting and unique object keys.
     internal fun parse(file:File):JSONObject {
         require(file.length() in 1L..32768L) { "缺少 pack.json 或清单过大" }
-        return JsonReader(file.readBytes().decodeToString(throwOnInvalidSequence=true).reader()).use { r ->
+        return parseText(file.readBytes().decodeToString(throwOnInvalidSequence=true))
+    }
+    internal fun parseText(text:String):JSONObject {
+        require(text.length<=65536)
+        return JsonReader(text.reader()).use { r ->
             fun value(depth:Int):Any {
                 require(depth<=8)
                 return when(r.peek()){

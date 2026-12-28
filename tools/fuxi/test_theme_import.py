@@ -17,7 +17,8 @@ class Import(unittest.TestCase):
         self.assertNotIn("WebView",code)
     def test_install(self):
         code=(SOURCE/"ResourcePacks.kt").read_text()
-        self.assertLess(code.index("ThemeImport.convert"),code.index("val pack=read(stage,true)"))
+        install=code.split("fun install(")[1].split("fun parse(")[0]
+        self.assertLess(install.index("ThemeImport.convert"),install.index("val pack=read(stage,true)"))
         self.assertIn("original(c,dir.name).delete()",code)
         self.assertNotIn("original(c,",code.split("fun export(")[1])
 

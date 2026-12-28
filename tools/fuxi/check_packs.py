@@ -130,8 +130,9 @@ class PackContracts(unittest.TestCase):
         self.assertLess(KOTLIN.index("val expected=checkDirectory(zip)"),KOTLIN.index("ZipFile(zip).use"))
 
     def test_wiring(self):
-        self.assertLess(KOTLIN.index("crc==e.crc"), KOTLIN.index("read(stage,true)"))
-        self.assertLess(KOTLIN.index("read(stage,true)"), KOTLIN.index("stage.renameTo(dest)"))
+        install=KOTLIN.split("fun install(")[1].split("fun parse(")[0]
+        self.assertLess(install.index("crc==e.crc"), install.index("read(stage,true)"))
+        self.assertLess(install.index("read(stage,true)"), install.index("stage.renameTo(dest)"))
         for fragment in ("!target.exists()", "size<=limit", "used==dir.list()", "isFinite()", "depth<=8"):
             self.assertIn(fragment, KOTLIN)
         surface = (SRC / "PackCanvas.kt").read_text()
