@@ -22,14 +22,23 @@ class Studio(unittest.TestCase):
     def test_boundaries(self):
         code=(SOURCE/"ThemeStudio.kt").read_text()
         for text in ("name in original && names.matches(name)",'old?.opt(field)==next?.opt(field)',
-                     'ResourcePacks.read(root,true)','previous=current','Bitmap.createBitmap(960,400',
+                     'ResourcePacks.read(root,true)','previous=current','StudioFrame(ResourcePacks.read(root,true))',
                      'changes.opt("skill")=="theme_preview"','original.getValue(name)'):
             self.assertIn(text,code)
         for text in ("MediaProjection","ClipboardManager","InputConnection","WindowManager","WebView",
                      "Runtime.getRuntime","SharedPreferences","java.net","evaluateJavaScript","AiProfiles"):
             self.assertNotIn(text,code)
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
-        self.assertIn("if(include)studio.screenshot(image) else null",control)
+        self.assertIn("if(include)preview.capture() else null",control)
+        self.assertIn("image?.let(studio::screenshot)",control)
+        view=(SOURCE/"StudioPreview.kt").read_text()
+        for text in ["scene.begin(","wall.copy(document=null,access=null,studio=null)","effects.emit(marker","renderer.drawKey","onPause","scene.end()"]:
+            self.assertIn(text,view)
+        snap=view.split("fun capture():Bitmap")[1]
+        for text in ["Bitmap.createBitmap(960,400","copy(icons=emptyMap())","paintKeys(canvas,960,400,safe,null,null)"]:
+            self.assertIn(text,snap)
+        for text in ["window","scene.","wallpaper","previewAtlas","InputConnection","PixelCopy"]:
+            self.assertNotIn(text,snap)
         self.assertIn('capture.isChecked=false',control)
         self.assertIn('studio.patch(WritingTools',control)
         self.assertIn('perform(true) { studio.save();null }',control)

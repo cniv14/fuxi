@@ -6,8 +6,8 @@ import android.graphics.drawable.GradientDrawable
 import androidx.core.graphics.ColorUtils
 
 /** Shared color roles for the editor, toolbar, panels and keyboard. */
-internal class KeyboardSkin(private val prefs:FuxiPrefs,private val simple:Boolean=prefs.flag("minimal_keyboard",false)) {
-    private fun tone(i:Int)=if(simple) prefs.simpleColor(i) else prefs.color(i)
+internal class KeyboardSkin(private val prefs:FuxiPrefs,private val simple:Boolean=prefs.flag("minimal_keyboard",false),private val previewColors:List<Int>?=null) {
+    private fun tone(i:Int)=previewColors?.get(i) ?: if(simple) prefs.simpleColor(i) else prefs.color(i)
     val depth=if(simple) 0f else prefs.number(prefs.themeKey("gradient"),65).coerceIn(0,100)/100f
     val opacity=(prefs.number(prefs.themeKey("key_opacity"),89).coerceIn(0,100)*255+50)/100
     val base=tone(0)

@@ -18,7 +18,7 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
     private var api=2
     val undoable get()=previous!=null
     val files get()=JSONObject(current)
-    fun open():Bitmap {
+    fun open():StudioFrame {
         require(root.mkdir())
         if(source==null){
             File(root,"pack.json").writeText("""{"api":2,"id":"$id","version":1,"pages":{"full":{"preset":"qwerty"}},"keys":{"face":"#FFFFFF","pressed":"#D0DDEA","ink":"#193249","radius":9}}""")
@@ -36,7 +36,7 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
             original[f.name]=f.readBytes().decodeToString(throwOnInvalidSequence=true)
         }
         current=original.toMap()
-        return draw(ResourcePacks.read(root,true))
+        return StudioFrame(ResourcePacks.read(root,true))
     }
     fun changes():String=buildString {
         for((name,after) in current){
@@ -48,7 +48,7 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
             appendLine("修改后\n"+format(after))
         }
     }.ifEmpty { "未修改" }
-    private fun applyFiles(files:Map<String,String>):Bitmap {
+    private fun applyFiles(files:Map<String,String>):StudioFrame {
         try{
             for((name,value) in files){
                 require(name in original && names.matches(name) && value.toByteArray().size in 1..32768)
@@ -61,7 +61,7 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
             for(field in listOf("paletteHost","assetKind","assetPath")){
                 require(old?.opt(field)==next?.opt(field))
             }
-            return draw(ResourcePacks.read(root,true))
+            return StudioFrame(ResourcePacks.read(root,true))
         }catch(e:Exception){
             for((name,value) in current)File(root,name).writeText(value)
             throw e
@@ -69,7 +69,7 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
     }
     var wantsPreview=false
         private set
-    fun patch(response:String):Bitmap? {
+    fun patch(response:String):StudioFrame? {
         val changes=ResourcePacks.parseText(response)
         wantsPreview=changes.length()==1 && changes.opt("skill")=="theme_preview"
         if(wantsPreview)return null
@@ -84,7 +84,7 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
         current=next
         return bitmap
     }
-    fun undo():Bitmap {
+    fun undo():StudioFrame {
         val files=requireNotNull(previous)
         val bitmap=applyFiles(files)
         current=files
@@ -93,37 +93,24 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
     }
     fun save()=ResourcePacks.saveDraft(context,root)
     fun close(){root.deleteRecursively()}
-    // Never read a keyboard instance, editor, application window, or live page.
-    private fun draw(pack:ResourcePack):Bitmap {
-        val bitmap=Bitmap.createBitmap(960,400,Bitmap.Config.ARGB_8888)
-        val canvas=Canvas(bitmap)
-        val brush=Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign=Paint.Align.CENTER }
-        val colors=pack.themes.find { it.name==pack.defaultTheme }?.day
-        val wall=pack.wall
-        canvas.drawColor(if(wall!=null && wall.type in listOf("canvas","studio","html"))wall.base else colors?.get(0) ?: Color.LTGRAY)
-        val page=pack.pages.values.firstOrNull() ?: CustomLayout.default.letters
-        for(slot in page.slots(960,400)){
-            val key=page[slot.pos]
-            if(key.main=="Spacer")continue
-            val style=pack.caps?.let { it.styles[key.main] ?: it.base }
-            val rect=RectF(slot.left+3f,slot.top+3f,slot.right-3f,slot.bottom-3f)
-            brush.color=style?.face ?: colors?.get(1) ?: Color.WHITE
-            val radius=style?.radius?.toFloat() ?: 8f
-            canvas.drawRoundRect(rect,radius,radius,brush)
-            brush.color=style?.ink ?: colors?.get(2) ?: Color.BLACK
-            brush.textSize=minOf(28f,rect.height()*.4f).coerceAtLeast(1f)
-            val text=key.caption.ifEmpty { Bindings.face(key.main,emptyMap()) }
-            canvas.save()
-            canvas.clipRect(rect)
-            canvas.drawText(text,rect.centerX(),rect.centerY()-(brush.ascent()+brush.descent())/2,brush)
-            val pattern=pack.pattern ?: pack.caps?.pattern
-            pattern?.marks?.get(key.main)?.let {
-                brush.textSize=14f
-                canvas.drawText(it,rect.left+12,rect.bottom-6,brush)
-            }
-            canvas.restore()
+    fun renderOnce(frame:StudioFrame):StudioFrame {
+        check(android.os.Build.VERSION.SDK_INT>=29)
+        val pack=frame.pack
+        require(pack.dir==root)
+        val options=pack.settings(context)
+        fun render(source:StudioArt,geometry:String?,wall:Boolean):Bitmap {
+            val encoded=source.render(context,geometry,wall,options)
+            val data=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP)
+            return requireNotNull(BitmapFactory.decodeByteArray(data,0,data.size))
         }
-        return bitmap
+        val image=pack.wall?.studio?.let { render(it,null,true) }
+        val atlas=pack.keyHtml?.let { template ->
+            template.studio?.let {
+                val geometry=template.panel?.let { PanelGeometry.encode(PanelGeometry.page(pack)) }
+                KeyAtlas(render(it,geometry,false),template.ink,template.pressedInk,geometry)
+            }
+        }
+        return StudioFrame(pack,image,atlas)
     }
     fun screenshot(bitmap:Bitmap):ByteArray {
         require(bitmap.width==960 && bitmap.height==400)

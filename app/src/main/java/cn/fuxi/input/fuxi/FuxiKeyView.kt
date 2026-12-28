@@ -310,9 +310,10 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 }
 
-internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false,private val palette:PackCaps?=null,private val pattern:PackPattern?=null,template:KeyHtml?=null) {
-    private val sheet=template?.let { it.access.atlas(context,it) }
-    private val panelTarget=template?.panel
+internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false,private val palette:PackCaps?=null,private val pattern:PackPattern?=null,template:KeyHtml?=null,
+    private val previewColors:List<Int>?=null,previewAtlas:KeyAtlas?=null,previewTarget:String?=null) {
+    private val sheet=previewAtlas ?: template?.let { it.access.atlas(context,it) }
+    private val panelTarget=previewTarget ?: template?.panel
     private var atlas=sheet?.takeIf { it.geometry==null }
     fun panel(page:KeyPage,target:String):Bitmap? {
         if(panelTarget==null)return null
@@ -340,7 +341,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
     private fun htmlInk(pressed:Boolean)=atlas?.let { if(pressed)it.pressedInk else it.ink }
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
-    val skin=KeyboardSkin(prefs,simple)
+    val skin=KeyboardSkin(prefs,simple,previewColors)
     private val liquid=prefs.flag("liquid",false)
     private val glass=prefs.number("glass",36).coerceIn(15,85)*255/100
     private val corner=prefs.number("radius",9)*d
@@ -371,11 +372,11 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         else -> skin.muted
     }
     private fun picture(id:String):Bitmap? {
-        if(id.length!=32 || id.any { it !in "0123456789abcdef" }) return null
+        if(previewColors!=null || id.length!=32 || id.any { it !in "0123456789abcdef" }) return null
         return assets.get(id) ?: BitmapFactory.decodeFile(java.io.File(imageRoot,"$id.png").path)?.also { assets.put(id,it) }
     }
     // KeyPainter is recreated when the input view starts, including after a theme change.
-    private val simpleTones=if(simple) IntArray(8,prefs::simpleColor) else IntArray(0)
+    private val simpleTones=if(simple) IntArray(8){ i -> previewColors?.get(when(i){5->3;6->0;7->2;else->i}) ?: prefs.simpleColor(i) } else IntArray(0)
     private fun styleFor(key:Key)=palette?.let { it.styles[key.main] ?: it.base }
     private fun simpleKey(canvas:Canvas,key:Key,title:String,w:Float,h:Float,pressed:Boolean) {
         val x=w/2

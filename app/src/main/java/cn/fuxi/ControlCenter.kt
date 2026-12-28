@@ -836,18 +836,15 @@ class ControlCenter : ComponentActivity() {
         }.show()
     }
 
-    private fun studioDialog(studio:ThemeStudio,name:String,initial:Bitmap){
-        var image=initial
+    private fun studioDialog(studio:ThemeStudio,name:String,initial:StudioFrame){
+        var frame=initial
         val profiles=AiProfiles(this)
         val slot=profiles.studio
         val target=profiles.url(slot)
         val model=profiles.model(slot)
         val box=column().apply { setPadding(dp(16),dp(8),dp(16),dp(12)) }
-        val preview=ImageView(this).apply {
-            adjustViewBounds=true
-            contentDescription="主题工作区预览"
-            setImageBitmap(image)
-        }
+        val preview=StudioPreview(this,this)
+        val description=label(preview.bind(frame),13,muted)
         val prompt=EditText(this).apply {
             hint="开发要求，例如改成浅蓝圆角键帽"
             minLines=2
@@ -855,13 +852,13 @@ class ControlCenter : ComponentActivity() {
             isSaveEnabled=false
             imeOptions=imeOptions or 0x1000000
         }
-        val capture=CheckBox(this).apply { text="截图返回预览 · 本次附带上图（需视觉模型）" }
+        val capture=CheckBox(this).apply { text="截图返回预览 · 发送前核对脱敏图" }
         val status=label("工作区仅保留到关闭，原主题不变。",13,muted)
         val popup=AlertDialog.Builder(this).setTitle("AI 工作室 · "+name)
             .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("关闭",null).create()
         var running=false
         var closed=false
-        fun perform(saving:Boolean=false,task:()->Bitmap?){
+        fun perform(saving:Boolean=false,task:()->StudioFrame?){
             if(running || closed)return
             running=true
             popup.setCancelable(false)
@@ -877,8 +874,9 @@ class ControlCenter : ComponentActivity() {
                         toast("已另存主题。请在主题列表选择，编辑页可导出 ZIP。")
                         show()
                     }else{
-                        image=result
-                        preview.setImageBitmap(image)
+                        frame=result
+                        description.text=preview.bind(frame)
+                        capture.isChecked=false
                         status.text="预览已更新。请检查差异，确认后另存。"
                     }
                 }catch(e:CancellationException){throw e}
@@ -898,8 +896,23 @@ class ControlCenter : ComponentActivity() {
             AlertDialog.Builder(this).setTitle(title).setView(ScrollView(this).apply { addView(content) })
                 .setPositiveButton("返回",null).show()
         }
-        box.put(preview)
-        box.note("仅模拟第一页布局、日间色、键帽和文字标记。不会运行脚本、播放媒体或读取当前键盘。")
+        box.addView(preview,LinearLayout.LayoutParams(-1,dp(200)))
+        box.put(description)
+        box.line {
+            button("切换页面"){if(!running)description.text=preview.bind(frame,advancePage=true)}
+            button("切换配色与日夜"){if(!running)description.text=preview.bind(frame,advanceColor=true)}
+        }
+        box.note("点按试效果，不输入文字。修改后自动刷新。网页背景使用原生回退，Studio 模板需单次授权。")
+        box.button("生成离线 Studio 预览"){
+            if(running)return@button
+            val pack=frame.pack
+            if(pack.wall?.studio==null && pack.keyHtml?.studio==null){toast("当前主题没有 Studio 模板");return@button}
+            if(android.os.Build.VERSION.SDK_INT<29){toast("需要 Android 10 以上和受支持的脚本沙箱");return@button}
+            val access=pack.wall?.access ?: pack.keyHtml?.access ?: return@button
+            confirm("在隔离沙箱中运行一次此副本的离线 JavaScript？可能耗电，禁止联网。结果只在当前预览显示。内容指纹 "+access.fingerprint){
+                perform { studio.renderOnce(frame) }
+            }
+        }
         box.put(status,8)
         box.note(if(target.isEmpty())"尚未配置模型。关闭后在「AI 服务」设置。" else "$model · $target")
         box.put(prompt)
@@ -935,14 +948,18 @@ class ControlCenter : ComponentActivity() {
             val files=studio.files
             if(files.toString().length>65536){toast("源码超过 65536 字符，请精简主题");return@button}
             val include=capture.isChecked
-            confirm("将开发要求、当前副本的清单及 HTML/CSS/JS 源码"+(if(include)"和上方预览图" else "")+
-                "发送至 $target ？可能产生费用。请先检查源码是否包含隐私或密钥。"){
+            val image=if(include)preview.capture() else null
+            val message="将开发要求、当前副本的清单及 HTML/CSS/JS 源码"+(if(include)"和下方键面图（不含背景、图片、视频或脚本渲染）" else "")+
+                "发送至 $target ？可能产生费用。请先检查源码是否包含隐私或密钥。"
+            val dialog=AlertDialog.Builder(this).setMessage(message).setNegativeButton("取消",null)
+            if(image!=null)dialog.setView(ImageView(this).apply { adjustViewBounds=true;setImageBitmap(image) })
+            dialog.setPositiveButton("确认发送"){ _,_ ->
                 capture.isChecked=false
                 perform {
-                    val png=if(include)studio.screenshot(image) else null
+                    val png=image?.let(studio::screenshot)
                     studio.patch(WritingTools(applicationContext).design(target,model,request,files,png))
                 }
-            }
+            }.show()
         }
         box.line {
             button("查看差异"){if(!running)inspect("相对原始副本",studio.changes())}
@@ -957,6 +974,7 @@ class ControlCenter : ComponentActivity() {
         }
         popup.setOnDismissListener {
             closed=true
+            preview.close()
             if(!running)lifecycleScope.launch(NonCancellable+Dispatchers.IO){studio.close()}
         }
         popup.show()
