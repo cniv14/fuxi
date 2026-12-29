@@ -133,7 +133,6 @@ partial class Center {
             else File.Move(temp,CloudFile);
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
-    static bool HasSchemeHeader(byte[] zip)=>zip.Length>=4 && zip[0]==0x50 && zip[1]==0x4b && zip[2]==3 && zip[3]==4;
     static bool ProbeMatches(int code,string revision)=>code==401 && revision=="0";
     static System.Net.HttpWebRequest CreateRequest(string[] a,string slot,bool probe=false){
         var u=new Uri(SyncRoot(a[0]));
@@ -542,7 +541,7 @@ partial class Center {
             if(d.ShowDialog()!=true||!Confirm("替换云端方案 ZIP？"))return;
             CloudRun(()=>{
                 var zip=ReadTransferFile(d.FileName,4);
-                if(!HasSchemeHeader(zip))throw new InvalidDataException("请选择方案 ZIP");
+                SchemeZip.Validate(zip);
                 Request(account,"scheme",out _,zip);return "";
             });
         }),0,8);
@@ -551,8 +550,7 @@ partial class Center {
             if(d.ShowDialog()==true)CloudRun(()=>{
                 var zip=Request(account,"scheme",out _);
                 if(zip.Length==0)throw new IOException("云端暂无方案");
-                if(!HasSchemeHeader(zip))throw new InvalidDataException("云端方案缺少 ZIP 文件头");
-                WriteStream(d.FileName,true,stream=>stream.Write(zip,0,zip.Length));return "";
+                SaveScheme(d.FileName,zip);return "";
             });
         }));
         Add(box,Text("剪贴板    ·    同一账号的两端填相同口令，至少 8 个字符，建议用多个不相关的词。也支持旧版随机密钥。",13,Muted),14);
