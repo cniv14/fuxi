@@ -1,22 +1,25 @@
-name: Sign verified Glass 34.3 ARM64
+name: Sign verified Glass 34.6 ARM64
 on:
   push:
     branches: [dev/glass-34-3-stats-backup]
     paths: [.github/workflows/glass-sign.yml]
 
-# One immutable build from the successful Glass CI run 52106463221.
+# One immutable build from the successful Glass CI run 52459158295.
 # No repository checkout or Gradle execution in the protected signing job.
 permissions:
   actions: read
 jobs:
   sign:
     if: github.repository == 'cniv14/fuxi' && github.ref == 'refs/heads/dev/glass-34-3-stats-backup'
+    outputs:
+      artifact: ${{ steps.signed.outputs.artifact-id }}
+      digest: ${{ steps.signed.outputs.artifact-digest }}
     environment: android-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CERT_SHA256: 64c117c06b4d21f6260168953a2f21e219ac7a1b18d7c6417bc9130e962780d9
-      APK: Fuxi-0.2.0-alpha.34-glass.3-1471f21-arm64-signed.apk
+      PREFIX: Fuxi-Glass.6
     steps:
       - name: Verify build provenance, archive digest and package
         shell: bash
@@ -27,22 +30,29 @@ jobs:
           umask 077
           cd "$RUNNER_TEMP"
           api=repos/cniv14/fuxi/actions
-          sha=1471f21e495a105e2ed78e642ab78691ddeb2db4
-          test "$(gh api "$api/runs/52106463221" --jq '.conclusion + ":" + .head_sha')" = "success:$sha"
-          test "$(gh api "$api/artifacts/17975292113" --jq '.workflow_run.head_sha')" = "$sha"
-          gh api "$api/artifacts/17975292113/zip" > source.zip 2>/dev/null
-          echo '8b0c6b5ebb7684c8df3a4ad88285f80881d1865a0be6b60f98c4d47d2f9bda7b  source.zip' | sha256sum -c -
-          test "$(unzip -Z1 source.zip)" = app-release-unsigned.apk
-          unzip -p source.zip app-release-unsigned.apk > unsigned.apk
-          tools="$ANDROID_HOME/build-tools/36.1.0"
-          if [[ ! -x "$tools/apksigner" ]]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.1.0'
-          fi
-          "$tools/aapt" dump badging unsigned.apk > before.txt
-          grep -Fq "package: name='cn.fuxi' versionCode='147' versionName='0.2.0-alpha.34-glass.3' " before.txt
-          grep -qx "native-code: 'arm64-v8a'" before.txt
-          if grep -q '^application-debuggable' before.txt; then exit 1; fi
-          "$tools/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
+          sha=ec9b19e9b8e777ad9a4424621e57d24f7e1b1df3
+          test "$(gh api "$api/runs/52459158295" --jq '.conclusion + ":" + .head_sha')" = "success:$sha"
+          for edition in Full Lite; do
+            case "$edition" in
+              Full) apkhash=e8827a0d782be08a86eb9bda0f430e54581d9b027a54f1712e15a602ba050a8a; artifact=18118437562; digest=cd21c0dd07c3a76a076663f935016b122a6ed23f56d5a8d14c40c569adb19013 ;;
+              Lite) apkhash=3be7bd195f9cc1042aa82bf57c66a1029692aa0497f8d232ffd1e75d2ac1aaf7; artifact=18118858227; digest=1698178e5f01fa766a565e542e96ef23e42b9d7bbb8addc584eeedd46cf32ba3 ;;
+            esac
+            test "$(gh api "$api/artifacts/$artifact" --jq '.workflow_run.head_sha')" = "$sha"
+            gh api "$api/artifacts/$artifact/zip" > source.zip 2>/dev/null
+            echo "$digest  source.zip" | sha256sum -c -
+            test "$(unzip -Z1 source.zip)" = app-release-unsigned.apk
+            unzip -p source.zip app-release-unsigned.apk > unsigned.apk
+            echo "$apkhash  unsigned.apk" | sha256sum -c -
+            tools="$ANDROID_HOME/build-tools/36.1.0"
+            if [[ ! -x "$tools/apksigner" ]]; then
+              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.1.0'
+            fi
+            "$tools/aapt" dump badging unsigned.apk > $edition-before.txt
+            grep -Fq "package: name='cn.fuxi' versionCode='150' versionName='0.2.0-alpha.34-glass.6' " $edition-before.txt
+            grep -qx "native-code: 'arm64-v8a'" $edition-before.txt
+            if grep -q '^application-debuggable' $edition-before.txt; then exit 1; fi
+            "$tools/zipalign" -P 16 -f 4 unsigned.apk $edition-aligned.apk
+          done
       - name: Check original certificate and sign
         shell: bash
         env:
@@ -61,28 +71,75 @@ jobs:
           keytool -exportcert -keystore "$private/fuxi.p12" -alias "$SIGN_ALIAS" -storepass:env STORE_PASS \
             -file "$private/public.der" >/dev/null 2>&1
           test "$(sha256sum "$private/public.der" | cut -d' ' -f1)" = "$CERT_SHA256"
-          "$ANDROID_HOME/build-tools/36.1.0/apksigner" sign --ks "$private/fuxi.p12" \
-            --ks-key-alias "$SIGN_ALIAS" --ks-pass env:STORE_PASS --key-pass env:STORE_PASS \
-            --out "$APK" "$RUNNER_TEMP/aligned.apk" >/dev/null 2>&1
+          for edition in Full Lite; do
+            APK="$PREFIX-$edition-arm64.apk"
+            "$ANDROID_HOME/build-tools/36.1.0/apksigner" sign --ks "$private/fuxi.p12" \
+              --ks-key-alias "$SIGN_ALIAS" --ks-pass env:STORE_PASS --key-pass env:STORE_PASS \
+              --out "$APK" "$RUNNER_TEMP/$edition-aligned.apk" >/dev/null 2>&1
+          done
       - name: Verify signed APK independently
         shell: bash
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/36.1.0"
-          "$tools/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/cert.txt"
-          test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/cert.txt")" = "$CERT_SHA256"
-          "$tools/zipalign" -c -P 16 4 "$APK"
-          "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/after.txt"
-          cmp "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
-          grep -E '^(package:|native-code:)' "$RUNNER_TEMP/after.txt"
-          echo "Verified signing certificate SHA-256 $CERT_SHA256"
-          sha256sum "$APK" | tee "$APK.sha256"
+          for edition in Full Lite; do
+            APK="$PREFIX-$edition-arm64.apk"
+            "$tools/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/cert.txt"
+            test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/cert.txt")" = "$CERT_SHA256"
+            "$tools/zipalign" -c -P 16 4 "$APK"
+            "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/after.txt"
+            grep -q '^Verified using v2 scheme .*: true$' "$RUNNER_TEMP/cert.txt"
+            grep -q '^Verified using v3 scheme .*: true$' "$RUNNER_TEMP/cert.txt"
+            cmp "$RUNNER_TEMP/$edition-before.txt" "$RUNNER_TEMP/after.txt"
+            grep -E '^(package:|native-code:)' "$RUNNER_TEMP/after.txt"
+            echo "Verified signing certificate SHA-256 $CERT_SHA256"
+            sha256sum "$APK" | tee "$APK.sha256"
+          done
       - name: Upload verified signed APK only
+        id: signed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: glass-34-3-arm64-signed-1471f21
+          name: glass-34-6-arm64-signed-ec9b19e
           path: |
-            ${{ env.APK }}
-            ${{ env.APK }}.sha256
+            Fuxi-Glass.6-*-arm64.apk
+            Fuxi-Glass.6-*-arm64.apk.sha256
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - name: Publish verified Glass 34.6 pre-release and compare downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: cniv14/fuxi
+          ARTIFACT: ${{ needs.sign.outputs.artifact }}
+          DIGEST: ${{ needs.sign.outputs.digest }}
+          TAG: v0.2.0-alpha.34-glass.6
+          SOURCE: ec9b19e9b8e777ad9a4424621e57d24f7e1b1df3
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ "$ARTIFACT" =~ ^[0-9]+$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT/zip" > signed.zip
+          echo "$DIGEST  signed.zip" | sha256sum -c -
+          files=()
+          for edition in Full Lite; do
+            apk="Fuxi-Glass.6-$edition-arm64.apk"
+            unzip -p signed.zip "$apk" > "$apk"
+            unzip -p signed.zip "$apk.sha256" > "$apk.sha256"
+            sha256sum "$apk" | cmp - "$apk.sha256"
+            stat -c '%n %s bytes' "$apk"
+            files+=("$apk" "$apk.sha256")
+          done
+          # Only a new tag is allowed. Never edit an existing release.
+          gh api -X POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SOURCE" >/dev/null
+          gh release create "$TAG" --verify-tag --prerelease --title '伏羲 Android α34.6 Glass · H5 主题与原生输入' \
+            --notes 'ARM64。首次安装请选择 Full，Lite 仅供已有完整数据的用户升级。支持通用主题及离线 H5 键区外观，候选与按键操作由原生处理。导入主题后在配置中预览确认。未进行真机验证。' "${files[@]}"
+          gh release download "$TAG" --dir checked
+          for f in "${files[@]}"; do cmp "$f" "checked/$f"; done
