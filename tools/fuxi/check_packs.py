@@ -52,6 +52,7 @@ class PackContracts(unittest.TestCase):
                     refs.add(bg["feedback"]["js"])
                 for component in ("keys","pattern"):
                     refs.update(doc.get(component, {}).get("icons", {}).values())
+                refs.update(v for k,v in doc.get("media",{}).items() if k in {"base","surface","overlay","stamp","tap"})
                 self.assertEqual(set(files), refs | {"pack.json"})
                 self.assertTrue(all(literal("path").fullmatch(n) for n in files))
                 with zipfile.ZipFile(io.BytesIO(archive(files.items()))) as z:

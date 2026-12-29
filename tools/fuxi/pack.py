@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs/packs"
 SOURCE = ROOT / "app/src/main/java/cn/fuxi/input/fuxi"
 MB = 1024 * 1024
-NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}\.(json|png|jpg|mp4|html|css|js)")
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}\.(json|png|jpg|mp4|html|css|js|wav)")
 RULE = re.compile(r'fx\.on\("(press|release|show|resize|theme|compose|idle)","(pulse|ring|spark)"(?:,([1-9][0-9]{2,3}),([1-9][0-9]?|100))?\);')
 
 
@@ -215,6 +215,21 @@ def validate(files):
         used.add(name)
         return files[name]
 
+    for slot in ("base","surface","overlay","stamp","tap"):
+        media=doc.get("media",{})
+        if slot not in media:
+            continue
+        raw=asset(media[slot])
+        require(0<len(raw)<=32768, "portable asset too large")
+        if slot=="stamp":
+            png(raw,True)
+        if slot=="tap":
+            require(len(raw)>=46 and len(raw)%2==0,"truncated PCM")
+            rate=struct.unpack_from("<I",raw,24)[0]
+            size=len(raw)-44
+            require(8000<=rate<=48000 and size<=rate and raw[:44]==struct.pack(
+                "<4sI8sIHHIIHH4sI",b"RIFF",size+36,b"WAVEfmt ",16,1,1,rate,rate*2,2,16,b"data",size),
+                "expected canonical mono PCM16, up to 500 ms")
     icons=set()
     for part in ("keys","pattern"):
         icons.update(doc.get(part,{}).get("icons",{}).values())

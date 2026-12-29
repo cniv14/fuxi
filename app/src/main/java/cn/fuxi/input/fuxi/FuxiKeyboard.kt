@@ -102,9 +102,19 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private val cuts=mutableSetOf<Int>()
     private val joins=mutableSetOf<Join>()
     private var cloudJob:Job?=null
+    private val portableTap=ThemeMedia.Tap()
+    private var media:ThemeMedia?=null
+    private var mediaMask=0
+    private var mediaOpacity=0
+    fun stamp(canvas:android.graphics.Canvas,w:Int,h:Int){
+        if(mediaMask and 8==0 || !personal)return
+        val edge=minOf(w,h)*.19f
+        media?.mark(canvas,w-edge*.45f,edge*.45f,edge,mediaOpacity)
+    }
     private val effects=KeyEffects(this,{ painter.skin },{ if(::preview.isInitialized) preview.flightTarget() else null })
     private var motion:ThemeMotion?=null
     fun effect(source:View,launch:Boolean,action:String="") {
+        if(!launch && personal)portableTap.play()
         val spec=motion ?: return
         if(!personal || spec.fly!=launch)return
         // Only the private native painter sees a static letter label. No theme callback.
@@ -377,6 +387,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         simple=prefs.flag("minimal_keyboard",false)
         layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
         fun selected(part:String)=ResourcePacks.active(ime,part)
+        portableTap.close()
+        mediaMask=0
+        val owner=if(personal)selected("owner") else null
+        media=owner?.media
+        if(owner!=null)owner.media?.let { pack ->
+            val prefs=PackAccess.store(ime)
+            mediaMask=prefs.getInt(owner.title+"/media",0) and pack.approved
+            mediaOpacity=prefs.getInt(owner.title+"/opacity",pack.opacity)
+            portableTap.open(ime,pack,mediaMask,prefs.getInt(owner.title+"/volume",pack.volume))
+        }
         motion=if(personal)selected("效果")?.motion(ime) else null
         applyPackPages(prefs.flag("minimal_nine",false))
         painter=KeyPainter(ime,simple,selected("键帽")?.caps,selected("图案")?.pattern,
@@ -429,6 +449,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun finish() {
+        portableTap.close();media=null;mediaMask=0
         forgetNext()
         scene.end()
         canAnimate=false
@@ -659,7 +680,15 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             keys.add(view)
             grid.addView(view)
         }
-        rows.addView(grid,LayoutParams(-1,-1))
+        val kit=media
+        if(kit==null || !personal || mediaMask and 7==0)rows.addView(grid,LayoutParams(-1,-1))
+        else{
+            val frame=FrameLayout(ime)
+            kit.layer(ime,0,mediaMask,mediaOpacity)?.let { frame.addView(it,-1,-1) }
+            frame.addView(grid,-1,-1)
+            for(i in 1..2)kit.layer(ime,i,mediaMask,mediaOpacity)?.let { frame.addView(it,-1,-1) }
+            rows.addView(frame,LayoutParams(-1,-1))
+        }
     }
 
     fun hint(action:String):String {

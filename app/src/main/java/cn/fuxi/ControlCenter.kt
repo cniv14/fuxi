@@ -863,7 +863,55 @@ class ControlCenter : ComponentActivity() {
                 installed.filter { it.name in sources }.mapNotNull { runCatching { ResourcePacks.read(it) }.getOrNull() }
             }
             if(token!=generation)return@launch
-            for(pack in packs)if(pack.controls.isNotEmpty())themeOptions(pack)
+            for(pack in packs){
+                if(pack.title==owner && pack.media!=null)mediaOptions(pack.title,pack.media)
+                if(pack.controls.isNotEmpty())themeOptions(pack)
+            }
+        }
+    }
+
+    private fun mediaOptions(id:String,media:ThemeMedia){
+        val ctx=this
+        val prefs=PackAccess.store(ctx)
+        card("通用媒体"){
+            note("仅本机启用。网页仅显示审核过的离线 CSS 动画，不接收输入事件。重新打开键盘生效。")
+            for(i in ThemeMedia.SLOTS.indices){
+                val bit=1 shl i
+                if(media.available and bit==0)continue
+                val title=ThemeMedia.LABELS[i]
+                if(media.approved and bit==0 || (i<3 && android.os.Build.VERSION.SDK_INT<26)){
+                    note("$title · 仅保留导出，未审核或系统版本不支持")
+                    continue
+                }
+                put(Switch(ctx).apply {
+                    text=title
+                    isChecked=prefs.getInt("$id/media",0) and bit!=0
+                    setOnCheckedChangeListener { _,on ->
+                        val old=prefs.getInt("$id/media",0)
+                        prefs.edit().putInt("$id/media",if(on)old or bit else old and bit.inv()).apply()
+                    }
+                })
+            }
+            fun percent(key:String,caption:String,initial:Int){
+                val value=prefs.getInt("$id/$key",initial)
+                val title=label("$caption · $value%",15,muted)
+                put(title)
+                put(SeekBar(ctx).apply {
+                    max=100
+                    progress=value
+                    contentDescription=caption
+                    setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                        override fun onProgressChanged(b:SeekBar,n:Int,user:Boolean){
+                            title.text="$caption · $n%"
+                            if(user)prefs.edit().putInt("$id/$key",n).apply()
+                        }
+                        override fun onStartTrackingTouch(b:SeekBar){}
+                        override fun onStopTrackingTouch(b:SeekBar){}
+                    })
+                })
+            }
+            if(media.available and 15!=0)percent("opacity","媒体不透明度",media.opacity)
+            if(media.available and 16!=0)percent("volume","音量",media.volume)
         }
     }
 
@@ -1192,7 +1240,7 @@ class ControlCenter : ComponentActivity() {
             button("另存主题 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
             note("包含主题配色、组件和轮盘配置，不包含授权与输入数据。")
             button("导出通用主题 · 北极狐"){pick("polar_out","Fuxi-Polar.zip")}
-            note("仅导出日夜配色、基础键帽、主题效果与参数、静态背景（160 KiB 和 1600 像素以内）。布局、脚本、按键图案和授权留在本机。")
+            note("导出通用媒体、日夜配色、基础键帽、主题效果与参数、静态背景（160 KiB 和 1600 像素以内）。通用媒体内的页面原样保留；原生布局、按键选择器与授权留在本机。")
         }
         if(folder!=null)card("主题目录"){
             val dir=ResourcePacks.directory(this@ControlCenter,folder.name)

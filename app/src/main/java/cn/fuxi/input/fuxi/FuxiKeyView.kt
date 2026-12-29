@@ -117,6 +117,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         val down=if(!shortcut) board.hint(key.lowerAction) else if(key.main=="。") "." else "中英"
         board.painter.drawKey(canvas,key,if(moving) (if(key.main=="，") "←" else "→") else title,
             board.hint(key.upperAction),down,width,height,isPressed || android.os.SystemClock.uptimeMillis()<flashUntil,board.shifted,swipe,stickX,stickY,digit!=null)
+        board.stamp(canvas,width,height)
     }
 
     private fun track(event: MotionEvent) {

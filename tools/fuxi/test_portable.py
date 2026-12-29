@@ -23,7 +23,7 @@ class Portable(unittest.TestCase):
         export = (root/"input/fuxi/ResourcePacks.kt").read_text().split("fun export(")[1]
         self.assertIn("portable=true",(root/"ControlCenter.kt").read_text())
         for fragment in ["if(portable)continue","if(!portable)",'src.remove("feedback")',
-                         "fx?.takeIf { it.controls.isNotEmpty() }","image.length()<=160*1024"]:
+                         "filter { it.controls.isNotEmpty() }","image.length()<=160*1024"]:
             self.assertIn(fragment,export)
 
 

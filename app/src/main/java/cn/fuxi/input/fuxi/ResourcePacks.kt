@@ -25,7 +25,7 @@ internal data class KeyHtml(val document:String?,val ink:Int,val pressedInk:Int,
 internal data class KeyAtlas(val bitmap:android.graphics.Bitmap,val ink:Int,val pressedInk:Int,val geometry:String?)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
                                 val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?,val keyHtml:KeyHtml?,
-                                val themes:List<InterfaceTheme>,val defaultTheme:String?,val controls:List<ThemeOption>,val effect:String?,val wheel:Boolean=false,val appearance:Map<String,Any> = emptyMap()) {
+                                val themes:List<InterfaceTheme>,val defaultTheme:String?,val controls:List<ThemeOption>,val effect:String?,val wheel:Boolean=false,val appearance:Map<String,Any> = emptyMap(),val media:ThemeMedia?=null) {
     val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},keyHtml?.let{"H5键面"},wall?.let{"背景"},effect?.let{"效果"})
 }
 
@@ -36,7 +36,7 @@ internal object ResourcePacks {
     private val components=linkedMapOf("键帽" to "keys","图案" to "pattern","H5键面" to "keyHtml","背景" to "background")
     val slots=targets.values+components.keys+"效果"
     private const val MB=1048576L
-    private val path=Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(json|png|jpg|mp4|html|css|js)")
+    private val path=Regex("[a-z0-9][a-z0-9_-]{0,47}\\.(json|png|jpg|mp4|html|css|js|wav)")
     private val slot=Regex("[a-z][a-z0-9_-]{0,39}-[1-9][0-9]{0,8}")
     private fun root(c:Context)=File(c.noBackupFilesDir,"fxpacks").apply { mkdirs() }
     fun directory(c:Context,id:String):File {
@@ -422,7 +422,7 @@ internal object ResourcePacks {
         val api=m.get("api") as Int
         require(api in 1..2) { "仅支持资源包 API 1 和 2" }
         if(api==1)m.only("api","id","version","layout","keys","background")
-        else m.only("api","id","version","pages","themes","defaultTheme","controls","effect","wheel","appearance",*components.values.toTypedArray())
+        else m.only("api","id","version","pages","themes","defaultTheme","controls","effect","wheel","appearance","media",*components.values.toTypedArray())
         val controls=ThemeOption.parse(m)
         val effect=if(m.has("effect"))m.str("effect").also { require(it in listOf("rise","wave")) } else null
         val themes=if(m.has("themes")){
@@ -575,6 +575,16 @@ internal object ResourcePacks {
                 null
             }else ReviewedWall.document(asset(it.str("src"),"html"),true,it.has("panel"))
         }
+        val media=if(m.has("media")){
+            val spec=m.getJSONObject("media")
+            val assets=mutableMapOf<String,ByteArray>()
+            for(role in ThemeMedia.SLOTS)if(spec.has(role)){
+                val f=asset(spec.str(role),"html","png","wav")
+                require(f.length() in 1L..32768L)
+                assets[f.name]=f.readBytes()
+            }
+            ThemeMedia(spec,assets)
+        }else null
         require(used==dir.list()?.toSet()) { "包内有未引用的文件" }
         val access=if(wall?.document!=null || wall?.studio!=null || template!=null){
             val bg=m.optJSONObject("background")
@@ -592,7 +602,7 @@ internal object ResourcePacks {
         }else null
         val html=if(template!=null)KeyHtml(sheet,color(template.str("ink")),
             color(template.str("pressedInk")),requireNotNull(access),template.str("panel").ifEmpty { null },author) else null
-        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect,m.has("wheel"),ThemeParts.parse(m)).also { require(it.parts.isNotEmpty() || themes.isNotEmpty() || it.wheel || it.appearance.isNotEmpty()) }
+        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect,m.has("wheel"),ThemeParts.parse(m),media).also { require(it.parts.isNotEmpty() || themes.isNotEmpty() || it.wheel || it.appearance.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri,portable:Boolean=false){
@@ -659,9 +669,24 @@ internal object ResourcePacks {
                 requireNotNull(dir) { "当前主题缺失，请重新选择" }
                 read(dir)
             }
+            base?.media?.let { media ->
+                val spec=JSONObject(media.spec.toString())
+                val prefs=PackAccess.store(c)
+                spec.put("opacity",prefs.getInt(base.title+"/opacity",media.opacity))
+                spec.put("volume",prefs.getInt(base.title+"/volume",media.volume))
+                for(role in ThemeMedia.SLOTS)if(spec.has(role)){
+                    val original=spec.getString(role)
+                    var name=original
+                    var index=0
+                    while(File(stage,name).exists())name="portable-"+(index++)+"."+original.substringAfterLast('.')
+                    File(stage,name).writeBytes(media.files.getValue(original))
+                    spec.put(role,name)
+                }
+                m.put("media",spec)
+            }
             val fx=chosen("效果")
             if(fx!=null)m.put("effect",fx.effect)
-            val sources=if(portable)listOfNotNull(fx?.takeIf { it.controls.isNotEmpty() }) else listOfNotNull(fx,chosen("背景")?.takeIf { it.wall?.studio!=null },
+            val sources=if(portable)listOfNotNull(fx,base).distinctBy { it.title }.filter { it.controls.isNotEmpty() } else listOfNotNull(fx,chosen("背景")?.takeIf { it.wall?.studio!=null },
                 chosen("H5键面")?.takeIf { it.keyHtml?.studio!=null },base).distinctBy { it.title }.filter { it.controls.isNotEmpty() }
             require(sources.size<=1) { "多个主题的配置项不能合并，请先移除冲突组件" }
             sources.singleOrNull()?.let { src ->
