@@ -113,7 +113,13 @@ class Interface(unittest.TestCase):
         self.assertIn("InterfaceState.forget(c,dir)",packs)
         export=packs.split("fun export(")[1]
         self.assertIn('m.put("themes"',export)
-        self.assertNotIn("PackAccess.store",export)
+        # Only the media sliders may leave the local permission store.
+        self.assertEqual([line.strip() for line in export.splitlines()
+                          if "PackAccess" in line or ("prefs" in line and "FuxiPrefs(c).let" not in line and "prefs.tone(" not in line)], [
+            'val prefs=PackAccess.store(c)',
+            'spec.put("opacity",prefs.getInt(base.title+"/opacity",media.opacity))',
+            'spec.put("volume",prefs.getInt(base.title+"/volume",media.volume))',
+        ])
 
 
 if __name__=="__main__":
