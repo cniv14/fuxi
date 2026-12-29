@@ -1,0 +1,62 @@
+name: Publish already signed Glass 34.7
+on:
+  push:
+    branches: [release/glass-347-verified]
+    paths: [.github/workflows/publish-verified-347.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'cniv14/fuxi' && github.ref == 'refs/heads/release/glass-347-verified'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify original signed bytes and compare downloaded pre-release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: cniv14/fuxi
+          REV: 0148acc68f8a6d1ae2a1dc57656f233d9770e371
+          TAG: v0.2.0-alpha.34-glass.7
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.1.0'
+          fi
+          for edition in Full Lite; do
+            apk=Fuxi-Glass.7-$edition-arm64.apk
+            if [[ "$edition" == Full ]]; then
+              refs="50f2bae5c7f43b4cb3d284b7fd447b86ac8a75d8 c259189e2fa054d896cd7b22a2e5d9f15bcd94d7 0c8e89661464be746da89aac606774eb8a50aa28 a5f0f8087761713eacaa6396454e435e39e0084e 4026f201a63fac0d641f759cff1712dfb909b5cc 27590dcd209bf982a1c5ec332f366f5343483c74 8411fab91087ee46fff81e890e10205d38a09ac2 2ffc6b27ac7c4c1d6ed5cc5d5ff90e6816c4df33 ccb3440f54943f0ff08e7f2eef4dfcbfec5bc715 7addbbac2ced4898f41c585ff0dccc66dd916149 ceab91e5d71c2b0075fefbc81eb891e75456236e da5ab2f66df0746e3eef40f43fee8a00f205ebc4 dec94f5901acd3d356655bc0a1cd54d627d18ef7"
+              hash=335c638787d9214d2a76e7f12e788622726d1081e768542f2653af0776f3a817
+              size=37751526
+            else
+              refs="1824358442692f15ca2a9c736c79f7d6f8874244 5e22e610e35da495f7f5c4fd37fdff2b8fc96bca"
+              hash=542133b234b8b77011c0ed1b22c5305f98208ae8eff7b810c34fb678261929b8
+              size=5675166
+            fi
+            for ref in $refs; do
+              gh api "repos/$GH_REPO/git/blobs/$ref" --jq .content | base64 -d >> "$apk"
+            done
+            test "$(stat -c %s "$apk")" = "$size"
+            echo "$hash  $apk" > "$apk.sha256"
+            sha256sum -c "$apk.sha256"
+            "$tools/apksigner" verify --verbose --print-certs "$apk" > cert
+            test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' cert)" = 64c117c06b4d21f6260168953a2f21e219ac7a1b18d7c6417bc9130e962780d9
+            test "$(grep -Ec '^Verified using v[23] scheme .*: true$' cert)" = 2
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            "$tools/aapt" dump badging "$apk" > info
+            grep -F "package: name='cn.fuxi' versionCode='151' versionName='0.2.0-alpha.34-glass.7' " info
+            grep -x "native-code: 'arm64-v8a'" info
+            unzip -p "$apk" META-INF/version-control-info.textproto | grep -F "revision: \"$REV\""
+          done
+          test "$(gh api repos/$GH_REPO/actions/runs/52502699680 --jq .status)" = waiting
+          gh api -X POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$REV" >/dev/null
+          gh release create "$TAG" --verify-tag --prerelease --title '伏羲 Android α34.7 Glass · API 2 兼容与离线预览修复' --notes 'ARM64 正式签名预发布。首次安装请选择 Full，Lite 仅供已安装完整数据的用户升级。支持旧版 layout 和 API 2 分页，修复 H5 预览并增加重试，新增受限 Polar 事件，网页背景联网与交互互斥。未进行真机验证。' *.apk *.apk.sha256
+          gh release download "$TAG" --dir checked
+          for f in *.apk *.apk.sha256; do cmp "$f" "checked/$f"; done
+          cd checked
+          sha256sum -c *.apk.sha256
+          sha256sum *.apk
+          stat -c '%n %s' *.apk
