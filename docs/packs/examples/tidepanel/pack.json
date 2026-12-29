@@ -1,0 +1,100 @@
+{
+  "api": 2,
+  "id": "tidepanel",
+  "version": 1,
+  "effect": "wave",
+  "controls": [
+    {
+      "type": "switch",
+      "id": "enabled",
+      "label": "触键效果",
+      "default": 0,
+      "help": "隐私输入自动关闭"
+    },
+    {
+      "type": "enum",
+      "id": "motion",
+      "label": "动画",
+      "choices": [
+        "光波",
+        "飞字"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "slider",
+      "id": "duration",
+      "label": "时长（毫秒）",
+      "min": 100,
+      "max": 900,
+      "step": 25,
+      "default": 350,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "color",
+      "id": "tint",
+      "label": "颜色",
+      "choices": [
+        "#1980A0",
+        "#C04080",
+        "#178475"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    }
+  ],
+  "defaultTheme": "浅海",
+  "themes": [
+    {
+      "name": "浅海",
+      "day": [
+        "#D6ECE4",
+        "#F6FFF9",
+        "#18332C",
+        "#446A5D",
+        "#19806A",
+        "#C7EEE2",
+        "#487567",
+        "#C0DEDB",
+        "#A0D7C5"
+      ],
+      "night": [
+        "#132C2D",
+        "#284549",
+        "#EFFCF7",
+        "#97C6B3",
+        "#6CD6B0",
+        "#264B47",
+        "#6BBEA0",
+        "#284448",
+        "#386360"
+      ]
+    },
+    {
+      "name": "杏茶",
+      "day": [
+        "#F3DBC3",
+        "#FFFAEE",
+        "#412B20",
+        "#865E46",
+        "#AC512F",
+        "#FFEBBD",
+        "#C67B48",
+        "#FFD3AE",
+        "#FBBE83"
+      ]
+    }
+  ],
+  "keys": {
+    "face": "#FFFAEE",
+    "pressed": "#A3DCC9",
+    "ink": "#28372C",
+    "radius": 12
+  },
+  "media": {
+    "version": 1,
+    "base": "panel1.html"
+  }
+}

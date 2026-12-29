@@ -63,6 +63,7 @@ public final class ThemeMedia {
                 for(byte x:hash)hex.append(Integer.toHexString(256+(x&255)).substring(1));
                 boolean reviewed=REVIEW[i].equals(hex.toString());
                 for(String[] theme:GALLERY)reviewed|=theme[i].equals(hex.toString());
+                if(i==0&&panel())reviewed=PolarPanel.trusted(b);
                 if(!reviewed)continue;
             }else if(i==3){
                 BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
@@ -83,6 +84,7 @@ public final class ThemeMedia {
         require(have!=0&&files.size()==assets.size());
         available=have;approved=ok;stamp=icon;
     }
+    public boolean panel(){return "panel1.html".equals(spec.optString("base"));}
     public byte[] bytes(int i){return files.get(spec.optString(SLOTS[i]));}
     private final Paint iconPaint=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final RectF bounds=new RectF();
@@ -95,7 +97,7 @@ public final class ThemeMedia {
 
     /** Only reviewed CSS-only documents. Mounted solely as touch-transparent visual children. */
     public View layer(Context c,int i,int mask,int alpha){
-        if(i<0||i>=3||(mask&approved&(1<<i))==0||alpha==0||Build.VERSION.SDK_INT<26)return null;
+        if((i==0&&panel())||i<0||i>=3||(mask&approved&(1<<i))==0||alpha==0||Build.VERSION.SDK_INT<26)return null;
         return new Sheet(c,new String(bytes(i),java.nio.charset.StandardCharsets.UTF_8),alpha);
     }
     @android.annotation.TargetApi(26)

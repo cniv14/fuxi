@@ -313,6 +313,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
 
 internal class KeyPainter(context:android.content.Context,private val simple:Boolean=false,private val palette:PackCaps?=null,private val pattern:PackPattern?=null,template:KeyHtml?=null,
     private val previewColors:List<Int>?=null,previewAtlas:KeyAtlas?=null,previewTarget:String?=null) {
+    var polar=false
     private val sheet=previewAtlas ?: template?.let { it.access.atlas(context,it) }
     private val panelTarget=previewTarget ?: template?.panel
     private var atlas=sheet?.takeIf { it.geometry==null }
@@ -325,6 +326,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
     private val target=RectF()
     private val atlasPaint=Paint(Paint.FILTER_BITMAP_FLAG)
     private fun htmlFace(canvas:Canvas,w:Float,h:Float,pressed:Boolean):Boolean {
+        if(polar){if(pressed)canvas.drawColor(0x35108896);return true}
         val sheet=atlas ?: return false
         if(sheet.geometry!=null){
             if(pressed){
@@ -339,7 +341,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         canvas.drawBitmap(sheet.bitmap,source,target,atlasPaint)
         return true
     }
-    private fun htmlInk(pressed:Boolean)=atlas?.let { if(pressed)it.pressedInk else it.ink }
+    private fun htmlInk(pressed:Boolean)=if(polar)0xff153444.toInt() else atlas?.let { if(pressed)it.pressedInk else it.ink }
     private val d=context.resources.displayMetrics.density
     private val prefs=FuxiPrefs(context)
     val skin=KeyboardSkin(prefs,simple,previewColors)
@@ -529,7 +531,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         fun draw(text:String,x:Float,y:Float,size:Float,bright:Boolean=false) {
             if(text.isEmpty()) return
             paint.color=when {
-                atlas!=null -> htmlInk(pushed) ?: skin.ink
+                polar || atlas!=null -> htmlInk(pushed) ?: skin.ink
                 caps!=null -> if(pushed)caps.pressedInk else caps.ink
                 bright || (colored && (!bare || pushed)) -> skin.onPrimary
                 y==cy || key.main in listOf("分词","锁定") -> fg

@@ -58,3 +58,5 @@ tap 使用标准 44 字节头的单声道小端 16 位 PCM WAV，8000–48000 Hz
 在北极狐仓库执行 python3 -B tools/test_media.py ../fuxi 检查两份样例、页面摘要、权限边界、损坏资源及双向 ZIP 模型。伏羲侧可执行 python3 -B tools/fuxi/pack.py validate docs/packs/examples/mist 和 python3 -B tools/fuxi/test_portable.py。测试不启动 WebView、宿主或声音设备。
 
 [三境 · 星宫、朱砂琉璃、翡翠极光 ZIP 下载](collection/README.md)
+
+[H5 键区接管与 Live2D 接口 · 浅海示例](PANEL.md)

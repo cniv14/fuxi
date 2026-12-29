@@ -1,0 +1,16 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const html=fs.readFileSync(__dirname+'/examples/tidepanel/panel1.html','utf8');
+const root={children:[],appendChild(k){this.children.push(k)},style:{setProperty(k,v){this[k]=v}}};
+const ctx={window:{},document:{querySelector:()=>root,createElement:()=>({style:{}}),addEventListener(){}}};
+vm.runInNewContext(html.split('<script>')[1].split('</script>')[0],ctx,{timeout:500});
+const api=ctx.window.PolarUI;
+assert.equal(api.version,1);
+let seen=0;
+const off=api.subscribe(()=>seen++);
+assert(api.layout(100,40,[[0,0,50,40],[50,0,50,40]]));
+assert.equal(root.children.length,2);off();assert.equal(seen,1);
+assert(!api.layout(1,1,[]));
+assert(api.action('tint','#773355').ok);
+assert.equal(api.action('commit','x').error,'UNSUPPORTED');
+assert.throws(()=>ctx.window.PolarLive2D.load({},'','https://invalid.invalid'),/LOCAL_ONLY/);
+console.log('PolarUI 1 layout, subscriptions, tint and rejection OK');

@@ -394,6 +394,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(owner!=null)owner.media?.let { pack ->
             val prefs=PackAccess.store(ime)
             mediaMask=prefs.getInt(owner.title+"/media",0) and pack.approved
+            if(pack.panel() && !prefs.getBoolean(owner.title+"/panel",false))mediaMask=mediaMask and 1.inv()
             mediaOpacity=prefs.getInt(owner.title+"/opacity",pack.opacity)
             portableTap.open(ime,pack,mediaMask,prefs.getInt(owner.title+"/volume",pack.volume))
         }
@@ -629,6 +630,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val tab=when { editing -> KeyboardPage.Edit; numbers -> KeyboardPage.Numbers; else -> KeyboardPage.Letters }
         val page=layout.screens[screen] ?: layout[tab]
         val kind=page.usageKind(tab)
+        painter.polar=false
         val grid=KeyboardGrid(ime,page)
         val panelTarget=when {
             screen!=null || editing || searchPanel!=null -> ""
@@ -684,7 +686,15 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(kit==null || !personal || mediaMask and 7==0)rows.addView(grid,LayoutParams(-1,-1))
         else{
             val frame=FrameLayout(ime)
-            kit.layer(ime,0,mediaMask,mediaOpacity)?.let { frame.addView(it,-1,-1) }
+            if(kit.panel() && mediaMask and 1!=0 && panelTarget.isNotEmpty() && grid.background==null && android.os.Build.VERSION.SDK_INT>=26){
+                val target=painter
+                frame.addView(PolarPanel(ime,kit,grid){ ready,_ ->
+                    if(grid.parent===frame && target===painter){
+                        target.polar=ready && personal
+                        for(i in 0 until grid.childCount)grid.getChildAt(i).invalidate()
+                    }
+                },-1,-1)
+            }else kit.layer(ime,0,mediaMask,mediaOpacity)?.let { frame.addView(it,-1,-1) }
             frame.addView(grid,-1,-1)
             for(i in 1..2)kit.layer(ime,i,mediaMask,mediaOpacity)?.let { frame.addView(it,-1,-1) }
             rows.addView(frame,LayoutParams(-1,-1))

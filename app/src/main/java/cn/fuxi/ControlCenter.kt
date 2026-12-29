@@ -874,21 +874,32 @@ class ControlCenter : ComponentActivity() {
         val ctx=this
         val prefs=PackAccess.store(ctx)
         card("通用媒体"){
-            note("仅本机启用。网页仅显示审核过的离线 CSS 动画，不接收输入事件。重新打开键盘生效。")
+            note("仅本机启用。网页仅绘制审核过的离线外观，不接收输入事件。重新打开键盘生效。")
             for(i in ThemeMedia.SLOTS.indices){
                 val bit=1 shl i
                 if(media.available and bit==0)continue
-                val title=ThemeMedia.LABELS[i]
+                val panel=i==0 && media.panel()
+                val title=if(panel)"H5 外观接管 · 关闭即扩展原生" else ThemeMedia.LABELS[i]
                 if(media.approved and bit==0 || (i<3 && android.os.Build.VERSION.SDK_INT<26)){
                     note("$title · 仅保留导出，未审核或系统版本不支持")
                     continue
                 }
                 put(Switch(ctx).apply {
                     text=title
-                    isChecked=prefs.getInt("$id/media",0) and bit!=0
+                    isChecked=prefs.getInt("$id/media",0) and bit!=0 && (!panel || prefs.getBoolean("$id/panel",false))
+                    var confirmed=false
                     setOnCheckedChangeListener { _,on ->
+                        if(panel && on && !confirmed){
+                            isChecked=false
+                            PolarPanel.confirm(ctx,media){
+                                confirmed=true
+                                isChecked=true
+                                confirmed=false
+                            }
+                            return@setOnCheckedChangeListener
+                        }
                         val old=prefs.getInt("$id/media",0)
-                        prefs.edit().putInt("$id/media",if(on)old or bit else old and bit.inv()).apply()
+                        prefs.edit().apply { if(panel)putBoolean("$id/panel",on) }.putInt("$id/media",if(on)old or bit else old and bit.inv()).apply()
                     }
                 })
             }
