@@ -595,7 +595,7 @@ internal object ResourcePacks {
         return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect,m.has("wheel"),ThemeParts.parse(m)).also { require(it.parts.isNotEmpty() || themes.isNotEmpty() || it.wheel || it.appearance.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
-    @Synchronized fun export(c:Context,uri:Uri){
+    @Synchronized fun export(c:Context,uri:Uri,portable:Boolean=false){
         require(uri.scheme=="content")
         val stage=File(root(c),".export")
         require(stage.deleteRecursively() && stage.mkdir())
@@ -607,6 +607,7 @@ internal object ResourcePacks {
             }
             val pages=JSONObject()
             for((target,part) in targets){
+                if(portable)continue
                 val pack=chosen(part) ?: continue
                 val src=parse(File(pack.dir,"pack.json"))
                 pages.put(target,if(src.has("layout"))src.getJSONObject("layout") else src.getJSONObject("pages").getJSONObject(target))
@@ -616,6 +617,22 @@ internal object ResourcePacks {
             for((part,key) in components){
                 val pack=chosen(part) ?: continue
                 val src=parse(File(pack.dir,"pack.json")).getJSONObject(key)
+                if(portable){
+                    when(key){
+                        "keys" -> listOf("marks","icons","styles").forEach { src.remove(it) }
+                        "background" -> {
+                            if(src.optString("type")!="image")continue
+                            val image=File(pack.dir,src.getString("src"))
+                            val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                            BitmapFactory.decodeFile(image.path,bounds)
+                            require(image.length()<=160*1024 && bounds.outWidth in 1..1600 && bounds.outHeight in 1..1600){
+                                "通用背景限 160 KiB、1600×1600 以内，请先缩小或取消背景"
+                            }
+                            src.remove("feedback")
+                        }
+                        else -> continue
+                    }
+                }
                 fun transfer(obj:JSONObject,field:String){
                     if(!obj.has(field))return
                     val name=obj.str(field)
@@ -644,7 +661,7 @@ internal object ResourcePacks {
             }
             val fx=chosen("效果")
             if(fx!=null)m.put("effect",fx.effect)
-            val sources=listOfNotNull(fx,chosen("背景")?.takeIf { it.wall?.studio!=null },
+            val sources=if(portable)listOfNotNull(fx) else listOfNotNull(fx,chosen("背景")?.takeIf { it.wall?.studio!=null },
                 chosen("H5键面")?.takeIf { it.keyHtml?.studio!=null },base).distinctBy { it.title }.filter { it.controls.isNotEmpty() }
             require(sources.size<=1) { "多个主题的配置项不能合并，请先移除冲突组件" }
             sources.singleOrNull()?.let { src ->
@@ -663,8 +680,10 @@ internal object ResourcePacks {
                 m.put("themes",JSONArray(options.map { it.json() }))
                 m.put("defaultTheme",options.first().name)
             }
-            ThemeParts.save(c,m)
-            saveLayout(c,m)
+            if(!portable){
+                ThemeParts.save(c,m)
+                saveLayout(c,m)
+            }
             require(m.length()>3) { "请先启用资源包组件" }
             File(stage,"pack.json").writeText(m.toString())
             val entries=requireNotNull(stage.listFiles())

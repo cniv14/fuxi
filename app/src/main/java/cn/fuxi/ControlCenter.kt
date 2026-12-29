@@ -557,6 +557,7 @@ class ControlCenter : ComponentActivity() {
         else -> "正在导出…"
     },kind!="import" && kind!="pack_in") {
         when(kind) {
+            "polar_out" -> ResourcePacks.export(this,uri,portable=true)
             "pack_out" -> ResourcePacks.export(this,uri)
             "pack_in" -> {
                 try {
@@ -1190,6 +1191,8 @@ class ControlCenter : ComponentActivity() {
             }
             button("另存主题 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
             note("包含主题配色、组件和轮盘配置，不包含授权与输入数据。")
+            button("导出通用主题 · 北极狐"){pick("polar_out","Fuxi-Polar.zip")}
+            note("仅导出日夜配色、基础键帽、主题效果与参数、静态背景（160 KiB 和 1600 像素以内）。布局、脚本、按键图案和授权留在本机。")
         }
         if(folder!=null)card("主题目录"){
             val dir=ResourcePacks.directory(this@ControlCenter,folder.name)
