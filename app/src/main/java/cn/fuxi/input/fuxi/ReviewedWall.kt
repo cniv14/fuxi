@@ -35,8 +35,9 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
                            private val panel:KeyPage?=null,private val onAtlas:((Boolean)->Unit)?=null) {
     private val grant=if(onAtlas==null)"run" else "keys"
     private var finished=false
-    private val changes=android.content.SharedPreferences.OnSharedPreferenceChangeListener { _,_ ->
-        if(!access.allows(host.context,grant))close() else applyTint()
+    private val changes=android.content.SharedPreferences.OnSharedPreferenceChangeListener { _,changed ->
+        if(!access.allows(host.context,grant))close()
+        else if(access.affectsOverlay(changed))applyTint()
     }
     private fun applyTint(){
         if(onAtlas!=null)return

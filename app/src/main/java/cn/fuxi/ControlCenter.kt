@@ -563,10 +563,10 @@ class ControlCenter : ComponentActivity() {
                 try {
                     val result=ResourcePacks.install(this,uri)
                     val installed=ResourcePacks.installed(this).first { it.name==result.substringBefore(" · ") }
-                    InterfaceState.select(this,ResourcePacks.read(installed))
+                    val theme=ResourcePacks.read(installed)
+                    InterfaceState.select(this,theme)
                     withContext(Dispatchers.Main){
                         go(1)
-                        val theme=ResourcePacks.read(installed)
                         if(theme.media!=null || theme.wall?.document!=null || theme.wall?.studio!=null || theme.keyHtml!=null)
                             AlertDialog.Builder(this@ControlCenter).setTitle("已导入 · "+theme.title)
                                 .setMessage("主题可能包含本地网页、声音或脚本。不要启用不可信内容。交互可能暴露操作时序，联网会向指定站点暴露 IP。导入不会授予这些权限，未支持的脚本不会执行。")
@@ -1739,10 +1739,16 @@ class ControlCenter : ComponentActivity() {
                     box.note("唯一地址 https://"+host+access.resourcePath+" · "+remote.mime+" · 上限 "+remote.limit+" 字节")
                     option("network","手动获取"+remote.title,"允许手动获取 https://$host${access.resourcePath} 并缓存${remote.title}？开启会关闭此背景的交互反馈。路径可能包含跟踪标识。撤销后删除。对方可看到 IP、请求时间和设备网络特征，可能关联身份。不会发送输入内容或交互事件。")
                     if(allowed("network"))box.button("立即获取"+remote.title){
+                        val grant=access.networkGrant(this@ControlCenter)
+                        if(grant==null){
+                            toast("联网授权已变化，请重新确认")
+                            refresh()
+                            return@button
+                        }
                         dialog.dismiss()
                         work("正在获取"+remote.title+"…"){
-                            val data=PackPalette.fetch(this@ControlCenter,access)
-                            withContext(Dispatchers.Main){ access.saveAsset(this@ControlCenter,data) }
+                            val data=PackPalette.fetch(this@ControlCenter,access,grant)
+                            withContext(Dispatchers.Main){ access.saveAsset(this@ControlCenter,grant,data) }
                         }
                     }
                 }

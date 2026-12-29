@@ -148,11 +148,25 @@ class Visual(unittest.TestCase):
                     png(extra=chunk(b"acTL",b"x")),png()+bytes(131072)):
             self.assertFalse(accepted(bad))
 
+    def test_refresh_bound_to_click(self):
+        access=(SOURCE/"PackAccess.kt").read_text()
+        broker=(SOURCE/"PackPalette.kt").read_text()
+        control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
+        click=control.split('box.button("立即获取"+remote.title)',1)[1].split("private fun generateKeyAtlas",1)[0]
+        self.assertLess(click.index("access.networkGrant("), click.index("work("))
+        self.assertIn("access.saveAsset(this@ControlCenter,grant,data)",click)
+        self.assertIn('putString(key("networkGrant"),java.util.UUID.randomUUID()',access)
+        self.assertIn('remove(key("networkGrant"))',access)
+        self.assertIn('check(networkGrant(c)==grant)',access)
+        self.assertIn("access.networkGrant(c)==grant",broker)
+        self.assertIn("remaining>0 && authorized()",broker)
+        self.assertIn("if(access.affectsOverlay(changed))applyTint()", (SOURCE/"ReviewedWall.kt").read_text())
+
     def test_permissions(self):
         network=(SOURCE/"PackPalette.kt").read_text()
         web=(SOURCE/"ReviewedWall.kt").read_text()
         control=(SOURCE.parents[1]/"ControlCenter.kt").read_text()
-        self.assertIn("PackPalette.fetch(this@ControlCenter,access)",control)
+        self.assertIn("PackPalette.fetch(this@ControlCenter,access,grant)",control)
         for expected in ["addresses.all(::publicAddress)","InetSocketAddress(addresses.first(),443)",
                          'endpointIdentificationAlgorithm="HTTPS"',"GET ${access.resourcePath}","Proxy.NO_PROXY","tls.startHandshake()",
                          "a==169 && b==254","a==172 && b in 16..31","a==192","a==100 && b in 64..127"]:

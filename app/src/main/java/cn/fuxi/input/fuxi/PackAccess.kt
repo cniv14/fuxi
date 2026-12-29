@@ -8,9 +8,18 @@ import java.security.MessageDigest
 internal class PackAccess private constructor(val prefix:String,val fingerprint:String,val domain:String?,val remote:RemoteVisual,val resourcePath:String) {
     private fun key(flag:String)="$prefix$fingerprint/$flag"
     fun allows(c:Context,flag:String)=store(c).getBoolean(key(flag),false)
+    // Bind each refresh to the grant at click time, even across revoke + re-enable.
+    fun networkGrant(c:Context):String? {
+        val p=store(c)
+        if(!allows(c,"run") || !allows(c,"network") || allows(c,"interaction"))return null
+        return p.getString(key("networkGrant"),"legacy")
+    }
+    fun affectsOverlay(changed:String?)=changed==null || changed==key("asset") ||
+        changed==key("color") || changed==key("network") || changed==key("interaction")
     fun set(c:Context,flag:String,on:Boolean){
         val edit=store(c).edit().putBoolean(key(flag),on)
-        if(on && flag=="network")edit.remove(key("interaction"))
+        if(on && flag=="network")edit.remove(key("interaction")).putString(key("networkGrant"),java.util.UUID.randomUUID().toString())
+        if((!on && (flag=="network" || flag=="run")) || (on && flag=="interaction"))edit.remove(key("networkGrant"))
         if(on && flag=="interaction")edit.remove(key("network")).remove(key("color")).remove(key("asset"))
         if(!on && flag=="run")edit.remove(key("interaction")).remove(key("network")).remove(key("color")).remove(key("asset"))
         if(!on && flag=="studio")edit.remove(key("wallPng"))
@@ -19,7 +28,7 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
         edit.apply()
     }
     fun overlay(c:Context):android.graphics.drawable.Drawable? {
-        if(!allows(c,"run") || !allows(c,"network"))return null
+        if(networkGrant(c)==null)return null
         val prefs=store(c)
         val data=prefs.getString(key("asset"),null)
         if(data!=null)return runCatching { remote.drawable(c,data) }.getOrNull()
@@ -27,8 +36,8 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
             return android.graphics.drawable.ColorDrawable((prefs.getInt(key("color"),0) and 0xffffff) or 0x48000000)
         return null
     }
-    fun saveAsset(c:Context,data:String){
-        check(allows(c,"run") && allows(c,"network"))
+    fun saveAsset(c:Context,grant:String,data:String){
+        check(networkGrant(c)==grant) { "联网授权已变化，请重新获取" }
         store(c).edit().remove(key("color")).putString(key("asset"),data).apply()
     }
     private fun image(encoded:String,panel:Boolean):android.graphics.Bitmap? {

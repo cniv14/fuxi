@@ -82,3 +82,5 @@ HTML、CSS 和 JS 在设置中生成一个 192×96 的 PNG，左右两个 96×96
 ## 验证
 
 运行 `python3 -B tools/fuxi/test_visual.py -v`、`node tools/fuxi/check_jade.js`、`node tools/fuxi/check_tide.js` 做本地格式、源码及模拟画布检查。它们没有执行 Android 网络栈或 WebView。设备验证还须覆盖首次拒绝、重装、撤销、升级、敏感字段、私网 DNS、TLS 证书失败、错误响应、渲染进程退出、屏幕旋转和两种模式下的原生触摸及无障碍操作。
+
+手动刷新只接受点击时的那次联网授权。下载过程中撤销联网、本地运行或改用交互时，未完成的请求不能再写入缓存。重新授权后请再次点击获取。已发出的请求无法撤回。

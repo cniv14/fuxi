@@ -26,10 +26,10 @@ internal object PackPalette {
     }
 
     @android.annotation.TargetApi(29)
-    fun fetch(c:Context,access:PackAccess):String {
+    fun fetch(c:Context,access:PackAccess,grant:String):String {
         val asset=access.remote
         val host=domain(requireNotNull(access.domain))
-        fun authorized()=access.allows(c,"network") && access.allows(c,"run")
+        fun authorized()=access.networkGrant(c)==grant
         check(authorized())
         val addresses=InetAddress.getAllByName(host).filterIsInstance<Inet4Address>()
         require(addresses.isNotEmpty() && addresses.all(::publicAddress)) { "仅允许公网 IPv4 地址" }
@@ -50,7 +50,12 @@ internal object PackPalette {
                 val deadline=android.os.SystemClock.elapsedRealtime()+5000L
                 val header=StringBuilder()
                 while(!header.endsWith("\r\n\r\n")){
-                    require(header.length<8192 && android.os.SystemClock.elapsedRealtime()<deadline)
+                    val remaining=deadline-android.os.SystemClock.elapsedRealtime()
+                    require(header.length<8192 && remaining>0)
+                    if(input.available()==0){
+                        check(authorized())
+                        tls.soTimeout=remaining.toInt()
+                    }
                     val ch=input.read()
                     require(ch in 32..126 || ch==10 || ch==13)
                     header.append(ch.toChar())
@@ -78,6 +83,7 @@ internal object PackPalette {
                     require(n>0) { "资源响应不完整" }
                     pos+=n
                 }
+                check(authorized())
                 return asset.validate(body)
             }
         }
