@@ -106,6 +106,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var media:ThemeMedia?=null
     private var mediaMask=0
     private var mediaOpacity=0
+    private var panelTools=emptyList<String>()
     fun stamp(canvas:android.graphics.Canvas,w:Int,h:Int){
         if(mediaMask and 8==0 || !personal)return
         val edge=minOf(w,h)*.19f
@@ -389,12 +390,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         fun selected(part:String)=ResourcePacks.active(ime,part)
         portableTap.close()
         mediaMask=0
+        panelTools=emptyList()
         val owner=if(personal)selected("owner") else null
         media=owner?.media
         if(owner!=null)owner.media?.let { pack ->
             val prefs=PackAccess.store(ime)
             mediaMask=prefs.getInt(owner.title+"/media",0) and pack.approved
             if(pack.panel() && (!prefs.getBoolean(owner.title+"/panel",false) || prefs.getString(owner.title+"/panelHash","")!=PolarPanel.fingerprint(pack.bytes(0))))mediaMask=mediaMask and 1.inv()
+            if(pack.panel() && mediaMask and 1!=0 && android.os.Build.VERSION.SDK_INT>=26)panelTools=PolarPanel.toolbar(pack)
             mediaOpacity=prefs.getInt(owner.title+"/opacity",pack.opacity)
             portableTap.open(ime,pack,mediaMask,prefs.getInt(owner.title+"/volume",pack.volume))
         }
@@ -690,7 +693,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 val target=painter
                 frame.addView(PolarPanel(ime,kit,grid){ ready,_ ->
                     if(grid.parent===frame && target===painter){
+                        val wasReady=target.polar
                         target.polar=ready && personal
+                        if(wasReady!=target.polar && panelTools.isNotEmpty())grid.post {
+                            if(grid.isAttachedToWindow && target===painter && !composing)render()
+                        }
                         for(i in 0 until grid.childCount)grid.getChildAt(i).invalidate()
                     }
                 },-1,-1)
@@ -1949,7 +1956,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             },cancel={forgetNext();render()},prediction=true)
             return
         }
-        val items=layout.toolbar
+        val items=if(painter.polar && personal && panelTools.isNotEmpty())panelTools else layout.toolbar
         for(item in items) when(item) {
             "picker" -> icon(R.drawable.ic_baseline_language_24,"切换输入法") { action(item) }
             "reload" -> if(reloadJob?.isActive==true) tool(textButton("…",20f) {}.apply {

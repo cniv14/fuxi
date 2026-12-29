@@ -97,6 +97,10 @@
     "version": 1,
     "base": "panel2.html"
   },
+  "appearance": {
+    "candidate_top": 3,
+    "candidate_bottom": 3
+  },
   "pages": {
     "full": {
       "rows": [

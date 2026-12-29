@@ -22,3 +22,19 @@ PolarUI.style("wide","#aaddff",20);
 deck 修改底板，style 依次匹配 all、north（顶部 22%）、middle、south（下缘超过 85%）、edge、wide（大于中位宽度 1.35 倍）、night。后写覆盖先写，圆角整数 0–24。layout 消息新增 night。visibility 和 subscribe 保留，v2 以 deck 替换 tint。越界参数、额外表达式、改动运行库、外链或任意脚本拒绝运行。没有向第三方开放通用 JS 解释器或实时按键流。
 
 [布局定义](examples/irisdeck/pack.json) 采用伏羲 pages，full、minimal26、minimal9、numbers 四页，行数 1–7，每行 1–14 键，weight 0.5–3、inset 0–3，键 width 0.5–8、before 0–4。tap/up/down/hold 和 wheel（2–16 项）经 ResourcePacks.action 校验，再由真实手势操作。示例顶行上滑数字、逗号轮盘、宽空格。原生候选、工具栏与弹层不传给 JS。北极狐保存含 pages 的原包，使用 947 实际布局，管理中取回原包，不导入伏羲引擎动作。两端均不提供代码提交文本或读取编辑器的 API。
+
+### 本地单网格角色
+
+自备有权使用的 MOC3 v1 小模型与对应 PNG。运行 `python3 iris-model.py own.moc3 texture.png own.zip`，导入新 ZIP 并预览。脚本只检查头、尺寸及预算，不承诺模型兼容。新模板允许在 AUTHOR 区写一次 `PolarUI.model("模型Base64","PNGBase64");` 及其后一次 `PolarUI.motion(0.8,1200);`。不含 data URI 前缀。整页含资源最多 32768 字节，PNG 最长边 1024，建议小于 256。运行时验证索引、关键帧和顶点范围。模型用独立低透明度画布，在右上角播放一次，不监听触摸；失败时保留键盘。没有附带角色、SDK 或真实模型测试结果。离线测试 `node irisdeck-test.cjs` 用合成缓冲和模拟 WebGL 校验插值及错误处理。
+
+### 原生区域与命令边界
+
+在新版鸢尾 AUTHOR 区可以另写一行 `// toolbar=theme,Layouts,language,Emoji,Edit`。这行由伏羲直接解析，仅在接管首帧就绪、允许个性化且常规工具栏可见时应用。允许 1–6 项，取值 theme、Layouts、language、Emoji、Edit、width、punct，自动去重并保留输入法选择、设置、收起。每个入口由原生按钮展示和处理，网页不能代点。候选区通过 pack.json 的 appearance.candidate_top 和 candidate_bottom（0–16）控制留白，文字和点选始终由原生处理。947 不替换工具栏和候选控件。
+
+| 接口 | 伏羲 | 北极狐 947 |
+|---|---|---|
+| PolarUI.layout / visibility | 只发送矩形、大小、夜间状态和文档可见性 | 同左，几何来自 n01 |
+| 触摸、候选内容、光标、剪贴板、编辑器命令 | 不提供给接管网页 | 不提供给接管网页 |
+| pages、wheel 按键弹层、工具栏 | 原生映射 | 仅保存原包 |
+| 旧版独立动效事件 | 不映射 | 保留原权限，不转发给接管模板 |
+| 未知接口、未审核页面、其他宿主版本 | 不执行未知调用 | 不接管 |

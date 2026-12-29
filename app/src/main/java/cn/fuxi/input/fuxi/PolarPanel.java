@@ -17,6 +17,29 @@ public final class PolarPanel extends FrameLayout {
     private static final String COLOR="\"#[0-9a-fA-F]{6}\"";
     private static final java.util.regex.Pattern RULE=java.util.regex.Pattern.compile(
         "PolarUI\\.(?:action\\(\"deck\","+COLOR+"|style\\(\"(?:all|north|middle|south|edge|wide|night)\","+COLOR+",(?:[0-9]|1[0-9]|2[0-4]))\\);");
+    private static final String MODEL_SHELL="a8856cbd8c2aeb9cb78b35613e580edd507b8f3d649219521b655366eafa1049";
+    private static final java.util.regex.Pattern MODEL=java.util.regex.Pattern.compile(
+        "PolarUI\\.model\\(\"TU9DMw[A-Za-z0-9+/]++={0,2}\",\"iVBORw0KGgo[A-Za-z0-9+/]++={0,2}\"\\);");
+    private static final java.util.regex.Pattern MOTION=java.util.regex.Pattern.compile(
+        "PolarUI\\.motion\\(-?(?:1|0(?:\\.[0-9]{1,2})?),[1-9][0-9]{1,3}\\);");
+    private static final String TOOL="(?:theme|Layouts|width|punct|language|Emoji|Edit)";
+    private static final java.util.regex.Pattern BAR=java.util.regex.Pattern.compile(
+        "// toolbar=("+TOOL+"(?:,"+TOOL+"){0,5})");
+    // Parsed once at load, never a JS-to-host command. Always retain native safety exits.
+    public static List<String> toolbar(ThemeMedia m){
+        byte[] data=m.bytes(0);
+        if(!m.panel()||!trusted(data))return Collections.emptyList();
+        String page=new String(data,java.nio.charset.StandardCharsets.UTF_8);
+        for(String line:page.split("\n")){
+            java.util.regex.Matcher match=BAR.matcher(line);
+            if(!match.matches())continue;
+            Set<String> items=new LinkedHashSet<>();
+            items.add("picker");items.addAll(Arrays.asList(match.group(1).split(",")));
+            items.add("settings");items.add("hide");
+            return new ArrayList<>(items);
+        }
+        return Collections.emptyList();
+    }
     public static boolean trusted(byte[] html){
         if(html==null||html.length>32768)return false;
         if(SHA.equals(fingerprint(html)))return true;
@@ -26,10 +49,21 @@ public final class PolarPanel extends FrameLayout {
         int i=page.indexOf(MARK);
         if(i<0||!page.endsWith("\n</script>"))return false;
         int start=i+MARK.length(),end=page.length()-10;
-        if(end<=start||!SHELL.equals(fingerprint(page.substring(0,start).getBytes(utf))))return false;
+        if(end<=start)return false;
+        String digest=fingerprint(page.substring(0,start).getBytes(utf));
+        boolean modelShell=MODEL_SHELL.equals(digest);
+        if(!modelShell&&!SHELL.equals(digest))return false;
         String[] lines=page.substring(start,end).split("\n",-1);
         if(lines.length>24)return false;
-        for(String line:lines)if(!RULE.matcher(line).matches())return false;
+        boolean model=false,motion=false,bar=false;
+        for(String line:lines){
+            if(RULE.matcher(line).matches())continue;
+            if(!modelShell)return false;
+            if(!bar&&BAR.matcher(line).matches()){bar=true;continue;}
+            if(!model&&MODEL.matcher(line).matches()){model=true;continue;}
+            if(model&&!motion&&MOTION.matcher(line).matches()){motion=true;continue;}
+            return false;
+        }
         return true;
     }
     public static String fingerprint(byte[] html){
@@ -47,6 +81,8 @@ public final class PolarPanel extends FrameLayout {
     private WebView web;
     private boolean loaded;
     private int generation;
+    private String lastLayout;
+    private List<View> lastKeys=Collections.emptyList();
     private final Runnable timeout=this::close;
     private final OnLayoutChangeListener resize=(v,a,b,c,d,e,f,g,h)->render();
     public PolarPanel(Context c,ThemeMedia media,ViewGroup grid,Faces faces){
@@ -96,7 +132,7 @@ public final class PolarPanel extends FrameLayout {
     private void render(){
         if(!loaded||web==null||getWidth()==0||getHeight()==0)return;
         try{
-            int seq=++generation;
+
             List<View> keys=new ArrayList<>();
             StringJoiner boxes=new StringJoiner(",","[","]");
             if(grid==null){
@@ -110,10 +146,16 @@ public final class PolarPanel extends FrameLayout {
                     boxes.add("["+r.left+","+r.top+","+r.width()+","+r.height()+"]");
                 }
             }
-            removeCallbacks(timeout);postDelayed(timeout,3000);
+
             String size=grid==null?"8,3":grid.getWidth()+","+grid.getHeight();
             boolean night=(getResources().getConfiguration().uiMode&48)==32;
-            web.evaluateJavascript("PolarUI.layout("+size+","+boxes+","+night+")",result->{
+            String request="PolarUI.layout("+size+","+boxes+","+night+")";
+            // Changing a native background can trigger another layout with unchanged geometry.
+            if(request.equals(lastLayout)&&lastKeys.equals(keys))return;
+            lastLayout=request;lastKeys=keys;
+            int seq=++generation;
+            removeCallbacks(timeout);postDelayed(timeout,3000);
+            web.evaluateJavascript(request,result->{
                 if(seq!=generation||web==null)return;
                 if(!"true".equals(result)){close();return;}
                 web.postVisualStateCallback(seq,new WebView.VisualStateCallback(){
@@ -126,6 +168,7 @@ public final class PolarPanel extends FrameLayout {
         }catch(RuntimeException e){close();}
     }
     private void close(){
+        lastLayout=null;lastKeys=Collections.emptyList();
         generation++;loaded=false;removeCallbacks(timeout);
         WebView w=web;web=null;
         if(w!=null){faces.show(false,Collections.emptyList());removeView(w);w.destroy();}
