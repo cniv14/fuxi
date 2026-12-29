@@ -39,7 +39,7 @@ internal object FoxyTheme {
         val icons=JSONObject()
         for(e in files.sortedBy { !it.name.endsWith("default.json") }.take(12)){
             if(e.size>left)continue
-            val raw=read(e).decodeToString().removePrefix("﻿")
+            val raw=read(e).decodeToString().removePrefix("\uFEFF")
             if(!raw.contains("foxy."))continue
             val data=ResourcePacks.parseText(raw,true)
             if(data.optString("type")=="foxy.keyboard-layout" && layout==null)layout=data

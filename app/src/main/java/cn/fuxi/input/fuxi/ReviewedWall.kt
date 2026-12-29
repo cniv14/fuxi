@@ -51,6 +51,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
 
     @Suppress("DEPRECATION")
     fun open(document:String){
+        if(android.os.Build.VERSION.SDK_INT<30){close();return}
         if(!access.allows(host.context,grant))return
         PackAccess.store(host.context).registerOnSharedPreferenceChangeListener(changes)
         try {
