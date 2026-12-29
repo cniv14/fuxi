@@ -686,8 +686,10 @@ internal object ResourcePacks {
             }
             val fx=chosen("效果")
             if(fx!=null)m.put("effect",fx.effect)
-            val sources=if(portable)listOfNotNull(fx,base).distinctBy { it.title }.filter { it.controls.isNotEmpty() } else listOfNotNull(fx,chosen("背景")?.takeIf { it.wall?.studio!=null },
-                chosen("H5键面")?.takeIf { it.keyHtml?.studio!=null },base).distinctBy { it.title }.filter { it.controls.isNotEmpty() }
+            val candidates=if(portable)listOfNotNull(fx,base) else listOfNotNull(
+                fx,chosen("背景")?.takeIf { it.wall?.studio!=null },
+                chosen("H5键面")?.takeIf { it.keyHtml?.studio!=null },base)
+            val sources=candidates.distinctBy { it.title }.filter { it.controls.isNotEmpty() }
             require(sources.size<=1) { "多个主题的配置项不能合并，请先移除冲突组件" }
             sources.singleOrNull()?.let { src ->
                 val rows=parse(File(src.dir,"pack.json")).getJSONArray("controls")

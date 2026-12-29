@@ -77,11 +77,13 @@ public final class ThemeMedia {
         available=have;approved=ok;stamp=icon;
     }
     public byte[] bytes(int i){return files.get(spec.optString(SLOTS[i]));}
+    private final Paint iconPaint=new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final RectF bounds=new RectF();
     public void mark(Canvas c,float right,float top,float size,int alpha){
         if(stamp==null||size<=0)return;
-        Paint p=new Paint(Paint.FILTER_BITMAP_FLAG);
-        p.setAlpha(alpha*255/100);
-        c.drawBitmap(stamp,null,new RectF(right-size,top,right,top+size),p);
+        iconPaint.setAlpha(alpha*255/100);
+        bounds.set(right-size,top,right,top+size);
+        c.drawBitmap(stamp,null,bounds,iconPaint);
     }
 
     /** Only reviewed CSS-only documents. Mounted solely as touch-transparent visual children. */

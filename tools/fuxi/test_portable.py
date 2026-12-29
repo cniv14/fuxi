@@ -1,4 +1,5 @@
 """Portable subset returned from a Beijihu editor, without Android or disk archives."""
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -17,6 +18,24 @@ class Portable(unittest.TestCase):
         m["feedback"] = True
         with self.assertRaises(ValueError):
             pack.validate({"pack.json":json.dumps(m).encode()})
+
+    def test_mist(self):
+        files=pack.read_files(pack.DOC/"examples/mist")
+        spec=pack.validate(files)["media"]
+        java=(pack.SOURCE/"ThemeMedia.java").read_text()
+        for name in ("base","surface","overlay"):
+            self.assertIn(hashlib.sha256(files[spec[name]]).hexdigest(),java)
+        self.assertIn("setJavaScriptEnabled(false)",java)
+        self.assertNotIn("addJavascriptInterface",java)
+        for key in ("tap","stamp"):
+            with self.assertRaises(ValueError):
+                pack.validate(dict(files,**{spec[key]:b"bad"}))
+        # Unreviewed HTML may travel, but the Android role digest gate denies rendering.
+        files[spec["surface"]]=b"<script>throw Error()</script>"
+        self.assertEqual(pack.validate(files)["media"],spec)
+        self.assertNotIn(hashlib.sha256(files[spec["surface"]]).hexdigest(),java)
+        self.assertIn("mask&approved",java)
+        self.assertIn("media.files.getValue(original)",(pack.SOURCE/"ResourcePacks.kt").read_text())
 
     def test_export_paths(self):
         root = Path(__file__).resolve().parents[2]/"app/src/main/java/cn/fuxi"
