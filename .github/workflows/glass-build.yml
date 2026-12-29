@@ -7,6 +7,9 @@ permissions:
   contents: read
 jobs:
   android:
+    strategy:
+      matrix:
+        edition: [Full, Lite]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -20,7 +23,9 @@ jobs:
           bash tools/fuxi/prepare-rime.sh
       - name: Build unsigned ARM64 APK and check package
         run: |
-          ./gradlew --no-daemon :app:assembleRelease
+          args=()
+          if [[ "${{ matrix.edition }}" == Lite ]]; then args+=(-Plite); fi
+          ./gradlew --no-daemon "${args[@]}" :app:assembleRelease
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep "^package: name='cn.fuxi'" "$RUNNER_TEMP/badging.txt"
@@ -28,7 +33,7 @@ jobs:
           sha256sum "$apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: glass-arm64-unsigned
+          name: glass-${{ matrix.edition }}-arm64-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 7
