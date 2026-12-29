@@ -83,13 +83,27 @@ public final class PolarPanel extends FrameLayout {
     private int generation;
     private String lastLayout;
     private List<View> lastKeys=Collections.emptyList();
-    private final Runnable timeout=this::close;
+    private String phase="初始化 WebView";
+    private java.util.function.Consumer<String> error;
+    private final Runnable timeout=()->fail(phase+"超时");
+    private void fail(String why){
+        close();
+        if(error!=null)error.accept(why);
+    }
+    private static final String LOCAL="https://polar.invalid/preview/";
+    private static final String CHECK="(function(){var m=document.querySelector('main');"
+        +"if(!m||!window.PolarUI)return 'missing';"
+        +"if(!CSS.supports('inset','0')){var s=document.createElement('style');"
+        +"s.textContent='main{top:0;bottom:0;left:0;right:0}i:before{top:4%;bottom:4%;left:5%;right:5%}';"
+        +"if(!document.getElementById('polar-css')){s.id='polar-css';document.head.appendChild(s)}}"
+        +"if(!m.offsetWidth||!m.offsetHeight)return 'size';return ";
+    private static final String END="===true&&!!m.querySelector('i')&&m.querySelector('i').getBoundingClientRect().width>0})()";
     private final OnLayoutChangeListener resize=(v,a,b,c,d,e,f,g,h)->render();
     public PolarPanel(Context c,ThemeMedia media,ViewGroup grid,Faces faces){
         super(c);
         byte[] html=media.bytes(0);
         if(!media.panel()||!trusted(html))throw new IllegalArgumentException();
-        source=android.util.Base64.encodeToString(html,android.util.Base64.NO_WRAP);
+        source=new String(html,java.nio.charset.StandardCharsets.UTF_8);
         this.grid=grid;this.faces=faces;
         setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -102,22 +116,26 @@ public final class PolarPanel extends FrameLayout {
         if(grid!=null)grid.addOnLayoutChangeListener(resize);
         try{
             WebView w=new WebView(getContext());web=w;
-            w.setAlpha(0);w.setFocusable(false);w.setLongClickable(false);
+            w.addOnLayoutChangeListener(resize);w.setFocusable(false);w.setLongClickable(false);
             WebSettings s=w.getSettings();
             s.setBlockNetworkLoads(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);
             s.setDomStorageEnabled(false);s.setJavaScriptEnabled(true);
             w.setWebViewClient(new WebViewClient(){
                 @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                    if(r.isForMainFrame()&&"GET".equals(r.getMethod())&&LOCAL.equals(r.getUrl().toString()))
+                        return new WebResourceResponse("text/html","utf-8",new ByteArrayInputStream(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                     return new WebResourceResponse("text/plain","utf-8",new ByteArrayInputStream(new byte[0]));
                 }
-                @Override public void onPageFinished(WebView v,String url){if(v==web){loaded=true;render();}}
-                @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web)close();return true;}
+                @Override public void onPageFinished(WebView v,String url){if(v==web&&!loaded){
+                    loaded=true;phase="等待预览尺寸";render();
+                }}
+                @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web)fail("渲染进程已退出");return true;}
             });
             addView(w,-1,-1);
-            postDelayed(timeout,4000);
-            w.loadData(source,"text/html","base64");
-        }catch(RuntimeException|LinkageError e){close();}
+            phase="加载本地页面";postDelayed(timeout,12000);
+            w.loadDataWithBaseURL(LOCAL,source,"text/html","UTF-8",null);
+        }catch(RuntimeException|LinkageError e){post(()->fail("WebView 无法启动"));}
     }
     private void collect(ViewGroup group,int depth,List<View> keys){
         if(depth>5)return;
@@ -130,7 +148,7 @@ public final class PolarPanel extends FrameLayout {
     }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){render();}
     private void render(){
-        if(!loaded||web==null||getWidth()==0||getHeight()==0)return;
+        if(!loaded||web==null||web.getWidth()==0||web.getHeight()==0||getWidth()==0||getHeight()==0)return;
         try{
 
             List<View> keys=new ArrayList<>();
@@ -139,6 +157,7 @@ public final class PolarPanel extends FrameLayout {
                 for(int i=0;i<24;i++)boxes.add("["+i%8+","+i/8+",1,1]");
             }else{
                 collect(grid,0,keys);
+                if(keys.isEmpty()||grid.getWidth()==0||grid.getHeight()==0)return;
                 Rect r=new Rect();
                 for(View key:keys){
                     r.set(0,0,key.getWidth(),key.getHeight());
@@ -154,24 +173,27 @@ public final class PolarPanel extends FrameLayout {
             if(request.equals(lastLayout)&&lastKeys.equals(keys))return;
             lastLayout=request;lastKeys=keys;
             int seq=++generation;
-            removeCallbacks(timeout);postDelayed(timeout,3000);
-            web.evaluateJavascript(request,result->{
+            phase="校验键位布局";removeCallbacks(timeout);postDelayed(timeout,8000);
+            web.evaluateJavascript(CHECK+request+END,result->{
                 if(seq!=generation||web==null)return;
-                if(!"true".equals(result)){close();return;}
+                if(!"true".equals(result)){
+                    fail("\"missing\"".equals(result)?"页面脚本未就绪":"\"size\"".equals(result)?"预览尺寸无效":"键位布局失败");return;
+                }
+                phase="提交首帧";
                 web.postVisualStateCallback(seq,new WebView.VisualStateCallback(){
                     @Override public void onComplete(long id){
                         if(id!=generation||web==null)return;
-                        removeCallbacks(timeout);web.setAlpha(1);faces.show(true,keys);
+                        removeCallbacks(timeout);faces.show(true,keys);
                     }
                 });
             });
-        }catch(RuntimeException e){close();}
+        }catch(RuntimeException e){fail(phase+"失败");}
     }
     private void close(){
         lastLayout=null;lastKeys=Collections.emptyList();
         generation++;loaded=false;removeCallbacks(timeout);
         WebView w=web;web=null;
-        if(w!=null){faces.show(false,Collections.emptyList());removeView(w);w.destroy();}
+        if(w!=null){w.removeOnLayoutChangeListener(resize);faces.show(false,Collections.emptyList());removeView(w);w.destroy();}
     }
     @Override public void onVisibilityAggregated(boolean visible){
         super.onVisibilityAggregated(visible);
@@ -186,14 +208,38 @@ public final class PolarPanel extends FrameLayout {
     }
     public static void confirm(Context c,ThemeMedia m,ViewGroup sample,Runnable enable){
         android.app.AlertDialog d=new android.app.AlertDialog.Builder(c).setTitle("H5 外观接管 · 离线预览")
-            .setMessage("虚拟键位 · 离线运行已校验的视觉脚本。保留原生键字与候选。关闭开关可恢复。\n页面 SHA-256 · "+fingerprint(m.bytes(0)).substring(0,16))
-            .setNegativeButton("取消",null).setPositiveButton("确认接管",(dialog,i)->enable.run()).create();
+            .setNegativeButton("取消",null).setNeutralButton("重试",null)
+            .setPositiveButton("确认接管",(dialog,i)->enable.run()).create();
+        LinearLayout body=new LinearLayout(c);body.setOrientation(LinearLayout.VERTICAL);
+        int dp=Math.round(c.getResources().getDisplayMetrics().density);
+        body.setPadding(16*dp,8*dp,16*dp,0);
         FrameLayout stage=new FrameLayout(c);
-        int height=(int)(180*c.getResources().getDisplayMetrics().density);
-        stage.addView(new PolarPanel(c,m,sample,(ready,keys)->{
-            if(d.isShowing())d.getButton(-1).setEnabled(ready);
-        }),-1,height);
-        if(sample!=null)stage.addView(sample,-1,height);
-        d.setView(stage);d.show();d.getButton(-1).setEnabled(false);
+        body.addView(stage,-1,Math.min(180*dp,c.getResources().getDisplayMetrics().heightPixels/3));
+        TextView status=new TextView(c);
+        status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        body.addView(status);
+        TextView note=new TextView(c);
+        note.setText("虚拟键位 · 保留原生输入与候选\nSHA-256 · "+fingerprint(m.bytes(0)).substring(0,16));
+        body.addView(note);
+        d.setView(body);d.show();
+        Button ok=d.getButton(-1),retry=d.getButton(-3);
+        Runnable start=()->{
+            stage.removeAllViews();
+            ok.setEnabled(false);retry.setEnabled(false);
+            status.setText("正在加载离线预览…");
+            PolarPanel panel=new PolarPanel(c,m,sample,(ready,keys)->{
+                if(!d.isShowing())return;
+                ok.setEnabled(ready);
+                if(ready)status.setText("预览已就绪 · 确认后请保存配置");
+            });
+            panel.error=why->{
+                ok.setEnabled(false);retry.setEnabled(true);
+                status.setText(why+" · 未启用接管，请重试或更新系统 WebView");
+            };
+            if(sample!=null)stage.addView(sample,-1,-1);
+            stage.addView(panel,0,new FrameLayout.LayoutParams(-1,-1));
+        };
+        retry.setOnClickListener(v->start.run());
+        start.run();
     }
 }
