@@ -62,3 +62,5 @@ image、video、solid 背景也可添加 `"feedback":{"js":"touch.js","accent":"
 ResourcePacks 负责清单和能力白名单，KeyPage/KeyPainter 负责排版和键帽，LiquidScene 管理媒体与生命周期，PackCanvas 只消费原生视觉事件。增加效果时同步更新匹配规则、绘制分支、样例和负例，不增加任意代码回调。运行 `python3 -B tools/fuxi/check_packs.py -v`（需要 jsonschema）检查清单、内存 ZIP、源码规则及入口。此检查不运行 Android 代码。
 
 设备回归建议：组合三个包并重启输入法，逐项切换和删除；验证原布局编辑、极简模式与密码框；导入损坏 ZIP、重复版本和含 fetch 的脚本，检查原选项保持；切换日夜模式和横竖屏，反复隐藏带视频的键盘并检查解码器释放。
+
+[通用主题 · 与北极狐互通](PORTABLE.md)

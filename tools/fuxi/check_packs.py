@@ -133,7 +133,7 @@ class PackContracts(unittest.TestCase):
         install=KOTLIN.split("fun install(")[1].split("fun parse(")[0]
         self.assertLess(install.index("crc==e.crc"), install.index("read(stage,true)"))
         self.assertLess(install.index("read(stage,true)"), install.index("stage.renameTo(dest)"))
-        for fragment in ("!target.exists()", "size<=limit", "used==dir.list()", "isFinite()", "depth<=8"):
+        for fragment in ("!target.exists()", "size<=limit", "used==dir.list()", "isFinite()", "depth<=(if(foxy)24 else 8)"):
             self.assertIn(fragment, KOTLIN)
         surface = (SRC / "PackCanvas.kt").read_text()
         for forbidden in ("WebView", "evaluateJavascript", "addJavascriptInterface", "java.net", "ClipboardManager", "InputConnection"):
