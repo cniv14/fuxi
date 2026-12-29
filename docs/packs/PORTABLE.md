@@ -56,3 +56,5 @@ tap 使用标准 44 字节头的单声道小端 16 位 PCM WAV，8000–48000 Hz
 列表中「已保留原包」表示北极狐在私有目录另存了未修改的原始 ZIP。「编辑 → 取回伏羲原包」可原样取回，包含原始第三方内容，不包含北极狐本地编辑。用「导出通用主题 ZIP」获得编辑后的通用副本，不能合并回原始专用字段。删除本机主题会同时删除这份原包副本。未经审核的原包仍需当作不可信文件。
 
 在北极狐仓库执行 python3 -B tools/test_media.py ../fuxi 检查两份样例、页面摘要、权限边界、损坏资源及双向 ZIP 模型。伏羲侧可执行 python3 -B tools/fuxi/pack.py validate docs/packs/examples/mist 和 python3 -B tools/fuxi/test_portable.py。测试不启动 WebView、宿主或声音设备。
+
+[三境 · 星宫、朱砂琉璃、翡翠极光 ZIP 下载](collection/README.md)

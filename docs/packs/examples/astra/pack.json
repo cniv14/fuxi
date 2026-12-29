@@ -1,0 +1,122 @@
+{
+  "api": 2,
+  "id": "astra",
+  "version": 1,
+  "effect": "wave",
+  "controls": [
+    {
+      "type": "switch",
+      "id": "enabled",
+      "label": "触键效果",
+      "default": 0,
+      "help": "隐私输入自动关闭"
+    },
+    {
+      "type": "enum",
+      "id": "motion",
+      "label": "动画",
+      "choices": [
+        "光波",
+        "飞字"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "slider",
+      "id": "duration",
+      "label": "时长（毫秒）",
+      "min": 100,
+      "max": 900,
+      "step": 25,
+      "default": 375,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "color",
+      "id": "tint",
+      "label": "颜色",
+      "choices": [
+        "#FFD890",
+        "#DCC2FF",
+        "#FFF6E2"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    }
+  ],
+  "defaultTheme": "星宫",
+  "themes": [
+    {
+      "name": "星宫",
+      "day": [
+        "#111331",
+        "#302958",
+        "#FFF6E2",
+        "#C9C1F4",
+        "#FFD890",
+        "#544281",
+        "#DCC2FF",
+        "#867BC0",
+        "#644B8A"
+      ],
+      "night": [
+        "#070D23",
+        "#1C2146",
+        "#FFF8E7",
+        "#BAB8E5",
+        "#EDBF75",
+        "#463169",
+        "#C9ACFF",
+        "#5C518E",
+        "#374478"
+      ]
+    },
+    {
+      "name": "月蚀",
+      "day": [
+        "#070D23",
+        "#1C2146",
+        "#FFF8E7",
+        "#BAB8E5",
+        "#EDBF75",
+        "#463169",
+        "#C9ACFF",
+        "#5C518E",
+        "#374478"
+      ],
+      "night": [
+        "#070D23",
+        "#1C2146",
+        "#FFF8E7",
+        "#BAB8E5",
+        "#EDBF75",
+        "#463169",
+        "#C9ACFF",
+        "#5C518E",
+        "#374478"
+      ]
+    }
+  ],
+  "keys": {
+    "face": "#302958",
+    "ink": "#FFF6E2",
+    "pressed": "#FFD890",
+    "pressedInk": "#111331",
+    "radius": 14
+  },
+  "media": {
+    "version": 1,
+    "opacity": 70,
+    "volume": 22,
+    "stamp": "seal.png",
+    "tap": "click.wav",
+    "base": "base.html",
+    "surface": "surface.html",
+    "overlay": "overlay.html"
+  },
+  "background": {
+    "type": "image",
+    "src": "sky.jpg"
+  }
+}

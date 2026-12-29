@@ -23,6 +23,11 @@ public final class ThemeMedia {
         "7d616c33877520cd117969f33479c866e52bc876b7f26b915401e737a671b5ab",
         "9404491e848aafd1cf02c45e564c4711bd8f501b617a38890a709a20124a765a"
     };
+    private static final String[][] GALLERY={
+        {"12f55ca52aea450510bee691022ceec47a875534a852bbad8504ceed2643e476","126fcc32961b68f32f9c6039a643b67793fa083a121672fb3074950bda1d4c4a","9d048ffe8337508a449985f722c971f8dc5fd65e769756ca5d94d31e6c1bda32"},
+        {"8337219401135bb3aee8457ac2e325632b21f2d735e9c20ce17a1db73a966e3f","3de414e0d350856d84427ef0e827ff00f1e3d5df60153b235eb2ae96c13d5097","9efda7d591a64ca829ac0ec77f2852e6bc091f099e011dce7e4761c36e11c3bd"},
+        {"bd42f3642e5a9e25fcd89ad716688646e46adcc4740ee6c3ea9f75f425201fd4","e3b1ccf0dbbdfb3bd3535f950c252488b4fd4d52f311ae12733bcfaeea199a6b","1162db7d1486c6985840ca553e5a3815aebb9cf0c4a9373f09ebaac1a8bb73ec"},
+    };
     public final Map<String,byte[]> files=new LinkedHashMap<>();
     public final JSONObject spec;
     public final int available,approved;
@@ -56,7 +61,9 @@ public final class ThemeMedia {
                 byte[] hash=MessageDigest.getInstance("SHA-256").digest(b);
                 StringBuilder hex=new StringBuilder();
                 for(byte x:hash)hex.append(Integer.toHexString(256+(x&255)).substring(1));
-                if(!REVIEW[i].equals(hex.toString()))continue;
+                boolean reviewed=REVIEW[i].equals(hex.toString());
+                for(String[] theme:GALLERY)reviewed|=theme[i].equals(hex.toString());
+                if(!reviewed)continue;
             }else if(i==3){
                 BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
                 BitmapFactory.decodeByteArray(b,0,b.length,bounds);

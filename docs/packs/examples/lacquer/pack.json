@@ -1,0 +1,122 @@
+{
+  "api": 2,
+  "id": "lacquer",
+  "version": 1,
+  "effect": "wave",
+  "controls": [
+    {
+      "type": "switch",
+      "id": "enabled",
+      "label": "触键效果",
+      "default": 0,
+      "help": "隐私输入自动关闭"
+    },
+    {
+      "type": "enum",
+      "id": "motion",
+      "label": "动画",
+      "choices": [
+        "光波",
+        "飞字"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "slider",
+      "id": "duration",
+      "label": "时长（毫秒）",
+      "min": 100,
+      "max": 900,
+      "step": 25,
+      "default": 450,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "color",
+      "id": "tint",
+      "label": "颜色",
+      "choices": [
+        "#FFDA84",
+        "#FFB399",
+        "#FFF5D6"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    }
+  ],
+  "defaultTheme": "朱砂琉璃",
+  "themes": [
+    {
+      "name": "朱砂琉璃",
+      "day": [
+        "#440F1B",
+        "#842536",
+        "#FFF5D6",
+        "#FFD5B6",
+        "#FFDA84",
+        "#A84336",
+        "#FFB399",
+        "#B97050",
+        "#903438"
+      ],
+      "night": [
+        "#280B18",
+        "#59172A",
+        "#FFF6DF",
+        "#E7C1AD",
+        "#F9C066",
+        "#932F31",
+        "#DFA686",
+        "#A3684C",
+        "#7D2837"
+      ]
+    },
+    {
+      "name": "绛雪",
+      "day": [
+        "#280B18",
+        "#59172A",
+        "#FFF6DF",
+        "#E7C1AD",
+        "#F9C066",
+        "#932F31",
+        "#DFA686",
+        "#A3684C",
+        "#7D2837"
+      ],
+      "night": [
+        "#280B18",
+        "#59172A",
+        "#FFF6DF",
+        "#E7C1AD",
+        "#F9C066",
+        "#932F31",
+        "#DFA686",
+        "#A3684C",
+        "#7D2837"
+      ]
+    }
+  ],
+  "keys": {
+    "face": "#842536",
+    "ink": "#FFF5D6",
+    "pressed": "#FFDA84",
+    "pressedInk": "#440F1B",
+    "radius": 8
+  },
+  "media": {
+    "version": 1,
+    "opacity": 63,
+    "volume": 22,
+    "stamp": "seal.png",
+    "tap": "click.wav",
+    "base": "base.html",
+    "surface": "surface.html",
+    "overlay": "overlay.html"
+  },
+  "background": {
+    "type": "image",
+    "src": "sky.jpg"
+  }
+}
