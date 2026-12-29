@@ -87,9 +87,7 @@ private fun backgrounds() {
 
 fun main(args: Array<String>) = runBlocking {
     backgrounds()
-    check(CloudProtocol.hasSchemeHeader(byteArrayOf(80,75,3,4)))
-    for(invalid in listOf(byteArrayOf(),byteArrayOf(80,75),byteArrayOf(80,75,0,0),"<html>".toByteArray()))
-        check(!CloudProtocol.hasSchemeHeader(invalid))
+    check(runCatching { SchemeZip.validate(byteArrayOf(80,75,3,4)) }.isFailure)
     check(CloudProtocol.syncUser(" ｕｓｅｒ\u200b ")=="user")
     check(CloudProtocol.syncRoot("１９２。０。２。４１：８７８８/v1/account/")=="https://192.0.2.41:8788")
     check(CloudProtocol.syncRoot("sync.example.org/v1")=="https://sync.example.org")
