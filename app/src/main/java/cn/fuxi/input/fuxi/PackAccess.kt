@@ -10,6 +10,8 @@ internal class PackAccess private constructor(val prefix:String,val fingerprint:
     fun allows(c:Context,flag:String)=store(c).getBoolean(key(flag),false)
     fun set(c:Context,flag:String,on:Boolean){
         val edit=store(c).edit().putBoolean(key(flag),on)
+        if(on && flag=="network")edit.remove(key("interaction"))
+        if(on && flag=="interaction")edit.remove(key("network")).remove(key("color")).remove(key("asset"))
         if(!on && flag=="run")edit.remove(key("interaction")).remove(key("network")).remove(key("color")).remove(key("asset"))
         if(!on && flag=="studio")edit.remove(key("wallPng"))
         if(!on && flag=="keys")edit.remove(key("atlas")).remove(key("geometry"))

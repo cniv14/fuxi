@@ -22,6 +22,9 @@ public final class PolarPanel extends FrameLayout {
         "PolarUI\\.model\\(\"TU9DMw[A-Za-z0-9+/]++={0,2}\",\"iVBORw0KGgo[A-Za-z0-9+/]++={0,2}\"\\);");
     private static final java.util.regex.Pattern MOTION=java.util.regex.Pattern.compile(
         "PolarUI\\.motion\\(-?(?:1|0(?:\\.[0-9]{1,2})?),[1-9][0-9]{1,3}\\);");
+    // Author extensions may subscribe only with this exact literal grammar.
+    private static final java.util.regex.Pattern LISTENER=java.util.regex.Pattern.compile(
+        "Polar\\.on\\(\"(?:ready|beat|theme|resize|layout|visibility|settings)\",\\(\\)=>PolarUI\\.action\\(\"deck\","+COLOR+"\\)\\);");
     private static final String TOOL="(?:theme|Layouts|width|punct|language|Emoji|Edit)";
     private static final java.util.regex.Pattern BAR=java.util.regex.Pattern.compile(
         "// toolbar=("+TOOL+"(?:,"+TOOL+"){0,5})");
@@ -57,7 +60,7 @@ public final class PolarPanel extends FrameLayout {
         if(lines.length>24)return false;
         boolean model=false,motion=false,bar=false;
         for(String line:lines){
-            if(RULE.matcher(line).matches())continue;
+            if(RULE.matcher(line).matches() || modelShell && LISTENER.matcher(line).matches())continue;
             if(!modelShell)return false;
             if(!bar&&BAR.matcher(line).matches()){bar=true;continue;}
             if(!model&&MODEL.matcher(line).matches()){model=true;continue;}
@@ -79,7 +82,27 @@ public final class PolarPanel extends FrameLayout {
     private final Faces faces;
     private final String source;
     private WebView web;
-    private boolean loaded;
+    private boolean loaded,announced;
+    private long lastBeat;
+    public void beat(){
+        long now=android.os.SystemClock.uptimeMillis();
+        if(!announced||web==null||!isShown()||now-lastBeat<100)return;
+        lastBeat=now;
+        web.evaluateJavascript("window.__polar('beat',{})",null);
+    }
+    private static final String LEGACY="<script>(function(){var q=Object.create(null);"
+        +"window.Polar=Object.freeze({api:1,settings:Object.freeze({}),model:'',on:function(n,f){"
+        +"if(typeof f!=='function')return;var a=q[n]||(q[n]=new Set());a.add(f);return function(){a.delete(f)}}});"
+        +"window.__polar=function(n,d){if(q[n])q[n].forEach(function(f){f(d)})}})()</script>";
+    private void publish(boolean night){
+        if(web==null)return;
+        String first=announced?"":"__polar('settings',Polar.settings);__polar('ready',{layer:'background',preview:"+preview+"});";
+        announced=true;
+        web.evaluateJavascript(first+"__polar('resize',{width:"+getWidth()+",height:"+getHeight()+"});"
+            +"__polar('layout',{landscape:"+(getResources().getConfiguration().orientation==2)+"});"
+            +"__polar('theme',{dark:"+night+"});__polar('visibility',{visible:"+isShown()+"})",null);
+    }
+    private boolean preview;
     private int generation;
     private String lastLayout;
     private List<View> lastKeys=Collections.emptyList();
@@ -103,7 +126,10 @@ public final class PolarPanel extends FrameLayout {
         super(c);
         byte[] html=media.bytes(0);
         if(!media.panel()||!trusted(html))throw new IllegalArgumentException();
-        source=new String(html,java.nio.charset.StandardCharsets.UTF_8);
+        String verified=new String(html,java.nio.charset.StandardCharsets.UTF_8);
+        int script=verified.indexOf("<script>");
+        if(script<0)throw new IllegalArgumentException();
+        source=verified.substring(0,script)+LEGACY+verified.substring(script);
         this.grid=grid;this.faces=faces;
         setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -183,7 +209,7 @@ public final class PolarPanel extends FrameLayout {
                 web.postVisualStateCallback(seq,new WebView.VisualStateCallback(){
                     @Override public void onComplete(long id){
                         if(id!=generation||web==null)return;
-                        removeCallbacks(timeout);faces.show(true,keys);
+                        removeCallbacks(timeout);publish(night);faces.show(true,keys);
                     }
                 });
             });
@@ -191,13 +217,17 @@ public final class PolarPanel extends FrameLayout {
     }
     private void close(){
         lastLayout=null;lastKeys=Collections.emptyList();
-        generation++;loaded=false;removeCallbacks(timeout);
+        generation++;announced=false;loaded=false;removeCallbacks(timeout);
         WebView w=web;web=null;
         if(w!=null){w.removeOnLayoutChangeListener(resize);faces.show(false,Collections.emptyList());removeView(w);w.destroy();}
     }
     @Override public void onVisibilityAggregated(boolean visible){
         super.onVisibilityAggregated(visible);
-        if(web!=null){if(visible)web.onResume();else web.onPause();}
+        if(web!=null){
+            if(visible)web.onResume();
+            if(announced)web.evaluateJavascript("__polar('visibility',{visible:"+visible+"})",null);
+            if(!visible)web.onPause();
+        }
     }
     @Override protected void onDetachedFromWindow(){
         if(grid!=null)grid.removeOnLayoutChangeListener(resize);
@@ -232,6 +262,7 @@ public final class PolarPanel extends FrameLayout {
                 ok.setEnabled(ready);
                 if(ready)status.setText("预览已就绪 · 确认后请保存配置");
             });
+            panel.preview=true;
             panel.error=why->{
                 ok.setEnabled(false);retry.setEnabled(true);
                 status.setText(why+" · 未启用接管，请重试或更新系统 WebView");

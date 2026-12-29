@@ -161,7 +161,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
 
     private fun send(type:String){
         if(!ready || !access.allows(host.context,"run"))return
-        if(type!="show" && type!="hide" && type!="theme" && !access.allows(host.context,"interaction"))return
+        if(type!="show" && type!="hide" && type!="theme" && (!access.allows(host.context,"interaction") || access.allows(host.context,"network")))return
         val event=JSONObject().put("type",type)
         if(type=="compose")event.put("active",composing)
         if(type=="theme")event.put("dark",host.context.systemNight)

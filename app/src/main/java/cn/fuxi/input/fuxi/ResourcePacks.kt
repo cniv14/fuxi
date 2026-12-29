@@ -88,7 +88,8 @@ internal object ResourcePacks {
         val file=File(expose(c,source),"pack.json")
         val doc=parse(file)
         require(doc.getString("id")+"-"+doc.getInt("version")==source.name)
-        require(doc.optInt("api")==2) { "旧版主题请另存为 ZIP 后重新导入" }
+        if(doc.getInt("api")==1)doc.put("api",2)
+        if(doc.has("layout"))doc.put("pages",(doc.optJSONObject("pages") ?: JSONObject()).put("full",doc.remove("layout")))
         ThemeParts.save(c,doc)
         saveLayout(c,doc)
         InterfaceState.current(c)?.let { current ->
@@ -422,7 +423,7 @@ internal object ResourcePacks {
         val api=m.get("api") as Int
         require(api in 1..2) { "仅支持资源包 API 1 和 2" }
         if(api==1)m.only("api","id","version","layout","keys","background")
-        else m.only("api","id","version","pages","themes","defaultTheme","controls","effect","wheel","appearance","media",*components.values.toTypedArray())
+        else m.only("api","id","version","layout","pages","themes","defaultTheme","controls","effect","wheel","appearance","media",*components.values.toTypedArray())
         val controls=ThemeOption.parse(m)
         val effect=if(m.has("effect"))m.str("effect").also { require(it in listOf("rise","wave")) } else null
         val themes=if(m.has("themes")){
@@ -457,6 +458,7 @@ internal object ResourcePacks {
         if(m.has("pages")){
             val group=m.getJSONObject("pages")
             group.only(*targets.keys.toTypedArray())
+            require(!m.has("layout") || !group.has("full")) { "layout 与 pages.full 重复" }
             require(group.length()>0)
             for((target,name) in targets)if(group.has(target))pages[name]=layout(group.getJSONObject(target),target)
         }

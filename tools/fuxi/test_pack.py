@@ -16,6 +16,18 @@ class Creator(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.tmp=Path(directory.name)
 
+    def test_v1_content_under_api2(self):
+        for example in (DOC/"examples").iterdir():
+            files=read_files(example)
+            doc=validate(files)
+            if doc["api"]!=1:continue
+            doc["api"]=2
+            files["pack.json"]=json.dumps(doc).encode()
+            self.assertEqual(validate(files),doc)
+        doc={"api":2,"id":"dual","version":1,"layout":{"preset":"nine"},"pages":{"full":{"preset":"qwerty"}}}
+        with self.assertRaises(ValueError):
+            validate({"pack.json":json.dumps(doc).encode()})
+
     def test_roundtrip_and_determinism(self):
         for example in sorted((DOC/"examples").iterdir()):
             with self.subTest(example=example.name):

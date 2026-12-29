@@ -25,7 +25,7 @@ jobs:
         run: |
           args=()
           if [[ "${{ matrix.edition }}" == Lite ]]; then args+=(-Plite); fi
-          ./gradlew --no-daemon "${args[@]}" :app:assembleRelease
+          ./gradlew --no-daemon "${args[@]}" :app:assembleRelease :app:lintRelease
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep "^package: name='cn.fuxi'" "$RUNNER_TEMP/badging.txt"

@@ -195,7 +195,10 @@ def validate(files):
     names=[t["name"] for t in doc.get("themes",[])]
     require(len(names)==len(set(names)), "duplicate theme name")
     require("defaultTheme" not in doc or doc["defaultTheme"] in names,"unknown default theme")
-    pages=doc.get("pages",{"full":doc.get("layout",{})})
+    pages=dict(doc.get("pages",{}))
+    if "layout" in doc:
+        require("full" not in pages,"duplicate layout and pages.full")
+        pages["full"]=doc["layout"]
     for target,page in pages.items():
         if "rows" not in page:
             continue

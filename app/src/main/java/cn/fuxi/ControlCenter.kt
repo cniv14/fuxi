@@ -564,7 +564,15 @@ class ControlCenter : ComponentActivity() {
                     val result=ResourcePacks.install(this,uri)
                     val installed=ResourcePacks.installed(this).first { it.name==result.substringBefore(" · ") }
                     InterfaceState.select(this,ResourcePacks.read(installed))
-                    withContext(Dispatchers.Main){toast(result);go(1)}
+                    withContext(Dispatchers.Main){
+                        go(1)
+                        val theme=ResourcePacks.read(installed)
+                        if(theme.media!=null || theme.wall?.document!=null || theme.wall?.studio!=null || theme.keyHtml!=null)
+                            AlertDialog.Builder(this@ControlCenter).setTitle("已导入 · "+theme.title)
+                                .setMessage("主题可能包含本地网页、声音或脚本。不要启用不可信内容。交互可能暴露操作时序，联网会向指定站点暴露 IP。导入不会授予这些权限，未支持的脚本不会执行。")
+                                .setPositiveButton("知道了",null).show()
+                        else toast(result)
+                    }
                 }catch(_:LegacySkinFound){
                     withContext(Dispatchers.Main){
                         confirm("识别到旧版皮肤 ZIP。此格式不能并存，导入将替换本机皮肤、布局、按键和轮盘。已备份并确认继续？"){
@@ -900,7 +908,7 @@ class ControlCenter : ComponentActivity() {
         val ctx=this
         val prefs=PackAccess.store(ctx)
         card("通用媒体"){
-            note("仅本机启用。网页仅绘制审核过的离线外观，不接收输入事件。重新打开键盘生效。")
+            note("仅本机启用。默认仅外观。网页不接收文字、键名或坐标。重新打开键盘生效。")
             for(i in ThemeMedia.SLOTS.indices){
                 val bit=1 shl i
                 if(media.available and bit==0)continue
@@ -929,6 +937,12 @@ class ControlCenter : ComponentActivity() {
                     }
                 })
             }
+            if(android.os.Build.VERSION.SDK_INT>=26 && media.panel() && media.approved and 1!=0)put(Switch(ctx).apply {
+                val grant="$id/beat/"+PolarPanel.fingerprint(media.bytes(0))
+                text="离线节奏反馈 · 不含位置，可能暴露打字节奏"
+                isChecked=prefs.getBoolean(grant,false)
+                setOnCheckedChangeListener { _,on -> prefs.edit().putBoolean(grant,on).apply() }
+            })
             fun percent(key:String,caption:String,initial:Int){
                 val value=prefs.getInt("$id/$key",initial)
                 val title=label("$caption · $value%",15,muted)
@@ -1719,11 +1733,11 @@ class ControlCenter : ComponentActivity() {
             if(pack.wall?.document==null)return
             option("run","本地运行","允许该版本的审核页面使用系统 WebView？默认仅显示外观、禁止联网。可能增加耗电，系统 WebView 仍有安全风险。")
             if(allowed("run")){
-                option("interaction","交互反馈","网页将感知按下、松开、候选栏显示与消失，交互时序可能暴露打字节奏。仍不发送具体按键或文字。确认允许？")
+                option("interaction","交互反馈","网页将感知按下、松开、候选栏显示与消失，开启会撤销此背景的联网权限并删除网络缓存。交互时序可能暴露打字节奏。仍不发送具体按键或文字。确认允许？")
                 access.domain?.let { host ->
                     val remote=access.remote
                     box.note("唯一地址 https://"+host+access.resourcePath+" · "+remote.mime+" · 上限 "+remote.limit+" 字节")
-                    option("network","手动获取"+remote.title,"允许手动获取 https://$host${access.resourcePath} 并缓存${remote.title}？路径可能包含跟踪标识。撤销后删除。对方可看到 IP、请求时间和设备网络特征，可能关联身份。不会发送输入内容或交互事件。")
+                    option("network","手动获取"+remote.title,"允许手动获取 https://$host${access.resourcePath} 并缓存${remote.title}？开启会关闭此背景的交互反馈。路径可能包含跟踪标识。撤销后删除。对方可看到 IP、请求时间和设备网络特征，可能关联身份。不会发送输入内容或交互事件。")
                     if(allowed("network"))box.button("立即获取"+remote.title){
                         dialog.dismiss()
                         work("正在获取"+remote.title+"…"){

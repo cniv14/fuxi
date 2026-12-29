@@ -38,3 +38,15 @@ deck 修改底板，style 依次匹配 all、north（顶部 22%）、middle、so
 | pages、wheel 按键弹层、工具栏 | 原生映射 | 仅保存原包 |
 | 旧版独立动效事件 | 不映射 | 保留原权限，不转发给接管模板 |
 | 未知接口、未审核页面、其他宿主版本 | 不执行未知调用 | 不接管 |
+
+### Glass 34.7 兼容范围
+
+原伏羲 pack.json API 1 仍可导入，首次写回配置时将 layout 转到 pages.full。API 2 也能直接接受 layout 和其他模式页，但不能同时指定 pages.full。旧画布规则、图案、键位和本地资源沿用原校验。北极狐宿主内的 wallpaper.json 是另一种包格式，不可直接作为伏羲 pack.json 安装。
+
+panel2 的模型模板（冰湖）允许在 AUTHOR 段添加以下一行，不用登记每个作品的摘要。只允许固定事件和六位颜色参数。保留模板完整性校验，无任意脚本执行权。
+
+    Polar.on("beat",()=>PolarUI.action("deck","#275482"));
+
+Polar.api 为 1。Polar.on 返回取消函数。设置为只读空对象，ready 提供 preview 和 layer，resize 为 Android 像素宽高，layout 为 landscape，theme 为 dark，visibility 为 visible。以上事件和 settings 都可替代示例中的 beat。beat 只在单独开启离线节奏反馈后提供空对象，最快每 100 毫秒一次。脚本不能查询键名、位置或候选内容。原生负责按键和输入。通用键区不提供旧宿主的 key、touch、caps、gesture 或任意 JS。
+
+伏羲 HTML 背景的手动 HTTPS 资源开关与交互互斥。开启交互会撤销该背景的联网和缓存，开启网络会关闭交互。关闭网络不会自动恢复交互。导入不会授权网络。资源请求只能由设置页手动发起，脚本不能请求。
