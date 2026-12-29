@@ -35,9 +35,13 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
                            private val panel:KeyPage?=null,private val onAtlas:((Boolean)->Unit)?=null) {
     private val grant=if(onAtlas==null)"run" else "keys"
     private var finished=false
+    private val presses=VisualPress()
     private val changes=android.content.SharedPreferences.OnSharedPreferenceChangeListener { _,changed ->
         if(!access.allows(host.context,grant))close()
-        else if(access.affectsOverlay(changed))applyTint()
+        else if(access.affectsOverlay(changed)){
+            if(!interactionAllowed())presses.reset()
+            applyTint()
+        }
     }
     private fun applyTint(){
         if(onAtlas!=null)return
@@ -47,13 +51,12 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
     private var ready=false
     private var active=false
     private var composing=false
-    private var lastPress=-100L
     private val timeout=Runnable { if(!ready)close() }
 
     @Suppress("DEPRECATION")
     fun open(document:String){
         if(android.os.Build.VERSION.SDK_INT<30){close();return}
-        if(!access.allows(host.context,grant))return
+        if(!access.allows(host.context,grant)){close();return}
         PackAccess.store(host.context).registerOnSharedPreferenceChangeListener(changes)
         try {
             val view=object:WebView(host.context){
@@ -160,9 +163,10 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
         } catch(_:Exception){ close() }
     }
 
+    private fun interactionAllowed()=access.allows(host.context,"interaction") && !access.allows(host.context,"network")
     private fun send(type:String){
         if(!ready || !access.allows(host.context,"run"))return
-        if(type!="show" && type!="hide" && type!="theme" && (!access.allows(host.context,"interaction") || access.allows(host.context,"network")))return
+        if(type!="show" && type!="hide" && type!="theme" && !interactionAllowed())return
         val event=JSONObject().put("type",type)
         if(type=="compose")event.put("active",composing)
         if(type=="theme")event.put("dark",host.context.systemNight)
@@ -175,6 +179,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
             browser?.onResume()
             send("show");send("theme");send("compose")
         } else {
+            presses.reset()
             send("hide")
             browser?.onPause()
         }
@@ -184,17 +189,16 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
         if(active)send("compose")
     }
     fun press(down:Boolean){
-        if(!active)return
-        val now=SystemClock.uptimeMillis()
-        if(down){
-            if(now-lastPress<75)return
-            lastPress=now
+        if(!active || !interactionAllowed()){
+            presses.reset()
+            return
         }
-        send(if(down)"press" else "release")
+        if(presses.accept(down,SystemClock.uptimeMillis()))send(if(down)"press" else "release")
     }
     fun close(){
         PackAccess.store(host.context).unregisterOnSharedPreferenceChangeListener(changes)
         host.removeCallbacks(timeout)
+        presses.reset()
         ready=false
         active=false
         val old=browser

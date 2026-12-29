@@ -160,7 +160,7 @@ class Visual(unittest.TestCase):
         self.assertIn('check(networkGrant(c)==grant)',access)
         self.assertIn("access.networkGrant(c)==grant",broker)
         self.assertIn("remaining>0 && authorized()",broker)
-        self.assertIn("if(access.affectsOverlay(changed))applyTint()", (SOURCE/"ReviewedWall.kt").read_text())
+        self.assertIn("if(access.affectsOverlay(changed))", (SOURCE/"ReviewedWall.kt").read_text())
 
     def test_permissions(self):
         network=(SOURCE/"PackPalette.kt").read_text()
@@ -173,7 +173,11 @@ class Visual(unittest.TestCase):
             self.assertIn(expected,network)
         self.assertNotIn("PackPalette.fetch",web)
         self.assertNotIn("reviewedHtml",web)
-        self.assertIn('!access.allows(host.context,"interaction")',web)
+        self.assertIn('access.allows(host.context,"interaction") && !access.allows(host.context,"network")',web)
+        self.assertIn('!interactionAllowed())return',web)
+        self.assertIn('presses.accept(down,SystemClock.uptimeMillis())',web)
+        self.assertIn('SDK_INT<30 && !enabled',control)
+        self.assertIn('SDK_INT>=30 && pack.document',(SOURCE/"LiquidScene.kt").read_text())
         self.assertIn("blockNetworkLoads=true",web)
         self.assertIn("PackAccess.clear(c,pack.title)",(SOURCE/"ResourcePacks.kt").read_text())
 

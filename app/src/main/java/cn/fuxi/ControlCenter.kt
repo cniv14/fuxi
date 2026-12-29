@@ -1718,6 +1718,10 @@ class ControlCenter : ComponentActivity() {
                     studio(template.studio,panel,false)
                     return@let
                 }
+                if(android.os.Build.VERSION.SDK_INT<30 && !enabled){
+                    box.note("此键面需要 Android 11 的内容捕获保护，当前保留原生键面。")
+                    return@let
+                }
                 if(panel!=null)box.note("整页面板 · ${template.panel}。仅在设置中提供包内或预设键位矩形、静态字母和数字。布局不匹配时保留原生键面。")
                 box.button(if(enabled)"撤销 H5 键面" else "授权生成 H5 键面",enabled){
                     if(enabled){
@@ -1731,6 +1735,11 @@ class ControlCenter : ComponentActivity() {
             }
             pack.wall?.studio?.let { studio(it,null,true) }
             if(pack.wall?.document==null)return
+            if(android.os.Build.VERSION.SDK_INT<30){
+                box.note("此网页背景需要 Android 11 的内容捕获保护，当前使用原生背景。")
+                if(allowed("run"))option("run","本地运行及关联授权","")
+                return
+            }
             option("run","本地运行","允许该版本的审核页面使用系统 WebView？默认仅显示外观、禁止联网。可能增加耗电，系统 WebView 仍有安全风险。")
             if(allowed("run")){
                 option("interaction","交互反馈","网页将感知按下、松开、候选栏显示与消失，开启会撤销此背景的联网权限并删除网络缓存。交互时序可能暴露打字节奏。仍不发送具体按键或文字。确认允许？")

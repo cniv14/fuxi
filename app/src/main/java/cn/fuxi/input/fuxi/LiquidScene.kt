@@ -117,7 +117,7 @@ internal class LiquidScene(c:Context):FrameLayout(c){
             canvasFx=fallback
             addView(fallback,LayoutParams(-1,-1))
             val access=pack.access
-            if(Build.VERSION.SDK_INT>=29 && pack.document!=null && access!=null && access.allows(context,"run")){
+            if(Build.VERSION.SDK_INT>=30 && pack.document!=null && access!=null && access.allows(context,"run")){
                 // Do not initialise Chromium synchronously in the IME start callback.
                 fallback.post {
                     if(canvasFx===fallback && fallback.isAttachedToWindow && access.allows(context,"run")){

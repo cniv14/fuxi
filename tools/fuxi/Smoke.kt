@@ -6,6 +6,16 @@ import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
 private fun backgrounds() {
+    val feedback=VisualPress()
+    check(!feedback.accept(false,0))
+    check(feedback.accept(true,0) && feedback.accept(false,1))
+    check(!feedback.accept(true,74) && !feedback.accept(false,75))
+    check(feedback.accept(true,75))
+    feedback.reset() // hidden or authorization withdrawn while held
+    check(!feedback.accept(false,200))
+    check(feedback.accept(true,201) && !feedback.accept(true,301))
+    check(feedback.accept(false,302) && !feedback.accept(false,303))
+
     val water=WaterVolume()
     water.impulse(0,0)
     repeat(40){water.step()}
