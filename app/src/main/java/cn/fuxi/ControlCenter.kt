@@ -864,13 +864,39 @@ class ControlCenter : ComponentActivity() {
             }
             if(token!=generation)return@launch
             for(pack in packs){
-                if(pack.title==owner && pack.media!=null)mediaOptions(pack.title,pack.media)
+                if(pack.title==owner && pack.media!=null)mediaOptions(pack.title,pack.media,pack.pages)
                 if(pack.controls.isNotEmpty())themeOptions(pack)
             }
         }
     }
 
-    private fun mediaOptions(id:String,media:ThemeMedia){
+    private fun previewDeck(media:ThemeMedia,pages:Map<String,KeyPage>,enable:Runnable){
+        if(pages.isEmpty()){
+            PolarPanel.confirm(this,media,enable)
+            return
+        }
+        val names=pages.keys.toTypedArray()
+        AlertDialog.Builder(this).setTitle("选择虚拟预览页").setItems(names){ _,index ->
+            val page=pages.getValue(names[index])
+            val sample=KeyboardGrid(this,page)
+            for(row in page.rows)for(key in row.keys){
+                sample.addView(TextView(this).apply {
+                    text=when(key.main){
+                        "language" -> "中英"
+                        "Spacer" -> ""
+                        " " -> "空格"
+                        else -> key.main.removePrefix("letters:")
+                    }
+                    setTextColor(0xff153444.toInt())
+                    gravity=Gravity.CENTER
+                    textSize=12f
+                    setSingleLine(true)
+                })
+            }
+            PolarPanel.confirm(this,media,sample,enable)
+        }.show()
+    }
+    private fun mediaOptions(id:String,media:ThemeMedia,pages:Map<String,KeyPage>){
         val ctx=this
         val prefs=PackAccess.store(ctx)
         card("通用媒体"){
@@ -886,12 +912,12 @@ class ControlCenter : ComponentActivity() {
                 }
                 put(Switch(ctx).apply {
                     text=title
-                    isChecked=prefs.getInt("$id/media",0) and bit!=0 && (!panel || prefs.getBoolean("$id/panel",false))
+                    isChecked=prefs.getInt("$id/media",0) and bit!=0 && (!panel || (prefs.getBoolean("$id/panel",false) && prefs.getString("$id/panelHash","")==PolarPanel.fingerprint(media.bytes(0))))
                     var confirmed=false
                     setOnCheckedChangeListener { _,on ->
                         if(panel && on && !confirmed){
                             isChecked=false
-                            PolarPanel.confirm(ctx,media){
+                            previewDeck(media,pages){
                                 confirmed=true
                                 isChecked=true
                                 confirmed=false
@@ -899,7 +925,7 @@ class ControlCenter : ComponentActivity() {
                             return@setOnCheckedChangeListener
                         }
                         val old=prefs.getInt("$id/media",0)
-                        prefs.edit().apply { if(panel)putBoolean("$id/panel",on) }.putInt("$id/media",if(on)old or bit else old and bit.inv()).apply()
+                        prefs.edit().apply { if(panel)putBoolean("$id/panel",on).putString("$id/panelHash",if(on)PolarPanel.fingerprint(media.bytes(0)) else "") }.putInt("$id/media",if(on)old or bit else old and bit.inv()).apply()
                     }
                 })
             }

@@ -84,7 +84,7 @@ public final class ThemeMedia {
         require(have!=0&&files.size()==assets.size());
         available=have;approved=ok;stamp=icon;
     }
-    public boolean panel(){return "panel1.html".equals(spec.optString("base"));}
+    public boolean panel(){return "panel1.html".equals(spec.optString("base"))||"panel2.html".equals(spec.optString("base"));}
     public byte[] bytes(int i){return files.get(spec.optString(SLOTS[i]));}
     private final Paint iconPaint=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final RectF bounds=new RectF();

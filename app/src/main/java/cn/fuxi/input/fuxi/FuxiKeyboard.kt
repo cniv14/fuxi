@@ -394,7 +394,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(owner!=null)owner.media?.let { pack ->
             val prefs=PackAccess.store(ime)
             mediaMask=prefs.getInt(owner.title+"/media",0) and pack.approved
-            if(pack.panel() && !prefs.getBoolean(owner.title+"/panel",false))mediaMask=mediaMask and 1.inv()
+            if(pack.panel() && (!prefs.getBoolean(owner.title+"/panel",false) || prefs.getString(owner.title+"/panelHash","")!=PolarPanel.fingerprint(pack.bytes(0))))mediaMask=mediaMask and 1.inv()
             mediaOpacity=prefs.getInt(owner.title+"/opacity",pack.opacity)
             portableTap.open(ime,pack,mediaMask,prefs.getInt(owner.title+"/volume",pack.volume))
         }
