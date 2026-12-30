@@ -48,12 +48,15 @@ internal class NextTransformer(bytes:ByteArray){
         val up=Linear(r,D,D*2)
         val down=Linear(r,D*2,D)
         val end=Norm(r)
-        operator fun invoke(input:FloatArray):FloatArray{
+        operator fun invoke(input:FloatArray,lastOnly:Boolean):FloatArray{
             val N=input.size/D
             val q=qkv(input)
-            val z=FloatArray(N*D)
+            // The final block still needs all keys and values. Only its last
+            // query contributes to the output; projection, norms and FFN are row-local.
+            val first=if(lastOnly)N-1 else 0
+            val z=FloatArray((N-first)*D)
             val a=FloatArray(N)
-            for(t in 0 until N)for(head in 0..3){
+            for(t in first until N)for(head in 0..3){
                 val h=head*16
                 var high=Float.NEGATIVE_INFINITY
                 for(j in 0..t){
@@ -64,9 +67,9 @@ internal class NextTransformer(bytes:ByteArray){
                 }
                 var total=0f
                 for(j in 0..t){a[j]=exp(a[j]-high);total+=a[j]}
-                for(j in 0..t)for(k in h until h+16)z[t*D+k]+=a[j]/total*q[(3*j+2)*D+k]
+                for(j in 0..t)for(k in h until h+16)z[(t-first)*D+k]+=a[j]/total*q[(3*j+2)*D+k]
             }
-            val x=norm(projection(z),input)
+            val x=norm(projection(z),if(lastOnly)input.copyOfRange(first*D,input.size) else input)
             val hidden=up(x)
             for(i in hidden.indices)hidden[i]=max(0f,hidden[i])
             return end(down(hidden),x)
@@ -128,11 +131,11 @@ internal class NextTransformer(bytes:ByteArray){
             require(it.isNotBlank() && it.none { c->c.isISOControl() })
         }
     }
-    private fun scores(left:String,right:String):FloatArray{
+    private fun scores(left:String,right:String,lastOnly:Boolean=true):FloatArray{
         val seq=(if(window==16)right.take(6).padEnd(6,'_').reversed() else "")+left.takeLast(10).padStart(10,'_')
         var x=FloatArray(window*D){i->embedding[ids[seq[i/D].code]*D+i%D]+position[i]}
-        for(layer in layers)x=layer(x)
-        return output(x.copyOfRange((window-1)*D,window*D))
+        for(i in layers.indices)x=layers[i](x,lastOnly && i==layers.lastIndex)
+        return output(if(lastOnly)x else x.copyOfRange((window-1)*D,window*D))
     }
     private fun distribution(left:String):FloatArray {
         val logits=scores(left,"")

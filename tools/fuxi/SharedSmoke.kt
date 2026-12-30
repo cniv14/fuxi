@@ -5,6 +5,12 @@ import java.io.File
 /** Exercise the Android reader and both consumers with the very same checkpoint instance. */
 fun main(args:Array<String>){
     val model=NextTransformer(File(args.single()).readBytes())
+    compareRows(File(args.single()).name,model)
+    if(File(args.single()).name=="demo.bin"){
+        compareRows("legacy",NextTransformer(legacyWeights()))
+        for(file in listOf("fuxi_next.bin","fuxi_next_large.bin"))
+            compareRows(file,NextTransformer(File("app/src/main/res/raw",file).readBytes()))
+    }
     val left="天气"
     val before=listOf(Segment("苹果","xy","test"),Segment("晴朗","xy","test"))
     val base=Choices(listOf(before.first()),before)
@@ -108,4 +114,54 @@ fun main(args:Array<String>){
     }.sorted()
     println("Same FXT2: rank target 2 -> 1, next=$next, split fallback/revision OK")
     println("JVM semantic + next (30 pairs), p50=${samples[14]/1000} us p95=${samples[28]/1000} us")
+}
+
+// Compare every raw logit. The full-window branch is never selected by the keyboard.
+private fun compareRows(name:String,model:NextTransformer){
+    val scores=NextTransformer::class.java.getDeclaredMethod("scores",String::class.java,
+        String::class.java,java.lang.Boolean.TYPE).apply { isAccessible=true }
+    val cases=listOf("" to "", "天" to "气", "今天天气" to "，晴朗", "伏羲输入法测" to "测试",
+        "0123456789天气" to "超过六个字符的右侧", "🌱" to "。")
+    val bean=java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
+    val thread=Thread.currentThread().id
+    fun allocated()=if(bean?.isThreadAllocatedMemoryEnabled==true)bean.getThreadAllocatedBytes(thread) else 0L
+    val time=Array(2){mutableListOf<Long>()}
+    val memory=Array(2){mutableListOf<Long>()}
+    var compared=0
+    repeat(36){ round ->
+        val (left,right)=cases[round%cases.size]
+        fun run(mode:Int):FloatArray{
+            val before=allocated()
+            val start=System.nanoTime()
+            val row=scores.invoke(model,left,right,mode==1) as FloatArray
+            val elapsed=System.nanoTime()-start
+            val bytes=allocated()-before
+            if(round>=12){
+                time[mode].add(elapsed/1000)
+                memory[mode].add(bytes)
+            }
+            return row
+        }
+        val first=run(round%2)
+        val second=run(1-round%2)
+        check(first.size==second.size && first.indices.all {
+            first[it].isFinite() && first[it].toRawBits()==second[it].toRawBits()
+        }) { "$name logit mismatch at $round" }
+        compared+=first.size
+    }
+    fun medians(values:Array<MutableList<Long>>)=values.map { it.sorted()[it.size/2] }
+    println("Rows $name: $compared identical logits, full/last median us=${medians(time)} bytes=${medians(memory)}")
+}
+
+private fun legacyWeights():ByteArray{
+    val vocab="伏羲输入法测天气"
+    val d=64
+    val floats=(vocab.length+10)*d+2*(8*d*d+11*d)+(d+1)*vocab.length
+    val random=java.util.Random(19)
+    return java.nio.ByteBuffer.allocate(8+2*vocab.length+4*floats)
+        .order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("FXT1".toByteArray());putInt(vocab.length)
+            vocab.forEach { putChar(it) }
+            repeat(floats){ putFloat((random.nextFloat()-.5f)*.2f) }
+        }.array()
 }
