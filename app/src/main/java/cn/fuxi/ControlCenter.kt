@@ -1753,7 +1753,7 @@ class ControlCenter : ComponentActivity() {
             }
             button("删除此版本",red=true){
                 popup.dismiss()
-                confirm("删除 ${dir.name} 并停用其已选组件？"){
+                confirm("删除 ${dir.name} 并停用其已选组件？编辑目录将保留，重新导入不会覆盖旧文件。"){
                     work("正在移除主题…"){ ResourcePacks.remove(this@ControlCenter,dir) }
                 }
             }

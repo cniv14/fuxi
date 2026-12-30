@@ -43,22 +43,40 @@ internal object ResourcePacks {
     fun directory(c:Context,id:String):File {
         require(slot.matches(id))
         val base=File(c.getExternalFilesDir(null) ?: c.filesDir,"themes")
-        return File(base,id)
+        val suffix=prefs(c).getString("folder/$id",null)
+        require(suffix==null || suffix.matches(Regex("[0-9a-f]{32}")))
+        return File(base,if(suffix==null)id else "$id-$suffix")
+    }
+
+    // A removed version may still have unpublished edits. Never mix them with a fresh install.
+    fun prepareDirectory(c:Context,id:String){
+        require(slot.matches(id))
+        val base=File(c.getExternalFilesDir(null) ?: c.filesDir,"themes")
+        val suffix=if(File(base,id).exists())java.util.UUID.randomUUID().toString().replace("-","") else null
+        check(prefs(c).edit().putString("folder/$id",suffix).commit()) { "无法记录主题目录" }
+    }
+    private fun checkedFolder(c:Context,id:String):File {
+        val folder=directory(c,id)
+        require(folder.canonicalFile==File(folder.parentFile!!.parentFile!!.canonicalFile,"themes/"+folder.name)) { "主题目录不能使用链接" }
+        return folder
     }
     // External files are editable. Only a validated private snapshot is used by the keyboard.
     @Synchronized fun expose(c:Context,source:File):File {
         require(source.parentFile==root(c))
-        val folder=directory(c,source.name)
+        val folder=checkedFolder(c,source.name)
         check(folder.isDirectory || folder.mkdirs())
         for(file in source.listFiles().orEmpty()){
             val dest=File(folder,file.name)
-            if(!dest.exists() && path.matches(file.name) && file.isFile)file.copyTo(dest)
+            if(path.matches(file.name) && file.isFile && dest.createNewFile()){
+                try { file.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } } }
+                catch(e:Exception){ dest.delete();throw e }
+            }
         }
         return folder
     }
     @Synchronized fun reload(c:Context,source:File):ResourcePack {
         require(source.parentFile==root(c) && slot.matches(source.name))
-        val folder=directory(c,source.name)
+        val folder=checkedFolder(c,source.name)
         val stage=File(root(c),".reload")
         val old=File(root(c),".before-"+source.name)
         check(stage.deleteRecursively() && stage.mkdir())
@@ -67,17 +85,19 @@ internal object ResourcePacks {
             require(files.size<=12)
             var remaining=32*MB
             for(file in files){
-                require(path.matches(file.name) && file.isFile && file.canonicalFile.parentFile==folder.canonicalFile)
+                require(path.matches(file.name) && file.isFile && file.canonicalFile==File(folder.canonicalFile,file.name))
                 val dest=File(stage,file.name)
                 file.inputStream().use { copy(it,dest,remaining.toLong()) }
                 remaining-=dest.length().toInt()
             }
             val updated=read(stage,true)
             require(updated.title==source.name) { "不能修改主题标识和版本" }
-            check(!old.exists() && source.renameTo(old))
-            if(!stage.renameTo(source)){old.renameTo(source);error("重新载入失败")}
-            cache.remove(source)
+            check(!old.exists())
+            // Do not activate changed content if revoking prior grants fails.
             PackAccess.clear(c,source.name)
+            check(source.renameTo(old))
+            if(!stage.renameTo(source)){old.renameTo(source);error("重新载入失败")}
+            invalidate(source)
             old.deleteRecursively()
             ThemeParts.load(c,updated,true)
             prefs(c).edit().remove("preferred/"+source.name).apply()
@@ -104,7 +124,9 @@ internal object ResourcePacks {
 
     @Synchronized fun writeSettings(c:Context,source:File){
         require(InterfaceState.owner(c)==source.name)
-        val file=File(expose(c,source),"pack.json")
+        val folder=expose(c,source)
+        val file=File(folder,"pack.json")
+        require(file.canonicalFile==File(folder.canonicalFile,file.name)) { "主题清单不能使用链接" }
         val doc=parse(file)
         require(doc.getString("id")+"-"+doc.getInt("version")==source.name)
         if(doc.getInt("api")==1)doc.put("api",2)
@@ -120,7 +142,7 @@ internal object ResourcePacks {
                 InterfaceState.store(c).contains("option/"+source.name+"/"+o.id))
                 doc.getJSONArray("controls").getJSONObject(i).put("default",o.value(c,source.name))
         }
-        val temp=File(file.parentFile,".settings.tmp")
+        val temp=File.createTempFile(".settings-",".tmp",folder)
         try {
             temp.writeText(doc.toString())
             check(temp.length()<=32768) { "主题配置超过 32 KiB，请精简布局" }
@@ -158,7 +180,6 @@ internal object ResourcePacks {
     fun selected(c:Context,part:String)=prefs(c).getString(part,null)
     fun choose(c:Context,part:String,pack:ResourcePack?) {
         require(pack==null || part in pack.parts && pack.dir.isDirectory)
-        if(pack!=null)cache.put(pack.dir,pack)
         if(selected(c,part)==pack?.title)return
         InterfaceState.edit(c).putBoolean("mixed",true).putString(part,pack?.title).apply()
     }
@@ -172,14 +193,30 @@ internal object ResourcePacks {
         PackAccess.clear(c,dir.name)
         prefs(c).edit().remove("report/"+dir.name).apply()
         original(c,dir.name).delete()
-        cache.remove(dir)
+        invalidate(dir)
         check(dir.deleteRecursively()) { "删除未完成" }
+        prefs(c).edit().remove("folder/"+dir.name).apply()
     }
     private val cache=android.util.LruCache<File,ResourcePack>(4)
+    private var generation=0L
+    private fun invalidate(dir:File)=synchronized(cache){
+        generation++
+        cache.remove(dir)
+    }
     fun active(c:Context,part:String):ResourcePack? {
         val name=selected(c,part)?.takeIf { slot.matches(it) } ?: return null
         val dir=File(root(c),name)
-        return cache.get(dir) ?: runCatching { read(dir).also { cache.put(dir,it) } }.getOrNull()
+        // Decode outside the lock. A concurrent replacement must not refill the cache with old bytes.
+        val start=synchronized(cache){
+            cache.get(dir)?.let { return it }
+            generation
+        }
+        val loaded=runCatching { read(dir) }.getOrNull() ?: return null
+        if(loaded.title!=name || selected(c,part)!=name)return null
+        return synchronized(cache){
+            if(start!=generation)cache.get(dir)
+            else loaded.also { cache.put(dir,it) }
+        }
     }
 
     @Synchronized fun saveDraft(c:Context,source:File):String {
@@ -198,6 +235,7 @@ internal object ResourcePacks {
             val pack=read(stage,true)
             val dest=File(base,pack.title)
             require(!dest.exists())
+            prepareDirectory(c,pack.title)
             PackAccess.clear(c,pack.title)
             check(stage.renameTo(dest))
             runCatching { expose(c,dest) }
@@ -331,6 +369,7 @@ internal object ResourcePacks {
             val pack=read(stage,true)
             val dest=File(base,pack.title)
             require(!dest.exists()) { "此版本已安装" }
+            prepareDirectory(c,pack.title)
             PackAccess.clear(c,pack.title)
             val source=original(c,pack.title)
             if(!binary && !zip.readText().contains(Regex("(?i)(ai_config|asr_config|api_key|password|token)")))

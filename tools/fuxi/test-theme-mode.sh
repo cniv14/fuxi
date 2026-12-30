@@ -8,13 +8,15 @@ cp="$tmp:app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/c
 # Replace only Android services used by the production preferences and selection code.
 cat >"$tmp/LruCache.java" <<'EOF'
 package android.util;
-public class LruCache<K,V>{ public LruCache(int size){} }
+public class LruCache<K,V>{ public LruCache(int size){} public V remove(K key){return null;} }
 EOF
 cat >"$tmp/Context.java" <<'EOF'
 package android.content;
 import java.lang.reflect.Proxy;
 import java.util.*;
 public class Context {
+    public java.io.File getExternalFilesDir(String type){return new java.io.File(System.getProperty("test.root"),"external");}
+    public java.io.File getNoBackupFilesDir(){return new java.io.File(System.getProperty("test.root"),"private");}
     private final Map<String,Map<String,Object>> stores=new HashMap<>();
     public SharedPreferences getSharedPreferences(String name,int mode){
         var values=stores.computeIfAbsent(name,k->new HashMap<>());
@@ -26,9 +28,9 @@ public class Context {
                 case "edit":
                     var pending=new HashMap<String,Object>();
                     return Proxy.newProxyInstance(loader,new Class[]{SharedPreferences.Editor.class},(e,method,args)->{
-                        if(method.getName().equals("apply")){
+                        if(method.getName().equals("apply") || method.getName().equals("commit")){
                             pending.forEach((k,v)->{if(v==null)values.remove(k);else values.put(k,v);});
-                            return null;
+                            return method.getName().equals("commit")?Boolean.TRUE:null;
                         }
                         pending.put((String)args[0],args.length==1?null:args[1]);
                         return e;
@@ -44,6 +46,7 @@ import android.content.Context;
 import cn.fuxi.input.fuxi.*;
 import java.util.*;
 import java.io.File;
+import java.nio.file.Files;
 class Mode {
     static ResourcePack pack(String name){
         var colors=Collections.nCopies(9,0);
@@ -51,8 +54,40 @@ class Mode {
             List.of(new InterfaceTheme(name,colors,colors)),name,List.of(),null,true,
             Map.of(),null,new FeedbackSpec());
     }
-    public static void main(String[] args){
+    public static void main(String[] args) throws Exception{
         var c=new Context();
+        var packs=ResourcePacks.INSTANCE;
+        var id="demo-1";
+        var source=new File(c.getNoBackupFilesDir(),"fxpacks/"+id);
+        assert source.mkdirs();
+        var manifest=source.toPath().resolve("pack.json");
+        Files.writeString(manifest,"first");
+        packs.prepareDirectory(c,id);
+        var original=packs.expose(c,source).toPath();
+        assert original.endsWith(id);
+        Files.writeString(original.resolve("pack.json"),"unpublished edits");
+        Files.writeString(original.resolve("old.png"),"old image");
+        var grants=c.getSharedPreferences("fx_visual_grants",0);
+        grants.edit().putBoolean("demo-1/panel",true).putBoolean("demo-10/panel",true).apply();
+        packs.remove(c,source);
+        assert !source.exists() && !grants.contains("demo-1/panel") && grants.contains("demo-10/panel");
+        assert source.mkdirs();
+        Files.writeString(manifest,"second");
+        packs.prepareDirectory(c,id);
+        var fresh=packs.expose(c,source).toPath();
+        assert !fresh.equals(original) && fresh.equals(packs.directory(c,id).toPath());
+        assert Files.readString(fresh.resolve("pack.json")).equals("second");
+        assert !Files.exists(fresh.resolve("old.png"));
+        assert Files.readString(original.resolve("pack.json")).equals("unpublished edits");
+        Files.writeString(fresh.resolve("pack.json"),"draft");
+        packs.expose(c,source);
+        assert Files.readString(fresh.resolve("pack.json")).equals("draft");
+        var other=source.toPath().resolveSibling("demo-2");
+        Files.createDirectory(other);
+        Files.createSymbolicLink(packs.directory(c,"demo-2").toPath(),original);
+        try { packs.expose(c,other.toFile());throw new AssertionError("linked folder accepted"); }
+        catch(IllegalArgumentException expected){}
+        System.out.println("Reinstall, preserved drafts, resource isolation and linked folder rejection OK");
         var s=InterfaceState.INSTANCE;
         var p=c.getSharedPreferences("fuxi",0);
         var a=pack("demo-1");
@@ -79,4 +114,4 @@ class Mode {
 }
 EOF
 javac -proc:none -cp "$cp" -d "$tmp" "$tmp"/*.java
-java -ea -cp "$cp" Mode
+java -ea -Dtest.root="$tmp" -cp "$cp" Mode
