@@ -189,7 +189,7 @@ struct Path {
     const Path* tail = nullptr;
 };
 
-void write_path(std::ostream& out, const Path& path) {
+void write_path(std::ostream& out, const Path& path, bool lattice = false) {
     std::vector<const Edge*> edges;
     for (auto item = &path; item && item->edge; item = item->tail) edges.push_back(item->edge);
     // Consecutive level-one Wubi shortcuts form one phrase whose inside is still split
@@ -214,9 +214,11 @@ void write_path(std::ostream& out, const Path& path) {
     for (size_t i = 0; i < phrases.size(); ++i) {
         if (i) out << ',';
         const auto& chars = phrases[i].chars;
+        if (lattice && chars.size()==1) out << "{\"edgeScore\":" << chars.front()->score << ",";
+        else out << "{";
         std::string text,spelling;
         for (const auto* edge : chars) { text += edge->text; spelling += edge->hint; }
-        out << "{\"begin\":" << chars.front()->begin << ",\"end\":" << chars.back()->end
+        out << "\"begin\":" << chars.front()->begin << ",\"end\":" << chars.back()->end
             << ",\"text\":" << quote(text) << ",\"scheme\":" << quote(chars.front()->scheme)
             << ",\"type\":" << quote(chars.front()->type) << ",\"hint\":" << quote(spelling)
             << ",\"chars\":[";
@@ -843,7 +845,7 @@ struct Engine {
         out << "{\"beam\":[";
         for (size_t i = 0; i < beams[start].size(); ++i) {
             if (i) out << ',';
-            write_path(out, beams[start][i]);
+            write_path(out, beams[start][i], true);
         }
         out << "],\"sentences\":[";
         std::sort(menu.begin(), menu.end(), better);
@@ -979,7 +981,7 @@ struct Engine {
             if (chain.empty()) continue;
             if (!starts.empty()) out << ',';
             starts.insert(item.edge->begin);
-            write_path(out,chain.back());
+            write_path(out,chain.back(),true);
         }
         suggestions.clear();
         for (const auto* e : seen) suggestions.push_back({e->text, e->scheme, e->end});

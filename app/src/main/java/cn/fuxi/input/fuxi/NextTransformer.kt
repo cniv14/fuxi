@@ -156,20 +156,52 @@ internal class NextTransformer(bytes:ByteArray){
     }
 
     fun refine(base:Choices,code:String,left:String,previous:Frame?=null,
-               output:Frame?=null,active:()->Boolean):Choices {
+               output:Frame?=null,reuseScores:Boolean=true,active:()->Boolean):Choices {
         fun legal(path:List<Segment>)=path.isNotEmpty() && path.joinToString(""){it.code}==code &&
             path.all { it.code.isNotEmpty() && it.scheme !in listOf("raw","english","cloud","path") &&
                 it.text.isNotEmpty() && it.text.all { c -> c in '一'..'鿿' && ids[c.code]!=0 } }
-        if((base.paths.isEmpty() && output==null) || base.text.length !in 1..8 || !legal(base.sentence))return base
-        val beam=(listOf(base.sentence)+base.paths.filter { legal(it) && it.sumOf { s->s.text.length }<=8 })
-            .distinctBy { it.joinToString("") { s->s.text } }.take(4)
-        if(beam.size<2 && output==null)return base
+        if((base.paths.isEmpty() && output==null && previous==null) || base.text.length !in 1..8 || !legal(base.sentence))return base
         val prior=previous?.takeIf { it.model===this && left==it.left &&
             code.length==it.code.length+1 && code.startsWith(it.code) }
+        val native=(listOf(base.sentence)+base.paths.filter { legal(it) && it.sumOf { s->s.text.length }<=8 })
+            .distinctBy { it.joinToString("") { s->s.text } }.take(4)
+        // A tail path contains only the best prefix for its boundary. Reconnect an
+        // unresolved alternative only if every edge still exists at its exact offset.
+        fun evidence(path:List<Segment>):Double? {
+            var at=0
+            var sum=0.0
+            for(part in path){
+                val edge=base.graph.firstOrNull { it.begin==at && it.segment==part } ?: return null
+                at+=part.code.length
+                sum+=edge.score
+            }
+            return sum.takeIf { it.isFinite() }
+        }
+        val reference=if(prior!=null && base.graph.isNotEmpty())evidence(base.sentence) else null
+        val extra=linkedMapOf<List<Segment>,Double>()
+        if(reference!=null && prior!=null){
+            val seen=native.mapTo(mutableSetOf()){ it.joinToString(""){p->p.text} }
+            for(old in prior.branches.take(4)){
+                for(edge in base.graph){
+                    if(edge.begin!=prior.code.length || edge.segment.code.length!=1)continue
+                    val path=old.parts+edge.segment
+                    val text=path.joinToString(""){ it.text }
+                    if(text.length>8 || text in seen || !legal(path))continue
+                    val score=evidence(path) ?: continue
+                    if(score<reference-3.0)continue
+                    extra[path]=score
+                    seen.add(text)
+                    break
+                }
+                if(extra.size==2)break
+            }
+        }
+        val beam=native+extra.keys
+        if(beam.size<2 && output==null)return base
         val cache=mutableMapOf<String,FloatArray>()
         val scores=beam.mapIndexed { rank,path ->
             val text=path.joinToString("") { it.text }
-            val match=prior?.branches?.firstOrNull { old ->
+            val match=prior?.takeIf { reuseScores }?.branches?.firstOrNull { old ->
                 path.size>old.parts.size && path.take(old.parts.size)==old.parts
             }
             val skip=match?.parts?.sumOf { it.text.length } ?: 0
@@ -181,13 +213,21 @@ internal class NextTransformer(bytes:ByteArray){
                 sum+=cache.getOrPut(prefix){distribution(prefix)}[ids[c.code]]
                 prefix=(prefix+c).takeLast(10)
             }
-            output?.branches?.add(Frame.Branch(path.toList(),sum,base.tailScores[path]))
-            sum/text.length-0.35*rank
+            output?.branches?.add(Frame.Branch(path.toList(),sum,base.tailScores[path] ?: extra[path]))
+            val deficit=extra[path]?.let { (reference!!-it).coerceAtLeast(0.0) } ?: 0.0
+            sum/text.length-0.35*rank-0.25*deficit
         }
         if(beam.size<2)return base
         val order=scores.indices.sortedByDescending { scores[it] }
         val best=order.first()
-        if(best==0 || scores[best]-scores[order[1]]<0.75 || !active())return base
+        if(!active())return base
+        if(output!=null && output.branches.size>4){
+            val keep=(listOf(0)+order).distinct().take(4).map { output.branches[it] }
+            output.branches.clear()
+            output.branches.addAll(keep)
+        }
+        val margin=if(beam[best] in extra)1.25 else 0.75
+        if(best==0 || scores[best]-scores[order[1]]<margin)return base
         return base.copy(sentence=beam[best],paths=(listOf(base.sentence)+base.paths).distinct())
     }
 

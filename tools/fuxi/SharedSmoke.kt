@@ -46,6 +46,40 @@ fun main(args:Array<String>){
     replay(pending,"xy",left,NextTransformer.Frame("x",left,NextTransformer(File(args.single()).readBytes())).also {
         it.branches.addAll(history.branches)
     },0)
+    // Current native menu dropped the complete path. Its constituents are
+    // still present at exactly the right offsets in different native hypotheses.
+    val edges=listOf(GraphEdge(0,before.first(),2.0),GraphEdge(0,split.first(),1.0),
+        GraphEdge(1,split.last(),1.0))
+    val lattice=base.copy(graph=edges)
+    check(model.refine(lattice,"xy",left){true}===lattice)
+    val expanded=NextTransformer.Frame("xy",left,model)
+    val winner=model.refine(lattice,"xy",left,history,expanded){true}
+    check(winner.sentence==split && split !in lattice.paths && expanded.reused==1)
+    check(winner==model.refine(lattice,"xy",left,history,reuseScores=false){true})
+    for(bad in listOf(edges.dropLast(1),edges.drop(1),edges.take(2)+edges.last().copy(begin=0),
+        edges.take(2)+edges.last().copy(score= -5.0),
+        listOf(edges.first(),edges[1].copy(segment=split.first().copy(scheme="other")),edges.last()))){
+        val rejected=base.copy(graph=bad)
+        check(model.refine(rejected,"xy",left,history){true}===rejected)
+    }
+    check(model.refine(lattice,"xy",left,history){false}===lattice)
+    check(model.refine(lattice,"xy","",history){true}===lattice)
+    println("Graph-only extension: promoted new path, rejected missing/shifted/weak/wrong-scheme evidence")
+    // Synthetic ambiguous code. The challenger has higher likelihood but
+    // insufficient margin on the first key. Only the second key disambiguates.
+    val a=Segment("吃","x","pinyin")
+    val b=Segment("餐","x","pinyin")
+    val c=Segment("吃","y","pinyin")
+    val ambiguous=Choices(listOf(a),listOf(a,b),listOf(listOf(b)))
+    val unresolved=NextTransformer.Frame("x","",model)
+    check(model.refine(ambiguous,"x","",output=unresolved){true}===ambiguous)
+    val delta=unresolved.branches[1].likelihood-unresolved.branches[0].likelihood
+    check(delta in 0.0..1.0)
+    val continued=Choices(listOf(a,c),listOf(a),graph=listOf(
+        GraphEdge(0,a,1.0),GraphEdge(0,b,1.0),GraphEdge(1,c,1.0)))
+    check(model.refine(continued,"xy",""){true}===continued)
+    check(model.refine(continued,"xy","",unresolved){true}.sentence==listOf(b,c))
+    println("Ambiguity replay: first delta=$delta deferred, later evidence changed unconfirmed prefix")
     val sameText=base.copy(paths=listOf(listOf(Segment("苹","x","test"),Segment("果","y","test"))))
     check(model.refine(sameText,"xy",left){true}===sameText)
     println("Frame replay: exact reuse 1, cold equivalence 6/6, same-text boundary stable")

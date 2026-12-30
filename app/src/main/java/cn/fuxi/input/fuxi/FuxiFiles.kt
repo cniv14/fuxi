@@ -250,7 +250,8 @@ internal class FuxiFiles(private val context: Context) {
         if(mask!=0) {
             prepare()
             groups.add(FuxiEngine.lookup(code,builtins.singleOrNull() ?: Scheme.Mixed,
-                p.student,mask,p.number("english_case",4),p.flag("gpu",false),keys))
+                p.student,mask,p.number("english_case",4),p.flag("gpu",false),keys,
+                lattice=p.string("rank_mode")=="shared" && p.flag("shared_paths",false)))
         }
         if(selected.none { it.root!=null }) return mergeChoices(code,groups)
         val spellings=keys.spellings(code,groups.firstOrNull())

@@ -16,10 +16,12 @@ internal val defaultMask=Scheme.Pinyin.bit or Scheme.English.bit
 
 internal data class Segment(val text: String, val code: String, val scheme: String)
 
+internal data class GraphEdge(val begin:Int,val segment:Segment,val score:Double)
+
 internal data class Choices(val sentence:List<Segment>,val words:List<Segment>,
     val paths:List<List<Segment>> = emptyList(),val alternatives:Set<Segment> = emptySet(),
     // Native scores are relative to the current graph only. Never compare across schemes.
-    val tailScores:Map<List<Segment>,Double> = emptyMap()) {
+    val tailScores:Map<List<Segment>,Double> = emptyMap(),val graph:List<GraphEdge> = emptyList()) {
     val text = sentence.joinToString("") { it.text }
 }
 
@@ -81,13 +83,13 @@ internal object FuxiEngine {
         }
     }
 
-    fun lookup(code: String, scheme: Scheme, rerank: Boolean, mask: Int = 7, englishCase: Int = 4, gpu:Boolean=false,keys:List<String> = emptyList()): Choices {
+    fun lookup(code: String, scheme: Scheme, rerank: Boolean, mask: Int = 7, englishCase: Int = 4, gpu:Boolean=false,keys:List<String> = emptyList(),lattice:Boolean=false): Choices {
         val literal = Segment(code, code, "raw")
         val fallback = Choices(listOf(literal), listOf(literal))
         if (!ready || code.isEmpty()) return fallback
         val alternatives=keys.takeIf { it.size==code.length && it.any { group -> group.length>1 } }?.joinToString(" ")
         val result = decode(code, scheme.ordinal, mask, englishCase,alternatives) ?: return fallback
-        return parse(code, result, if (rerank) student else null,gpu)
+        return parse(code, result, if (rerank) student else null,gpu,lattice)
     }
 
     // External Rime translators expose rank but no comparable numeric decoder
@@ -143,7 +145,7 @@ internal object FuxiEngine {
         joinToString("") { it.text }, -0.55f*rank, size, count { it.scheme=="raw" },
         count { it.scheme=="english" },count { it.scheme=="wubi86" })
 
-    internal fun parse(code: String, result: ByteArray, model: Student?,gpu:Boolean=false): Choices {
+    internal fun parse(code: String, result: ByteArray, model: Student?,gpu:Boolean=false,lattice:Boolean=false): Choices {
         val json = JSONObject(result.decodeToString())
         val menu = json.getJSONArray("menu")
         if (menu.length() == 0) {
@@ -177,10 +179,27 @@ internal object FuxiEngine {
         }
         val tails=json.optJSONArray("tails")
         val varied=if(tails==null) emptyList() else List(tails.length()) { parts(tails.getJSONObject(it)) }
+        // Only current-query native paths witness edges. No guesses from menu labels.
+        val edges=linkedSetOf<GraphEdge>()
+        if(lattice && model!=null && code.length in 2..64){
+            for(source in listOfNotNull(tails,paths))for(i in 0 until minOf(source.length(),10)){
+                val a=source.getJSONObject(i).getJSONArray("segments")
+                for(j in 0 until minOf(a.length(),8)){
+                    if(edges.size>=48)break
+                    val obj=a.getJSONObject(j)
+                    val score=obj.optDouble("edgeScore")
+                    if(!score.isFinite())continue
+                    val part=segment(obj)
+                    val at=obj.getInt("begin")
+                    if(part.scheme in setOf("pinyin","natural","wubi86") && part.code.isNotEmpty() &&
+                        code.startsWith(part.code,at))edges.add(GraphEdge(at,part,score))
+                }
+            }
+        }
         return Choices(sentence,(ranked.map { it.first() } + words).distinctBy { it.text to it.code },varied,
             tailScores=varied.indices.mapNotNull { i ->
                 tails!!.getJSONObject(i).optDouble("score").takeIf { it.isFinite() }?.let { varied[i] to it }
-            }.toMap())
+            }.toMap(),graph=edges.toList())
     }
 }
 
@@ -197,7 +216,7 @@ internal fun mergeChoices(code:String,groups:List<Choices>):Choices {
             for(group in ordered) group.words.getOrNull(i)?.let { add(it) }
     }
     return ordered.first().copy(words=interleaved.distinctBy { it.text to it.code },paths=groups.flatMap { it.paths },
-        tailScores=ordered.asReversed().flatMap { it.tailScores.toList() }.toMap())
+        graph=emptyList(),tailScores=ordered.asReversed().flatMap { it.tailScores.toList() }.toMap())
 }
 
 /** A full replacement keeps the following words. A shorter match re-decodes the remaining code. */
