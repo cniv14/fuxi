@@ -102,6 +102,13 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private val cuts=mutableSetOf<Int>()
     private val joins=mutableSetOf<Join>()
     private var cloudJob:Job?=null
+    private var rankJob:Job?=null
+    private var lastRankAt=-1000L
+    private var blockedRank=-1L
+    private fun freezeRank(){
+        blockedRank=serial
+        rankJob?.cancel()
+    }
     private val portableTap=ThemeMedia.Tap()
     private var media:ThemeMedia?=null
     private var mediaMask=0
@@ -492,6 +499,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         waiting=false
         serial++
         lookupJob?.cancel()
+        rankJob?.cancel()
         cloudJob?.cancel()
         deferredInput.clear()
         keys.forEach { it.cancel() }
@@ -837,10 +845,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun lookup(index:Int?) {
+        if(composing)predictionEpoch++
         if(::preview.isInitialized)preview.rolling=-1
         serial++
         resolvingGlide=false
         lookupJob?.cancel()
+        rankJob?.cancel()
         cloudJob?.cancel()
         page=0
         val old=choices
@@ -965,12 +975,57 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
     }
 
+    private fun scheduleRank(ticket:Long,menu:RankedMenu){
+        val mode=prefs.string("rank_mode")
+        if(mode !in listOf("llm","auto") || !personal || !prefs.student || latin || upperQuery)return
+        val profiles=AiProfiles(ime)
+        val grant=profiles.rankGrant ?: return
+        if(profiles.url(profiles.rankSlot).isBlank())return
+        val connection=ime.currentInputConnection ?: return
+        val base=menu.base
+        if(CandidateRank.slots(base.words).size<2)return
+        val limit=prefs.number("rank_limit",48)
+        val code=pending
+        val schemes=selection
+        fun current()=ticket==serial && blockedRank!=ticket && choices===menu.shown && pending==code &&
+            personal && isShown && composing && !waiting && !group && draft==null && screen==null &&
+            !latin && !upperQuery && !englishRun && !preview.touching && pressed.isEmpty() &&
+            cloudMenuAvailable(page,preview.rolling,preview.browsing) && connection===ime.currentInputConnection &&
+            selection==schemes && prefs.student && profiles.rankGrant==grant &&
+            prefs.string("rank_mode")==mode && prefs.number("rank_limit",48)==limit &&
+            ime.currentInputEditorInfo?.let { permitsHistory(it) &&
+                it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0 }==true
+        rankJob=ime.serviceScope.launch {
+            kotlinx.coroutines.delay(maxOf(360L,lastRankAt+1000-SystemClock.elapsedRealtime()))
+            if(!current())return@launch
+            try {
+                val prefix=withContext(Dispatchers.IO){
+                    CandidateRank.context(connection.getTextBeforeCursor(256,0)?.toString().orEmpty())
+                }
+                if(!current() || !CandidateRank.enabled(mode,true,true,prefix.codePointCount(0,prefix.length),limit))return@launch
+                lastRankAt=SystemClock.elapsedRealtime()
+                val ranked=CandidateRank.resolve(base.words,prefix,::current){CloudService.rank(prefs,grant,prefix,base.words)}
+                if(current())CloudService.rankStatus=grant to (ranked!=null)
+                if(ranked==null)return@launch
+                if(current() && ranked!=base.words){
+                    choices=menu.rank(ranked)
+                    render()
+                }
+            } catch(e:CancellationException){throw e}
+              catch(_:Exception){ /* Keep the already visible local menu. */ }
+        }
+    }
+
     private fun scheduleCloud(ticket:Long,selected:List<Mode>) {
         val code=pending
-        if(prefs.pure || !CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)) return
+        val cloud=!prefs.pure && CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)
+        if(!cloud && prefs.string("rank_mode","local")=="local")return
+        val menu=RankedMenu(choices ?: return)
+        scheduleRank(ticket,menu)
+        if(!cloud)return
         // Scheme aliases, learned words, editor contents and the fixed prefix stay local.
-        val base=choices ?: return
-        fun current()=ticket==serial && choices===base && pending==code &&
+        val base=menu.base
+        fun current()=ticket==serial && blockedRank!=ticket && choices===menu.shown && pending==code &&
             cloudMenuAvailable(page,preview.rolling,preview.browsing) && !prefs.pure &&
             CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)
         val types=selected.map { it.scheme?.label ?: "Rime" }.distinct()
@@ -988,7 +1043,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(unique.isEmpty()) return@launch
             val order=withContext(profile.io) { profile.priorities() }
             if(preview.touching || !current()) return@launch
-            choices=base.withSuggestions(order.order(local.take(2)+unique.take(1)+local.drop(2)+unique.drop(1)),base.alternatives.toList())
+            choices=menu.cloud(base.withSuggestions(order.order(local.take(2)+unique.take(1)+local.drop(2)+unique.drop(1)),base.alternatives.toList()))
             render()
         }
     }
@@ -1263,6 +1318,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val parts=fixed+choices?.sentence.orEmpty()
         val caret=if(index in parts.indices) parts.take(index+1).sumOf { it.code.length } else code.length
         draft=CodeDraft(code,caret.coerceAtMost(code.length))
+        rankJob?.cancel()
         cloudJob?.cancel()
         render()
     }
@@ -1842,6 +1898,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var nextContext=""
     private var nextWords=emptyList<String>()
     private var nextStamp=0L
+    private var predictionEpoch=0L
+    private var lastPredictionAt=-1000L
+    private var predictionPermission:String?=null
     private val expireNext=Runnable {
         forgetNext()
         if(!composing && !group && isShown)render()
@@ -1851,16 +1910,19 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         nextJob?.cancel()
         nextJob=null
         nextSnapshotActive=false
+        predictionPermission=null
         nextWords=emptyList()
         nextContext=""
     }
     fun editorCaretMoved(){
+        freezeRank()
         if(!nextSnapshotActive)return
         val visible=nextWords.isNotEmpty()
         forgetNext()
         if(visible && !composing && !group && isShown)render()
     }
     private fun nextAfter(value:String){
+        val epoch=predictionEpoch
         val now=SystemClock.elapsedRealtime()
         val recent=if(now-nextStamp<10000)nextContext else ""
         forgetNext()
@@ -1917,6 +1979,38 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             nextWords=result.second
             postDelayed(expireNext,8000)
             render()
+            val mode=prefs.string("predict_mode")
+            if(mode!="llm" && mode!="auto")return@launch
+            val ai=AiProfiles(ime)
+            val grant=ai.predictGrant ?: return@launch
+            val prefix=CandidateRank.context(left)
+            val limit=prefs.number("predict_limit",48)
+            if(!CandidateRank.enabled(mode,true,true,prefix.codePointCount(0,prefix.length),limit))return@launch
+            fun current()=epoch==predictionEpoch && context==nextContext && nextSnapshotActive &&
+                personal && !composing && isShown && !waiting && !editing && screen==null && !group &&
+                connection===ime.currentInputConnection && !preview.touching && !preview.browsing &&
+                ai.predictGrant==grant && prefs.flag("next_enabled") && prefs.string("predict_mode")==mode &&
+                prefs.number("predict_limit",48)==limit && ime.currentInputEditorInfo?.let {
+                    permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0 }==true
+            kotlinx.coroutines.delay(maxOf(180L,lastPredictionAt+650-SystemClock.elapsedRealtime()))
+            if(!current())return@launch
+            try {
+                // Verify that the editor still exposes the same suffix before transmitting.
+                val fresh=withContext(Dispatchers.IO){
+                    CandidateRank.context(connection.getTextBeforeCursor(256,0)?.toString().orEmpty())
+                }
+                if(!current() || fresh!=prefix || prefix.isBlank())return@launch
+                lastPredictionAt=SystemClock.elapsedRealtime()
+                val generated=kotlinx.coroutines.withTimeoutOrNull(2600){CloudService.predict(prefs,grant,prefix,result.first)}
+                if(current())CloudService.predictStatus=grant to (generated!=null)
+                if(generated==null)return@launch
+                if(current()){
+                    predictionPermission=grant
+                    nextWords=generated
+                    render()
+                }
+            } catch(e:CancellationException){throw e}
+              catch(_:Exception){ if(current())CloudService.predictStatus=grant to false }
         }
     }
     private fun toolbar() {
@@ -1964,7 +2058,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             preview.nativeFrame=null
             val words=nextWords.map { Segment(it,"","prediction") }
             preview.render(emptyList(),"",Choices(emptyList(),words),pick={ item ->
-                if(!composing && personal && prefs.flag("next_enabled") && item.text in nextWords && ime.commitText(item.text)){
+                if(!composing && personal && prefs.flag("next_enabled") && item.text in nextWords &&
+                    (predictionPermission==null || predictionPermission==AiProfiles(ime).predictGrant &&
+                        prefs.string("predict_mode") in listOf("llm","auto")) && ime.commitText(item.text)){
                     nextAfter(item.text)
                     render()
                 }
@@ -2059,6 +2155,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var edgeDirection=0
     private var returning=false
     override fun dispatchTouchEvent(e:android.view.MotionEvent):Boolean {
+        if(e.actionMasked==android.view.MotionEvent.ACTION_DOWN){freezeRank();predictionEpoch++}
         if(canAnimate)scene.touch(e)
         when(e.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
@@ -2308,6 +2405,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(waiting || words.isEmpty()) return
         cloudJob?.cancel()
         val start=preview.nativeFrame?.selected ?: 0
+        freezeRank()
         preview.rolling=((start+steps)%words.size+words.size)%words.size
         render()
     }

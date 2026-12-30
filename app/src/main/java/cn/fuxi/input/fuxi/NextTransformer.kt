@@ -73,6 +73,8 @@ internal class NextTransformer(bytes:ByteArray){
         }
     }
     private val vocab:Array<String>
+    private val boundaries by lazy { vocab.filter { it.length in 2..6 }.toHashSet() }
+    fun knownWord(word:String)=word in boundaries
     private val ids=IntArray(65536)
     private val embedding:FloatArray
     private val position:FloatArray

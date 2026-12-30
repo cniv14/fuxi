@@ -553,6 +553,45 @@ fun main(args: Array<String>) = runBlocking {
     check(Priorities(mapOf(hello to -1)).apply(options).text==secondChoice.text)
     check(Priorities(mapOf(secondChoice to 100)).apply(options).text==secondChoice.text)
     check(nextPriority(1,WordAction.Forget)==0 && nextPriority(3,WordAction.Lower)==2)
+    run {
+        val r=CandidateRank
+        check(!r.enabled("local",true,true,100,48) && !r.enabled("auto",true,true,47,48))
+        check(r.enabled("auto",true,true,48,48) && r.enabled("llm",true,true,0,48))
+        check(!r.enabled("llm",false,true,100,48) && !r.enabled("llm",true,false,100,48))
+        check(r.context("不可见\n"+"🌙".repeat(130))=="🌙".repeat(128))
+        val words=listOf(Segment("苹果","secret","imported"),Segment("abc","xyz","raw"),Segment("晴朗","other","pinyin"))
+        val payload=r.request("test","天气",r.slots(words).map { words[it].text })
+        check("secret" !in payload && "xyz" !in payload && "天气" in payload)
+        check(r.endpoint("https://example.org/v1/chat/completions")=="https://example.org/v1/completions")
+        check("messages" !in payload && org.json.JSONObject(payload).getBoolean("echo"))
+        val ok="""{"choices":[
+            {"index":1,"text":"天气晴朗","logprobs":{"tokens":["天气","晴","朗"],"token_logprobs":[null,-0.1,-0.5]}},
+            {"index":0,"text":"天气苹果","logprobs":{"tokens":["天气","苹果"],"token_logprobs":[null,-0.4]}}]}"""
+        val moved=checkNotNull(r.resolve(words,"天气",{true}){ok})
+        check(moved[0]===words[2] && moved[1]===words[1] && moved[2]===words[0])
+        val baseMenu=Choices(emptyList(),words)
+        val remote=Segment("云端","code","cloud")
+        val augmented=baseMenu.copy(words=listOf(words[0],remote,words[1],words[2]))
+        val merged=listOf(words[2],remote,words[1],words[0])
+        RankedMenu(baseMenu).apply { rank(moved);check(cloud(augmented).words==merged) }
+        RankedMenu(baseMenu).apply { cloud(augmented);check(rank(moved).words==merged) }
+        for(bad in listOf(ok.replace("index\":1","index\":0"),ok.replace("晴朗","晴空"),
+            ok.replace("-0.5","0.1"),ok.replace("天气\",\"晴","天气晴\",\""), "{}"))
+            check(r.resolve(words,"天气",{true}){bad}==null)
+        val dist="""{"choices":[{"logprobs":{"tokens":["晴","朗"],"token_logprobs":[-0.1,-0.02],
+            "top_logprobs":[{"晴":-0.1,"热":-1.5,"<script>":-0.5},{"朗":-0.02,"天":-1.1}]}}]}"""
+        val suggestions=NextWordLlm.parse(dist){it=="晴朗"}
+        check(suggestions==listOf("晴朗","晴","热"))
+        val follow=org.json.JSONObject(NextWordLlm.request("test","天气"+suggestions.first()))
+        check(follow.getString("prompt")=="天气晴朗" && !follow.has("messages"))
+        check(runCatching { NextWordLlm.parse(ok){true} }.isFailure)
+        var active=true
+        check(r.resolve(words,"天气",{active}){active=false;ok}==null)
+        check(r.resolve(words,"天气",{false}){active=true;ok}==null && !active)
+        check(r.resolve(words,"天气",{true},10){kotlinx.coroutines.delay(100);ok}==null)
+        check(r.resolve(words,"天气",{true}){error("offline")}==null)
+        println("LLM rank: threshold, minimal request, permutation, stale, timeout and fallback OK")
+    }
     check(CloudProtocol.eligible("nihao",true,true,false))
     check(!CloudProtocol.eligible("nihao",true,false,false) && !CloudProtocol.eligible("nihao",true,true,true))
     check(!CloudProtocol.eligible("nihao",false,true,false) && !CloudProtocol.eligible("a123b",true,true,false))

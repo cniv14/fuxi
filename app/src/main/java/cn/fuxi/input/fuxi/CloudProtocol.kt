@@ -70,3 +70,144 @@ internal object CloudProtocol {
             it.all { c -> c in '㐀'..'䶿' || c in '一'..'鿿' } }.distinct().take(3).map { Segment(it,code,"cloud") }
     }
 }
+
+// No editor identifiers, raw codes or generated text cross this boundary.
+internal object CandidateRank {
+    fun enabled(mode:String,grant:Boolean,personal:Boolean,length:Int,threshold:Int)=
+        grant && personal && (mode=="llm" || mode=="auto" && length>=threshold.coerceIn(8,128))
+
+    fun context(text:String):String {
+        val line=text.substringAfterLast('\n').substringAfterLast('\r')
+        return line.substring(line.offsetByCodePoints(line.length,-minOf(128,line.codePointCount(0,line.length))))
+            .trimStart { Character.isLowSurrogate(it) }
+    }
+
+    private val special=setOf("raw","path","whole","cloud")
+    fun slots(words:List<Segment>)=words.indices.asSequence().filter {
+        val w=words[it]
+        w.scheme !in special && w.text.length in 1..32 &&
+            w.text.all { ch -> ch in '一'..'鿿' || ch in '㐀'..'䶿' }
+    }.take(8).toList()
+
+    fun endpoint(chat:String):String {
+        val source=CloudProtocol.endpoint(chat)
+        require(source.endsWith("/chat/completions"))
+        return source.removeSuffix("/chat/completions")+"/completions"
+    }
+
+    fun prefix(text:String)=context(text).ifEmpty { "\n" }
+
+    fun request(model:String,left:String,values:List<String>):String {
+        require(values.size in 2..8)
+        return JSONObject().put("model",model).put("prompt",JSONArray(values.map { prefix(left)+it }))
+            .put("echo",true).put("logprobs",1).put("max_tokens",0).put("temperature",0).toString()
+    }
+
+    suspend fun resolve(words:List<Segment>,left:String,current:()->Boolean,timeout:Long=2600,
+                        fetch:suspend ()->String):List<Segment>? {
+        if(!current())return null
+        return try {
+            val raw=kotlinx.coroutines.withTimeoutOrNull(timeout){ fetch() } ?: return null
+            if(current())reorder(words,left,raw) else null
+        } catch(e:kotlinx.coroutines.CancellationException){throw e}
+          catch(_:Exception){null}
+    }
+
+    // Legacy Completions echo. Reject a token straddling the prefix rather than
+    // charging candidate A for context bytes that candidate B did not score.
+    fun reorder(words:List<Segment>,left:String,response:String):List<Segment> {
+        val ids=slots(words)
+        val prefix=prefix(left)
+        val rows=JSONObject(response).getJSONArray("choices")
+        require(ids.size>=2 && rows.length()==ids.size)
+        val scores=DoubleArray(ids.size){Double.NaN}
+        for(i in ids.indices){
+            val row=rows.getJSONObject(i)
+            val index=row.get("index") as Int
+            require(index in ids.indices && scores[index].isNaN())
+            val expected=prefix+words[ids[index]].text
+            require(row.get("text")==expected)
+            val logs=row.getJSONObject("logprobs")
+            val tokens=logs.getJSONArray("tokens")
+            val probs=logs.getJSONArray("token_logprobs")
+            require(tokens.length()==probs.length() && tokens.length() in 2..512)
+            var offset=0
+            var sum=0.0
+            var count=0
+            for(j in 0 until tokens.length()){
+                val token=tokens.get(j) as String
+                require(token.isNotEmpty() && expected.startsWith(token,offset))
+                if(offset>=prefix.length){
+                    sum+=probability(probs.get(j))
+                    count++
+                }else require(offset+token.length<=prefix.length)
+                offset+=token.length
+            }
+            require(count>0 && offset==expected.length && sum.isFinite())
+            scores[index]=sum/count
+        }
+        val order=ids.indices.sortedByDescending { scores[it] }
+        return words.toMutableList().apply { ids.forEachIndexed { i,id -> this[id]=words[ids[order[i]]] } }
+    }
+}
+
+private fun probability(value:Any)=(value as Number).toDouble().also { require(it.isFinite() && it<=0) }
+
+internal object NextWordLlm {
+    fun request(model:String,left:String)=JSONObject().put("model",model)
+        .put("prompt",CandidateRank.prefix(left)).put("temperature",0)
+        .put("max_tokens",4).put("logprobs",5).put("echo",false).toString()
+
+    // Top-k continuations at each step are conditioned only on the actual greedy path.
+    // Use the installed lexicon for multi-character boundaries, never commit a free-form reply.
+    fun parse(response:String,known:(String)->Boolean):List<String> {
+        val rows=JSONObject(response).getJSONArray("choices")
+        require(rows.length()==1)
+        val logs=rows.getJSONObject(0).getJSONObject("logprobs")
+        val tokens=logs.getJSONArray("tokens")
+        val probs=logs.getJSONArray("token_logprobs")
+        val top=logs.getJSONArray("top_logprobs")
+        require(tokens.length() in 1..4 && tokens.length()==probs.length() && top.length()==tokens.length())
+        val scores=mutableMapOf<String,Double>()
+        var path=""
+        var sum=0.0
+        val han=Regex("[一-鿿㐀-䶿]{1,6}")
+        for(i in 0 until tokens.length()){
+            val options=top.getJSONObject(i)
+            require(options.length() in 1..5)
+            for(token in options.keys()){
+                val score=(sum+probability(options.get(token)))/(i+1)
+                val word=path+token
+                if(token.isNotEmpty() && han.matches(word) && (word.length==1 || known(word)))
+                    scores[word]=maxOf(scores[word] ?: Double.NEGATIVE_INFINITY,score)
+            }
+            val next=tokens.get(i) as String
+            sum+=probability(probs.get(i))
+            if(next.isEmpty() || !han.matches(path+next))break
+            path+=next
+        }
+        return scores.keys.sortedByDescending { scores[it]!! }.take(8).also { require(it.isNotEmpty()) }
+    }
+}
+
+/** Two independent jobs may finish in either order. Only permute surviving
+ * original segments; leave cloud insertions and unrelated slots untouched. */
+internal class RankedMenu(val base:Choices){
+    private var augmented=base
+    private var order:List<Segment>?=null
+    var shown=base
+        private set
+    fun cloud(menu:Choices):Choices { augmented=menu;return merge() }
+    fun rank(words:List<Segment>):Choices { order=words;return merge() }
+    private fun merge():Choices {
+        val ranked=order ?: return augmented.also { shown=it }
+        if(augmented===base)return base.copy(words=ranked).also { shown=it }
+        val ids=CandidateRank.slots(base.words)
+        val slots=augmented.words.indices.filter { i -> ids.any { base.words[it]===augmented.words[i] } }
+        val retained=ids.map { ranked[it] }.filter { word -> slots.any { augmented.words[it]===word } }
+        if(retained.size!=slots.size)return shown
+        val words=augmented.words.toMutableList()
+        slots.forEachIndexed { i,id -> words[id]=retained[i] }
+        return augmented.copy(words=words).also { shown=it }
+    }
+}

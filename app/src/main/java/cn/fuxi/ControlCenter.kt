@@ -3146,14 +3146,14 @@ class ControlCenter : ComponentActivity() {
         }
         val profiles=AiProfiles(this)
         card("服务与密钥"){
-            note("默认服务用于主题工作室。原有独立设置保留。关联后跟随默认模型和密钥，手动保存模型可单独覆盖。更换地址必须重新关联。")
+            note("默认服务用于主题工作室、候选重排与下一词预测。原有独立设置保留。关联后跟随默认模型和密钥，手动保存模型可单独覆盖。更换地址必须重新关联。")
             note("工作室 · "+(profiles.url(profiles.studio).ifEmpty { "未配置" }))
             note("润色 · "+(if(ai.linked)"关联默认密钥" else if(ai.hasPolish)"独立密钥" else "未配置"))
             note("云候选 · "+when(p.string("cloud_key")){"@default"->"关联默认密钥";""->"未配置";else->"独立密钥"})
         }
-        for(slot in listOf("default","studio")){
+        for(slot in listOf("default","studio","rank","predict")){
             val common=slot=="default"
-            card(if(common)"默认 AI 服务" else "主题工作室 · 独立服务"){
+            card(if(common)"默认 AI 服务" else if(slot=="rank")"候选重排 · 独立服务" else if(slot=="predict")"下一词预测 · 独立服务" else "主题工作室 · 独立服务"){
                 note(if(common)"主题工作室默认使用此服务。润色和云候选可分别关联。地址变更后需重新关联，不会跨地址使用密钥。"
                     else "不设置时沿用默认服务。首次填写相同地址和独立模型时，密钥留空可关联默认密钥。")
                 val url=field("HTTPS · Chat Completions",profiles.url(slot))
@@ -3164,7 +3164,7 @@ class ControlCenter : ComponentActivity() {
                         url.setText(provider.endpoint);model.setText(provider.model);key.text.clear()
                     } }
                 }
-                if(common)note("保存或清除默认服务后，已关联的云候选会关闭，请按需重新开启。")
+                if(common)note("保存或清除默认服务后，重排、预测联网及已关联的云候选会关闭，请按需重新开启。")
                 line {
                     button("保存",true){
                         val values=listOf(url,model,key).map { it.text.toString().trim() }
@@ -3356,9 +3356,59 @@ class ControlCenter : ComponentActivity() {
     }
 
     private var expandCloud=false
+    private fun LinearLayout.llmBackend(predict:Boolean){
+            val feature=if(predict)"预测" else "重排"
+            val modeKey=if(predict)"predict_mode" else "rank_mode"
+            val limitKey=if(predict)"predict_limit" else "rank_limit"
+            val ai=AiProfiles(this@ControlCenter)
+            fun consent(on:Boolean)=if(predict)ai.predictConsent(on) else ai.rankConsent(on)
+            val slot=if(predict)ai.predictSlot else ai.rankSlot
+            val endpoint=runCatching { CandidateRank.endpoint(ai.url(slot)) }.getOrDefault("")
+            val mode=p.string(modeKey,"local")
+            val url=ai.url(slot)
+            val model=ai.model(slot)
+            val allowed=(if(predict)ai.predictGrant else ai.rankGrant)!=null
+            val limit=p.number(limitKey,48)
+            val status=when {
+                !(if(predict)p.flag("next_enabled") else p.student) -> if(predict)"预测已关闭" else "排序关闭或纯 Rime 模式"
+                mode=="local" -> "本地"
+                !allowed || endpoint.isEmpty() || p.flag("private",false) -> "本地回退 · 请检查联网授权、服务和无痕状态"
+                mode=="auto" -> "自动 · 满 ${limit} 字时请求 LLM"
+                else -> "LLM · 不限上下文长度"
+            }
+            note("当前 · $status")
+            val last=if(predict)CloudService.predictStatus else CloudService.rankStatus
+            if(mode!="local" && last!=null && last.first==(if(predict)ai.predictGrant else ai.rankGrant))
+                note(if(last.second)"上次请求 · 已取得 token 概率" else "上次请求 · 服务不兼容、超时或不可用，已回退本地")
+            line {
+                for((id,title) in listOf("local" to "本地","llm" to "LLM","auto" to "自动")){
+                    button(title,mode==id){
+                        p.set(modeKey,id)
+                        p.set(if(predict)"next_enabled" else "model_enabled",true)
+                        show()
+                    }
+                }
+            }
+            if(mode=="auto")slider("自动切换阈值（光标前当前行字符数）",limitKey,8,128,48)
+            item("LLM · "+model.ifEmpty { "配置 AI 服务" },endpoint.ifEmpty { "配置默认服务或单项独立服务" }){go(18)}
+            note(if(predict)"需支持原始 Completions 的 top_logprobs，最多推理 4 个 token。仅支持聊天的服务不兼容，回退本地。"
+                else "需支持原始 Completions 批量 echo 和 token_logprobs。仅支持聊天的服务不兼容，回退本地。")
+            note(if(predict)"每次上屏后由所选服务预测下一词，点选才输入。等待或失败时使用本地 Transformer。" else "仅重排前 8 个合格中文候选。先显示本地顺序，触摸、超时或服务不可用时保留本地结果。修改服务需重新授权。")
+            button(if(allowed)"关闭 LLM ${feature}联网" else "允许 LLM ${feature}联网",allowed){
+                if(allowed){consent(false);show()}
+                else if(endpoint.isEmpty()){toast("请先配置 AI 服务");go(18)}
+                else confirm("允许使用该服务的密钥向 $endpoint（$model）发送光标前当前行最多 128 个字符${if(predict)"" else "及最多 8 个中文候选"}？内容可能涉及隐私。与云候选独立，可随时关闭。"){
+                    if(slot==(if(predict)ai.predictSlot else ai.rankSlot) && url==ai.url(slot) && model==ai.model(slot))consent(true)
+                    show()
+                }
+            }
+    }
+
     private fun models() {
         card("上屏后预测"){
-            toggle("本地 Transformer 预测","next_enabled",true,true)
+            toggle("启用下一词预测","next_enabled",true,true)
+            llmBackend(true)
+            note("本地 Transformer · 也用于 LLM 等待和回退")
             val selected=if(p.string("next_model","large")=="large")"large" else files.predictor(p.string("next_model"))?.name ?: "builtin"
             val ids=listOf("builtin","large")+files.predictors.listFiles().orEmpty().filter { it.isFile && it.extension=="bin" }.map { it.name }.sorted()
             for(id in ids){
@@ -3377,14 +3427,14 @@ class ControlCenter : ComponentActivity() {
                 }
             }
             button("导入预测模型 · FXT1 / FXT2"){pick("predictor")}
-            note("上屏后在本机读取编辑器允许提供的上下文，结合光标两侧和重复短语预测 8 个字词。上下文不保存、不上传，隐私输入时关闭。")
+            note("本地模型在本机读取编辑器允许提供的上下文，结合光标两侧和重复短语预测 8 个字词。本地模型不上传，隐私输入时关闭。")
         }
         card {
             item("云端候选 · "+if(p.flag("cloud_on",false)) "已开启" else "已关闭","前往 AI 服务管理端点、模型和密钥"){
                 expandCloud=true;go(18)
             }
         }
-        card("本地推理") {
+        card("模型排序") {
             toggle("启用模型排序","model_enabled",true,true)
             toggle("尝试使用 GPU 加速","gpu",false,true)
             val device=if(!p.flag("gpu",false)) "CPU" else when(Student.lastGpu) {
@@ -3393,9 +3443,12 @@ class ControlCenter : ComponentActivity() {
                 null -> "下次排序时检测 GPU"
             }
             note("计算设备 · "+device)
-            note(if(p.student) "所有已勾选方案在本机排序，包括导入的 Rime 方案。" else "已关闭 · 使用译码器原始顺序")
+            note(if(p.student) "已勾选方案先显示本地结果，包括导入的 Rime 方案。GPU 仅用于本地模型。" else "已关闭 · 使用译码器原始顺序")
         }
         card("选择排序模型") {
+            llmBackend(false)
+            note("本地模型 · 也用于 LLM 等待和回退")
+
             val ids=listOf("builtin")+files.models.listFiles().orEmpty().filter { it.extension=="bin" }.map { it.name }
             for(id in ids) {
                 val title=if(id=="builtin") "内置 · fxr-261226.1-2.4k" else id.removeSuffix(".bin")

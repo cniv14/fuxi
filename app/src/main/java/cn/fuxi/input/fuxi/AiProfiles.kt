@@ -10,8 +10,20 @@ internal class AiProfiles(private val context:Context) {
     private val vault get()=PrivateSync(context).vault("cn.fuxi.profiles.v1")
     fun url(slot:String="default")=store.getString("$slot.url","").orEmpty()
     fun model(slot:String="default")=store.getString("$slot.model","").orEmpty()
+    val predictSlot get()=if(url("predict").isEmpty())"default" else "predict"
+    val predictGrant get()=store.getString("predict.allow",null)
+    fun predictConsent(on:Boolean){
+        store.edit().putString("predict.allow",if(on)java.util.UUID.randomUUID().toString() else null).apply()
+    }
+    val rankSlot get()=if(url("rank").isEmpty())"default" else "rank"
+    val rankGrant get()=store.getString("rank.allow",null)
+    fun rankConsent(on:Boolean){
+        store.edit().putString("rank.allow",if(on)java.util.UUID.randomUUID().toString() else null).apply()
+    }
     val studio get()=if(url("studio").isEmpty())"default" else "studio"
     private fun disableLinkedCandidates(slot:String){
+        if(slot=="predict" || slot=="default")predictConsent(false)
+        if(slot=="rank" || slot=="default")rankConsent(false)
         if(slot!="default")return
         val p=FuxiPrefs(context)
         if(p.string("cloud_key")=="@default")p.set("cloud_on",false)
@@ -23,7 +35,7 @@ internal class AiProfiles(private val context:Context) {
     fun save(slot:String,raw:String,model:String,key:String){
         val url=CloudProtocol.endpoint(raw)
         require(model.length in 1..128 && model.isNotBlank())
-        val inherit=slot=="studio" && key.isEmpty() && (this.url(slot)!=url || store.getString("$slot.token",null)=="@default")
+        val inherit=(slot=="studio" || slot=="rank" || slot=="predict") && key.isEmpty() && (this.url(slot)!=url || store.getString("$slot.token",null)=="@default")
         val token=key.ifBlank { token(if(inherit)"default" else slot,url) }
         require(token.length in 1..4096 && token.all { it.code in 33..126 })
         disableLinkedCandidates(slot)
@@ -35,7 +47,7 @@ internal class AiProfiles(private val context:Context) {
         val message="请先为此地址配置密钥"
         require(address.isNotEmpty() && url(slot)==address) { message }
         val stored=requireNotNull(store.getString("$slot.token",null)){message}
-        if(slot=="studio" && stored=="@default")return token("default",address)
+        if((slot=="studio" || slot=="rank" || slot=="predict") && stored=="@default")return token("default",address)
         val bytes=Base64.decode(stored,Base64.NO_WRAP)
         val pair=JSONArray(SyncCipher.crypt(vault,bytes,false).decodeToString())
         require(pair.getString(0)==address) { message }

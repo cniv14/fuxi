@@ -14,6 +14,9 @@ import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.*
 
 internal object CloudService {
+    // In-memory service health only, bound to a single consent generation.
+    var rankStatus:Pair<String,Boolean>?=null
+    var predictStatus:Pair<String,Boolean>?=null
     private val requests=Dispatchers.IO.limitedParallelism(2)
     private const val alias="cn.fuxi.cloud"
     private fun secret(create:Boolean):SecretKey {
@@ -65,12 +68,43 @@ internal object CloudService {
             cipher.doFinal(data,12,data.size-12).decodeToString()
         }
         val payload=CloudProtocol.request(model(p),code,schemes)
+        CloudProtocol.parse(post(url,key,payload,false){p.flag("cloud_on",false) && !p.flag("private",false)},code)
+    }
+
+    suspend fun rank(p:FuxiPrefs,grant:String,context:String,words:List<Segment>):String = withContext(requests) {
+        val profiles=AiProfiles(p.context)
+        val slot=profiles.rankSlot
+        val url=CloudProtocol.endpoint(profiles.url(slot))
+        val model=profiles.model(slot)
+        val key=profiles.token(slot,url)
+        val payload=CandidateRank.request(model,context,CandidateRank.slots(words).map { words[it].text })
+        post(CandidateRank.endpoint(url),key,payload,true){
+            profiles.rankGrant==grant && profiles.rankSlot==slot && profiles.url(slot)==url &&
+                profiles.model(slot)==model && p.student && !p.flag("private",false) &&
+                CandidateRank.enabled(p.string("rank_mode"),true,true,context.codePointCount(0,context.length),p.number("rank_limit",48))
+        }
+    }
+
+    suspend fun predict(p:FuxiPrefs,grant:String,left:String,modelWords:NextTransformer):List<String> = withContext(requests){
+        val ai=AiProfiles(p.context)
+        val slot=ai.predictSlot
+        val url=CloudProtocol.endpoint(ai.url(slot))
+        val model=ai.model(slot)
+        val key=ai.token(slot,url)
+        NextWordLlm.parse(post(CandidateRank.endpoint(url),key,NextWordLlm.request(model,left),true){
+            ai.predictGrant==grant && ai.predictSlot==slot && ai.url(slot)==url && ai.model(slot)==model &&
+                p.flag("next_enabled") && !p.flag("private",false) &&
+                CandidateRank.enabled(p.string("predict_mode"),true,true,left.codePointCount(0,left.length),p.number("predict_limit",48))
+        },modelWords::knownWord)
+    }
+
+    private suspend fun post(url:String,key:String,payload:String,ranking:Boolean,allowed:()->Boolean):String {
         val connection=URL(url).openConnection() as HttpsURLConnection
-        ensureActive()
+        currentCoroutineContext().ensureActive()
         try {
             connection.apply {
-                connectTimeout=3000
-                readTimeout=5500
+                connectTimeout=if(ranking)1200 else 3000
+                readTimeout=if(ranking)1800 else 5500
                 instanceFollowRedirects=false
                 useCaches=false
                 requestMethod="POST"
@@ -78,21 +112,26 @@ internal object CloudService {
                 setRequestProperty("Content-Type","application/json")
                 setRequestProperty("Authorization","Bearer $key")
             }
-            connection.outputStream.use { it.write(payload.toByteArray()) }
-            ensureActive()
+            check(allowed())
+            connection.outputStream.use {
+                currentCoroutineContext().ensureActive()
+                check(allowed())
+                it.write(payload.toByteArray())
+            }
+            currentCoroutineContext().ensureActive()
             check(connection.responseCode in 200..299)
             val bytes=ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buf=ByteArray(4096)
                 while(true) {
-                    ensureActive()
+                    currentCoroutineContext().ensureActive()
                     val n=input.read(buf)
                     if(n<0) break
                     require(bytes.size()+n<=65536)
                     bytes.write(buf,0,n)
                 }
             }
-            CloudProtocol.parse(bytes.toString("UTF-8"),code)
+            return bytes.toString("UTF-8")
         } finally { connection.disconnect() }
     }
 }
