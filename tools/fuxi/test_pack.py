@@ -68,6 +68,18 @@ class Creator(unittest.TestCase):
         doc["feedback"]={"version":1,"taps":[]}
         self.assertEqual(validate({"pack.json":json.dumps(doc).encode()}),doc)
 
+    def test_handbook_mixed_pages(self):
+        example=(DOC/"HANDBOOK.md").read_text(encoding="utf-8").split("## 组合与回读检查")[1].split("```json")[1].split("```")[0]
+        doc=validate({"pack.json":example.encode()})
+        doc["pages"]["full"]=doc.pop("layout")
+        files={"pack.json":json.dumps(doc).encode()}
+        out=self.tmp/"mixed.zip"
+        pack(files,out)
+        result=validate(read_files(out))
+        self.assertEqual({key:v["preset"] for key,v in result["pages"].items()},
+                         {"full":"nine","minimal26":"qwerty","numbers":"numbers"})
+        self.assertEqual(result["wheel"]["wheel_scale"],105)
+
     def test_v1_content_under_api2(self):
         for example in (DOC/"examples").iterdir():
             files=read_files(example)

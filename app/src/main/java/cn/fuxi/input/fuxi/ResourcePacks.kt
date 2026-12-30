@@ -84,22 +84,41 @@ internal object ResourcePacks {
             return read(source)
         }finally{stage.deleteRecursively()}
     }
+    // Copy only portable values. No media enablement, panel grant or content fingerprint.
+    fun applyMediaValues(c:Context,title:String,spec:JSONObject){
+        val prefs=PackAccess.store(c)
+        for(key in listOf("volume","opacity")){
+            val path="$title/$key"
+            if(prefs.contains(path))spec.put(key,prefs.getInt(path,0).coerceIn(0,100))
+        }
+    }
+
+    fun applyPalette(doc:JSONObject,current:InterfaceTheme){
+        val rows=JSONArray().put(current.json())
+        doc.optJSONArray("themes")?.let { list ->
+            for(i in 0 until list.length())if(list.getJSONObject(i).getString("name")!=current.name)rows.put(list.get(i))
+        }
+        require(rows.length()<=16) { "已有 16 套配色，请先选择主题内已有的配色，避免丢失预设" }
+        doc.put("themes",rows).put("defaultTheme",current.name)
+    }
+
     @Synchronized fun writeSettings(c:Context,source:File){
         require(InterfaceState.owner(c)==source.name)
         val file=File(expose(c,source),"pack.json")
         val doc=parse(file)
         require(doc.getString("id")+"-"+doc.getInt("version")==source.name)
         if(doc.getInt("api")==1)doc.put("api",2)
-        if(doc.has("layout"))doc.put("pages",(doc.optJSONObject("pages") ?: JSONObject()).put("full",doc.remove("layout")))
+        DefaultPages.normalize(doc)
         ThemeParts.save(c,doc)
         saveLayout(c,doc)
-        InterfaceState.current(c)?.let { current ->
-            val rows=JSONArray().put(current.json())
-            doc.optJSONArray("themes")?.let { list ->
-                for(i in 0 until list.length())if(list.getJSONObject(i).getString("name")!=current.name)rows.put(list.get(i))
-            }
-            require(rows.length()<=16)
-            doc.put("themes",rows).put("defaultTheme",current.name)
+        InterfaceState.current(c)?.let { applyPalette(doc,it) }
+        doc.optJSONObject("media")?.let { applyMediaValues(c,source.name,it) }
+        val installed=ThemeOption.parse(parse(File(source,"pack.json"))).associateBy { it.id }
+        ThemeOption.parse(doc).forEachIndexed { i,o ->
+            val previous=installed[o.id]
+            if(previous!=null && previous.copy(initial=o.initial)==o &&
+                InterfaceState.store(c).contains("option/"+source.name+"/"+o.id))
+                doc.getJSONArray("controls").getJSONObject(i).put("default",o.value(c,source.name))
         }
         val temp=File(file.parentFile,".settings.tmp")
         try {
@@ -113,7 +132,7 @@ internal object ResourcePacks {
         val saved=FuxiPrefs(c).string("key_layout")
         if(saved.isEmpty())return
         val custom=CustomLayout.read(saved)
-        val pages=doc.optJSONObject("pages") ?: JSONObject()
+        val pages=DefaultPages.normalize(doc)
         fun page(keys:KeyPage,target:String){
             val rows=JSONArray()
             for(row in keys.rows){
@@ -643,7 +662,7 @@ internal object ResourcePacks {
                 if(portable)continue
                 val pack=chosen(part) ?: continue
                 val src=parse(File(pack.dir,"pack.json"))
-                pages.put(target,if(src.has("layout"))src.getJSONObject("layout") else src.getJSONObject("pages").getJSONObject(target))
+                pages.put(target,DefaultPages.normalize(src).getJSONObject(target))
             }
             if(pages.length()>0)m.put("pages",pages)
             val files=mutableMapOf<File,String>()
@@ -694,9 +713,7 @@ internal object ResourcePacks {
             }
             base?.media?.let { media ->
                 val spec=JSONObject(media.spec.toString())
-                val prefs=PackAccess.store(c)
-                spec.put("opacity",prefs.getInt(base.title+"/opacity",media.opacity))
-                spec.put("volume",prefs.getInt(base.title+"/volume",media.volume))
+                applyMediaValues(c,base.title,spec)
                 for(role in ThemeMedia.SLOTS)if(spec.has(role)){
                     val original=spec.getString(role)
                     var name=original

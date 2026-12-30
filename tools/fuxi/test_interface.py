@@ -115,11 +115,21 @@ class Interface(unittest.TestCase):
         self.assertIn('m.put("themes"',export)
         # Only the media sliders may leave the local permission store.
         self.assertEqual([line.strip() for line in export.splitlines()
-                          if "PackAccess" in line or ("prefs" in line and "FuxiPrefs(c).let" not in line and "prefs.tone(" not in line)], [
+                          if "PackAccess" in line or ("prefs" in line and "FuxiPrefs(c).let" not in line and "prefs.tone(" not in line)], [])
+        self.assertIn('applyMediaValues(c,base.title,spec)',export)
+        media=packs.split('fun applyMediaValues(')[1].split('fun applyPalette(')[0]
+        self.assertEqual([line.strip() for line in media.splitlines()[1:] if line.strip()],[
             'val prefs=PackAccess.store(c)',
-            'spec.put("opacity",prefs.getInt(base.title+"/opacity",media.opacity))',
-            'spec.put("volume",prefs.getInt(base.title+"/volume",media.volume))',
-        ])
+            'for(key in listOf("volume","opacity")){',
+            'val path="$title/$key"',
+            'if(prefs.contains(path))spec.put(key,prefs.getInt(path,0).coerceIn(0,100))',
+            '}', '}'])
+        self.assertIn('DefaultPages.normalize(src).getJSONObject(target)',export)
+        self.assertIn('if(wheelConfigured(c))doc.put("wheel"',(SOURCE/'ThemeParts.kt').read_text())
+        studio=(SOURCE/'ThemeStudio.kt').read_text()
+        self.assertIn('applyMediaValues(context,pack.title,it)',studio)
+        self.assertIn('applyPalette(data,theme)',studio)
+        self.assertNotIn('rows.length()<16',studio)
 
 
 if __name__=="__main__":

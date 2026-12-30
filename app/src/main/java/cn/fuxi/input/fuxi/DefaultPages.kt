@@ -4,6 +4,18 @@ import org.json.JSONObject
 
 /** Shared preset resolver. Keep the original layout's toolbar, edit page and gestures. */
 internal object DefaultPages {
+    // Work on a freshly parsed copy. Legacy layout owns only full, never sibling pages.
+    fun normalize(doc:JSONObject):JSONObject{
+        val pages=if(doc.has("pages"))doc.getJSONObject("pages") else JSONObject()
+        if(doc.has("layout")){
+            require(!pages.has("full")) { "layout 与 pages.full 重复" }
+            pages.put("full",doc.getJSONObject("layout"))
+            doc.remove("layout")
+            doc.put("pages",pages)
+        }
+        return pages
+    }
+
     fun preset(target:String,name:String):KeyPage = when(target){
         "full" -> when(name){
             "nine" -> CustomLayout.nine.letters
