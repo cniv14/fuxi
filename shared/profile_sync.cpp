@@ -43,6 +43,9 @@ struct Entry {
             custom|=b.custom;
         }
         if(b.changed>changed) {changed=b.changed;level=b.level;}
+        // Pin conflict resolution demotes 100 to 9 without changing the
+        // originating stamp. A replay of that same pin cannot undo the demotion.
+        else if(b.changed==changed && level==100 && b.level==9) level=9;
         sum();
     }
 };

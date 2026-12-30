@@ -80,7 +80,7 @@ NativeTables 首次从现有词表生成标准词典。拼音与自然码采用 
 
 Windows 构建入口为 `.github/workflows/windows-x64.yml`，使用 UCRT64、固定提交的 librime、Windows Python 3.12 和 .NET Framework WPF。构建机先合入 desktop/fork，再编译 TSF、配置中心、同步库及 MSI 安装动作。desktop/windows/package_msi.py 从 Android 源资源还原白霜 FXP1 表，合入补充词库。使用 msiexec 进行管理安装解包时只校验文件，不注册系统输入法。构建流程还在解包目录运行配置中心和输入回归测试。
 
-两个客户端编译同一个 shared/profile_sync.cpp。同步时各自读取本机 SQLite 快照，按设备累计新增词频；同一代计数按设备取最大值，忘记后用新一代替代旧一代。手动优先级另行记录时间，冲突时同码只保留一个置顶。自造词保留方案、编码和词条，缺少内部切分的词在 Windows 作为单个词条使用。同步文件上限 32 MiB、20 万项。仅在本机数据库事务中提交成功合并的变化。使用以下命令验证合并规则。
+两个客户端编译同一个 shared/profile_sync.cpp。同步时各自读取本机 SQLite 快照，按设备累计新增词频；同一代计数按设备取最大值，忘记后用新一代替代旧一代。手动优先级另行记录时间，冲突时同码只保留一个置顶。落选词降为优先级 9，重放同一次置顶的旧快照不会恢复置顶，之后仍可手动重新置顶。自造词保留方案、编码和词条，缺少内部切分的词在 Windows 作为单个词条使用。同步文件上限 32 MiB、20 万项。仅在本机数据库事务中提交成功合并的变化。使用以下命令验证合并规则。
 
 ```sh
 g++ -std=c++17 tools/fuxi/profile_sync_test.cpp -o /tmp/fuxi-sync-test

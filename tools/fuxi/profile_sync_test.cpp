@@ -51,7 +51,23 @@ int main(){
     Client c('c'),d('d');
     c.local="wubi86\twq\t你\t0\t0\t100\n";
     d.local="wubi86\twq\t人\t0\t0\t100\n";
-    c.sync();d.sync(c.state);c.sync(d.state);
+    c.sync();
+    Client offline=c;
+    d.sync(c.state);c.sync(d.state);
     assert(c.state==d.state && c.local.find("人\t0\t0\t100")!=std::string::npos);
+    // The winning pin is cleared while a device still holds the original loser.
+    d.local="wubi86\twq\t你\t0\t0\t9\n";
+    d.sync();
+    const auto cleared=d.state, stale=offline.state;
+    d.sync(stale);
+    offline.sync(cleared);
+    assert(d.state==cleared && offline.state==cleared);
+    offline.sync(stale);
+    assert(offline.state==cleared);
+    // An explicit later re-pin must still win.
+    offline.local="wubi86\twq\t你\t0\t0\t100\n";
+    offline.sync(cleared,"1700000001000");
+    d.sync(offline.state);
+    assert(d.state==offline.state && d.local==offline.local && d.local.find("100")!=std::string::npos);
     std::cout<<"Profile sync OK: two devices, concurrency, replay, reset, re-learning, validation and pin conflicts\n";
 }
