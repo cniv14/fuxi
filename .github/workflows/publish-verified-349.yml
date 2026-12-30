@@ -1,0 +1,82 @@
+name: Publish already signed Glass 34.9
+on:
+  push:
+    branches: [release/glass-349-verified]
+    paths: [.github/workflows/publish-verified-349.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'cniv14/fuxi' && github.ref == 'refs/heads/release/glass-349-verified'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify original signed bytes and compare downloaded pre-release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: cniv14/fuxi
+          REV: da6109cf963f6a4d8909255cceb09111073982b5
+          TAG: v0.2.0-alpha.34-glass.9
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.1.0'
+          fi
+          for edition in Full Lite; do
+            apk=Fuxi-Glass.9-$edition-arm64.apk
+            if [[ "$edition" == Full ]]; then
+              refs="310fcb045b0d1e2c8a2528a506579a37901548d1 7c2bb22a2239294988cf71534f80f65642c627cd 8bc24a483f11ef034e909c56d2efce924b752e2f cc389df526dcdbca511c448e4c2ff188bcb070b1 14912ca7aaf7419622fa9b9cf8b03771255b2f25 e9d74d84dd7ea99c53985fb698c882324f33c8fc 5b8e385515ffc997a1cf0363b4e39064dec761e5 36224f5fb9f47ca6bd6ec03a963bbc04bf37e388 e2839669e8dade17f4972ff9bcbef34472aa6983 3ee581e7010ad6f212e50b31a87293dc417361a7"
+              hash=f7d1e4a7037372e3e7fab66d51c59501b2c0473462596d1fa3852c4588399440
+              size=37759718
+            else
+              refs="6c53d5146fc435395048e781b5295fc04e47a285 a31f3238de932522081f421cfff4048277e9800e"
+              hash=2041b80212efd04aeb0cd787a73f594a43a5f9dfc6d234ddb54a07539b319f61
+              size=5683358
+            fi
+            for ref in $refs; do
+              gh api "repos/$GH_REPO/git/blobs/$ref" --jq .content | base64 -d >> "$apk"
+            done
+            test "$(stat -c %s "$apk")" = "$size"
+            echo "$hash  $apk" > "$apk.sha256"
+            sha256sum -c "$apk.sha256"
+            "$tools/apksigner" verify --verbose --print-certs "$apk" > cert
+            test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' cert)" = 64c117c06b4d21f6260168953a2f21e219ac7a1b18d7c6417bc9130e962780d9
+            test "$(grep -Ec '^Verified using v[23] scheme .*: true$' cert)" = 2
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            "$tools/aapt" dump badging "$apk" > info
+            grep -F "package: name='cn.fuxi' versionCode='153' versionName='0.2.0-alpha.34-glass.9' " info
+            grep -x "native-code: 'arm64-v8a'" info
+            unzip -p "$apk" META-INF/version-control-info.textproto | grep -F "revision: \"$REV\""
+          done
+          cat > notes <<'END'
+          **首次安装请选择 Full**。Lite 适合已有完整数据的用户升级。两版均为 ARM64，包名 cn.fuxi，版本码 153。下载后可用 SHA256SUMS.txt 核验。
+          
+          ### 内置主题键帽动效
+          打开「主题库」，点击经典或极简右侧的齿轮，进入「键帽动效」。点击样例按键试用，下次唤起键盘生效。
+          - 关闭（默认）保留原有外观。
+          - 水晶带有折射光泽与边缘高光。
+          - 果冻让键帽按下后柔软回弹。
+          - 液态玻璃结合流动光泽与轻微形变。
+          
+          经典和极简共用选择，支持九宫格与全键盘。动效只改变绘制，不改变触摸范围。低内存设备、系统关闭动画、导入主题及自定义组合不应用此动效。修正自定义组合被标为内置主题的问题，避免不同键帽误用相同渐变缓存。
+          
+          ### 相比 34.8 的输入优化
+          - 长距离滑行保留起点和最后划过的字母。470 条常规轨迹的候选排序一致，桌面 JVM 测试中累计分配减少约 40%。
+          - 按住 ⇧ 滑选时避免迟到的云端候选改变选中词。仅移动高亮时复用候选视图。
+          - 原生 Rime 按顺序处理积压事件。离线模拟 256 个按键事件时，内部调度从 32,896 次减至 511 次。该数据不代表手机延迟。
+          
+          两版均通过 Release Lint、原证书 v2/v3 验签及 16 KiB 对齐检查。输入引擎冒烟测试、主题测试及离线候选竞态测试通过。尚未在 Android 真机验证安装、触控及视觉表现。
+          END
+          cat *.apk.sha256 > SHA256SUMS.txt
+          gh release create "$TAG" --target "$REV" --prerelease --title '伏羲 Android α34.9 Glass · 键帽动效与输入优化' --notes-file notes *.apk SHA256SUMS.txt
+          test "$(gh api repos/$GH_REPO/git/ref/tags/$TAG --jq .object.sha)" = "$REV"
+          mkdir checked
+          for f in *.apk SHA256SUMS.txt; do
+            curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$f" -o "checked/$f"
+            cmp "$f" "checked/$f"
+          done
+          cd checked
+          sha256sum -c SHA256SUMS.txt
