@@ -182,8 +182,16 @@ internal object ResourcePacks {
             layout(data,target)
             pages.put(target,data)
         }
-        if(custom.letters!=CustomLayout.default.letters)page(custom.letters,"full")
+        // A saved layout replaces both full-mode pages, even when the user
+        // explicitly chose a native default over a non-default package page.
+        fun preset(target:String,name:String){ pages.put(target,JSONObject().put("preset",name)) }
+        when(custom.letters){
+            CustomLayout.default.letters -> if(pages.has("full"))preset("full","qwerty")
+            CustomLayout.nine.letters -> preset("full","nine")
+            else -> page(custom.letters,"full")
+        }
         if(custom.numbers!=CustomLayout.default.numbers)page(custom.numbers,"numbers")
+        else if(pages.has("numbers"))preset("numbers","numbers")
         if(pages.length()>0)doc.put("pages",pages)
     }
     private fun prefs(c:Context)=c.getSharedPreferences("fxpacks",0)
