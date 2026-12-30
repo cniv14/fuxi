@@ -33,3 +33,16 @@ internal fun cloudMenuAvailable(page:Int,rolling:Int,browsing:Boolean)=
 
 internal fun canMoveHighlight(previous:Int,selected:Int,count:Int,reverse:Boolean)=
     !reverse && previous!=selected && previous in 0 until count && selected in 0 until count
+
+// A second pointer can replace pointer zero before UP, creating a fictitious swipe.
+internal class CandidateSwipe {
+    private var eligible=false
+    fun begin() { eligible=true }
+    fun cancel() { eligible=false }
+    fun finish(dx:Float,dy:Float,elapsed:Long,density:Float):Boolean {
+        val single=eligible
+        cancel()
+        return single && elapsed in 0L until 400L && kotlin.math.abs(dx)>36*density &&
+            kotlin.math.abs(dx)>kotlin.math.abs(dy)*1.6f
+    }
+}

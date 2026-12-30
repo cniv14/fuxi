@@ -833,6 +833,13 @@ fun main(args: Array<String>) = runBlocking {
         check(q.swipe(18*density,-6*density,density,9,9).isEmpty())
     }
     check(keepCandidates(true,true) && !keepCandidates(false,true) && !keepCandidates(true,false))
+    CandidateSwipe().apply {
+        begin(); cancel(); check(!finish(200f,0f,100,1f))
+        begin(); check(finish(-100f,0f,120,2f))
+        check(!finish(-100f,0f,120,2f))
+        begin(); check(!finish(100f,80f,100,1f))
+        begin(); check(!finish(100f,0f,400,1f))
+    }
     check(revealWord(100,320,680,230,370,false)==100)
     check(revealWord(100,320,680,390,455,true)==135)
     check(revealWord(230,320,680,60,112,false)==60)

@@ -547,6 +547,7 @@ private class WordStrip(context:Context):HorizontalScrollView(context) {
     var flip:((Boolean)->Unit)?=null
     private var x0=0f
     private var y0=0f
+    private val swipe=CandidateSwipe()
     private var startX=0
     override fun fling(velocityX:Int) {
         allowFling=true
@@ -563,6 +564,7 @@ private class WordStrip(context:Context):HorizontalScrollView(context) {
         addView(line,FrameLayout.LayoutParams(-2,-1))
     }
     fun reset() {
+        swipe.cancel()
         touching=false
         allowFling=false
         anchor=-1
@@ -580,18 +582,21 @@ private class WordStrip(context:Context):HorizontalScrollView(context) {
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
         when(event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                swipe.begin()
                 touching=true; anchor=-1
                 startX=scrollX
                 x0=event.x; y0=event.y
             }
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> touching=false
+            MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_POINTER_UP -> swipe.cancel()
+            MotionEvent.ACTION_CANCEL -> { touching=false; swipe.cancel() }
+            MotionEvent.ACTION_UP -> touching=false
         }
         val result=super.dispatchTouchEvent(event)
+        if(!result && event.actionMasked==MotionEvent.ACTION_DOWN){ touching=false; swipe.cancel() }
         if(event.actionMasked==MotionEvent.ACTION_UP && flip!=null) {
             val dx=event.x-x0
             val edge=if(dx<0) startX+width>=line.width-1 else startX<=1
-            if(edge && kotlin.math.abs(dx)>36*resources.displayMetrics.density &&
-                kotlin.math.abs(dx)>kotlin.math.abs(event.y-y0)*1.6f && event.eventTime-event.downTime<400)
+            if(swipe.finish(dx,event.y-y0,event.eventTime-event.downTime,resources.displayMetrics.density) && edge)
                 flip?.invoke(dx<0)
         }
         return result
