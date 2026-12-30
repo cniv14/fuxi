@@ -1,0 +1,8 @@
+{
+  "api": 2,
+  "id": "quiet",
+  "version": 1,
+  "appearance": {"key_border": false, "gradient": 0, "night/gradient": 0},
+  "wheel": {"candidate_wheel": false, "symbol_wheel": false, "word_wheel": ""},
+  "feedback": {"version": 1, "motions": [], "taps": []}
+}

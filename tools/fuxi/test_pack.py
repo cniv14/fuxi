@@ -35,6 +35,27 @@ class Creator(unittest.TestCase):
             self.assertEqual(src.read_bytes(),out.read_bytes())
         self.assertIs(validate(read_files(dest))["appearance"]["key_border"],False)
 
+    def test_bundled_defaults(self):
+        assets=DOC.parents[1]/"app/src/main/assets"
+        base=validate(read_files(assets/"defaultpack"))
+        old=(assets/"themes/palettes.txt").read_text(encoding="utf-8").splitlines()
+        classic,simple=base["themes"]
+        self.assertEqual(classic["name"],base["defaultTheme"])
+        self.assertEqual(simple["name"],"极简")
+        for key,i in [("day",0),("night",7)]:
+            self.assertEqual(classic[key],["#"+c for c in old[i].split()[1:]])
+        self.assertEqual(simple["day"][:8],"#e5e8ed #ffffff #22272e #ccd2db #2165b6 #acbbcf #b4bac2 #596372".split())
+        self.assertEqual(simple["night"][:8],"#16191f #30353e #f2f5fa #242931 #98c8ff #465873 #0c0e12 #b7c1cf".split())
+        self.assertEqual(set(base),{"api","id","version","themes","defaultTheme","feedback","appearance","wheel","pages"})
+        self.assertFalse({"glass_wheel","wheel_bg","wheel_fg","wheel_highlight"} & base["wheel"].keys())
+        self.assertEqual(base["appearance"]["height"],236)
+        self.assertEqual(base["wheel"]["wheel_scale"],100)
+        quiet=validate({"pack.json":(DOC/"templates/quiet.json").read_bytes()})
+        self.assertIs(quiet["appearance"]["key_border"],False)
+        self.assertEqual(quiet["appearance"]["gradient"],0)
+        self.assertEqual(quiet["wheel"]["word_wheel"],"")
+        self.assertEqual(quiet["feedback"]["motions"],[])
+
     def test_feedback(self):
         files=read_files(DOC.parents[1]/"app/src/main/assets/defaultpack")
         doc=validate(files)

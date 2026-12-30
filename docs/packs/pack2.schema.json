@@ -60,6 +60,7 @@
   "properties": {
     "feedback": {
       "type": "object",
+      "description": "motions 与 taps 分别继承，空数组关闭对应建议。不会自动修改用户的振动开关。",
       "additionalProperties": false,
       "required": [
         "version"
@@ -472,6 +473,7 @@
     "layout": {"oneOf":[{"type":"object","additionalProperties":false,"required":["preset"],"properties":{"preset":{"enum":["nine","qwerty"]}}},{"type":"object","additionalProperties":false,"required":["rows"],"properties":{"rows":{"type":"array","minItems":1,"maxItems":7,"items":{"$ref":"#/$defs/row"}}}}]},
     "pages": {
       "type": "object",
+      "description": "每个页面可选择公开 preset 或自定义 rows。未配置的页面保留用户布局或使用内置页。",
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
@@ -863,6 +865,7 @@
     },
     "wheel": {
       "type": "object",
+      "description": "完整模式轮盘组件。缺少整个组件不会启用轮盘。缺少样式项时按本机设置、内置包、原生回退顺序读取。",
       "additionalProperties": false,
       "properties": {
         "candidate_wheel": {
@@ -932,6 +935,7 @@
     },
     "appearance": {
       "type": "object",
+      "description": "按字段继承内置包。false 和 0 是有效覆盖，缺失项不会自动写进本机偏好。",
       "additionalProperties": false,
       "properties": {
         "key_bare": {
