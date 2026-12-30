@@ -224,9 +224,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             } finally {
                 if(ticket==serial) {
                     waiting=false
-                    val queued=deferredInput.toList()
-                    deferredInput.clear()
-                    queued.forEach { it() }
+                    deferredInput.resumeNative { waiting }
                 }
             }
         }
@@ -347,7 +345,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private var group=false
     private var highlighted:View?=null
-    private val deferredInput=ArrayDeque<()->Unit>()
+    private val deferredInput=DeferredInput()
     private var waiting=false
     // Avoid a raw-code flash on the first key. Only show an interim frame
     // if startup is slow and there is no previous composition to keep.
@@ -606,8 +604,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(ticket!=serial) return@launch
             resolvingGlide=false
             waiting=false
-            val queued=deferredInput.toList()
-            deferredInput.clear()
+            val queued=deferredInput.takeBatch()
             if(nativeInput) action("code:"+codes.first())
             else if(english) {
                 val text=matches.firstOrNull()?.text ?: codes.first()
@@ -960,8 +957,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             original=result.words
             render()
             if(!english && index==null && boundaries.isEmpty() && activeJoins.isEmpty()) scheduleCloud(ticket,selected)
-            val queued=deferredInput.toList()
-            deferredInput.clear()
+            val queued=deferredInput.takeBatch()
             queued.forEach { it() }
         }
     }

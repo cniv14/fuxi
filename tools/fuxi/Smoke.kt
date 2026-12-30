@@ -5,6 +5,43 @@ import java.nio.channels.FileChannel
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
+private fun deferredKeys(){
+    val queue=DeferredInput()
+    val output=mutableListOf<Int>()
+    var busy=true
+    var attempts=0
+    fun key(i:Int){
+        attempts++
+        if(busy || queue.isNotEmpty()){ queue.add { key(i) };return }
+        output.add(i)
+        busy=true
+    }
+    repeat(256){ i -> queue.add { key(i) } }
+    repeat(256){
+        busy=false
+        queue.resumeNative { busy }
+        check(busy && output.size==it+1)
+    }
+    check(attempts==256 && output==(0..255).toList())
+    queue.add {
+        key(256)
+        queue.add { key(258) }
+        queue.addFirst { key(257) }
+    }
+    queue.add { key(259) }
+    repeat(4){ busy=false;queue.resumeNative { busy } }
+    check(output.takeLast(4)==listOf(256,257,258,259))
+    queue.add { queue.add { error("stale continuation") };queue.clear() }
+    queue.add { error("stale physical key") }
+    queue.resumeNative { false }
+    check(!queue.isNotEmpty())
+    queue.add { output.add(260) }
+    val batch=queue.takeBatch()
+    check(!queue.isNotEmpty())
+    batch.single().invoke()
+    check(output.last()==260)
+}
+
 private fun backgrounds() {
     val feedback=VisualPress()
     check(!feedback.accept(false,0))
@@ -86,6 +123,7 @@ private fun backgrounds() {
 }
 
 fun main(args: Array<String>) = runBlocking {
+    deferredKeys()
     backgrounds()
     check(cloudMenuAvailable(0,-1,false))
     check(!cloudMenuAvailable(0,0,false) && !cloudMenuAvailable(0,2,false))
