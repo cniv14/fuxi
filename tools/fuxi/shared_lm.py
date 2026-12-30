@@ -51,7 +51,7 @@ class Model:
     def encode(self, left):
         return [0]*6 + [self.ids.get(c, 0) for c in left[-10:].rjust(10, '_')]
 
-    def run(self, tokens, targets=None):
+    def run(self, tokens, targets=None, pair=None):
         p, g = self.p, self.g
         def linear(k, x):
             def back(d):
@@ -104,10 +104,23 @@ class Model:
         if targets is None:
             return prob
         rows = np.arange(len(tokens))
-        loss = -np.log(prob[rows, targets].clip(1e-30)).mean()
+        logp = np.log(prob[rows, targets].clip(1e-30))
+        size = len(tokens)
+        if pair:
+            good,bad,weight = pair
+            size -= good+bad
+        loss = -logp[:size].mean()
+        scale = np.full(len(tokens),1/size,dtype=prob.dtype)
+        if pair:
+            # -log sigmoid(mean log P(chosen) - mean log P(explicitly corrected))
+            delta = logp[size:size+good].mean()-logp[-bad:].mean()
+            loss += weight*np.logaddexp(0.,-delta)
+            factor = weight*np.exp(-np.logaddexp(0.,delta))
+            scale[size:size+good] = factor/good
+            scale[-bad:] = -factor/bad
         prob[rows, targets] -= 1
         d = np.zeros_like(x)
-        d[:, -1] = back(prob/len(tokens))
+        d[:, -1] = back(prob*scale[:,None] if pair else prob/len(tokens))
         for back in reversed(tape):
             d = back(d)
         g['pos'] = d.sum(0)
@@ -146,6 +159,7 @@ def preferences(path):
             old = active.pop(row['target'])
             if kind == 'undo':
                 continue
+            row['replaced'] = old['chosen']
             if row['left'] != old['left'] or row['chosen'] == old['chosen']:
                 raise ValueError('correction does not match the original context')
         if kind not in ('lock','pick','correct'):
@@ -227,7 +241,7 @@ def restore(path, model, config, rng, tune=False):
     state = json.loads(data['state'].item())
     original = state['config']
     if tune:
-        original = dict(original, **{k:config[k] for k in ('feedback','lr','batch','seed')})
+        original = dict(original, **{k:config[k] for k in ('feedback','lr','batch','seed','pair_weight')})
     if original!=config or data['vocab'].tolist()!=model.vocab or data['depth'].item()!=model.depth:
         raise ValueError('corpus, vocabulary or training settings changed')
     if type(state['step'])!=int or state['step']<1:
@@ -283,10 +297,13 @@ def main():
     source.add_argument('--resume',type=Path)
     source.add_argument('--finetune',type=Path)
     cli.add_argument('--save-every',type=int,default=0)
+    cli.add_argument('--pair-weight',type=float,default=0.)
     args = cli.parse_args()
+    if not 0<=args.pair_weight<=1:
+        cli.error('pair weight must be in [0,1]')
     if args.save_every<0 or (args.finetune and not (args.feedback and args.eval)):
         cli.error('finetune needs --feedback and --eval; save interval must be nonnegative')
-    config = dict(version=1,corpus=fingerprint(args.corpus),feedback=fingerprint(args.feedback),
+    config = dict(version=1,pair_weight=args.pair_weight,corpus=fingerprint(args.corpus),feedback=fingerprint(args.feedback),
                   depth=args.depth,batch=args.batch,lr=args.lr,limit=args.limit,seed=args.seed)
     if not (1<=args.batch<=512 and 6<=args.limit<=8192 and args.steps>0 and 0<args.lr<=.1):
         cli.error('invalid training options')
@@ -323,7 +340,16 @@ def main():
             cli.error('no in-vocabulary samples: '+split)
         return np.asarray(samples, dtype=np.int32)
     train, valid = dataset('train'), dataset('valid')
-    extra = preference_rows(model,preferences(args.feedback)) if args.feedback else []
+    events = preferences(args.feedback) if args.feedback else []
+    extra = preference_rows(model,events)
+    pairs = []
+    if args.pair_weight:
+        for event in events:
+            if event['kind']=='correct':
+                pairs.append(tuple(preference_rows(model,[dict(event,kind='pick',chosen=event[k])])
+                                   for k in ('chosen','replaced')))
+        if not pairs:
+            cli.error('pair loss requires an active explicit correction')
     if config['corpus']!=fingerprint(args.corpus) or config['feedback']!=fingerprint(args.feedback):
         cli.error('dataset changed while reading')
     initial, m, v = 0, {}, {}
@@ -341,7 +367,12 @@ def main():
         if len(extra) and args.batch>=4:
             n = args.batch//4
             batch[:n] = extra[rng.integers(len(extra),size=n)]
-        loss = model.run(batch[:,:-1],batch[:,-1])
+        pair = None
+        if pairs:
+            good,bad = pairs[rng.integers(len(pairs))]
+            batch = np.concatenate((batch,good,bad))
+            pair = len(good),len(bad),args.pair_weight
+        loss = model.run(batch[:,:-1],batch[:,-1],pair)
         for k,x in model.p.items():
             g = model.g[k]
             m[k] = .9*m.get(k,0)+.1*g

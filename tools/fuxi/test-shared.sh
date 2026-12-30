@@ -37,3 +37,7 @@ if [[ -n "${FUXI_GRAPH_LIB:-}" ]]; then
     "$JAVA_HOME/bin/java" -Djava.library.path="$FUXI_GRAPH_LIB" -cp "$cp:$dir/graph.jar" \
         cn.fuxi.input.fuxi.GraphReplayKt "$dir" "$dir/demo.bin" "$dir/preferred.bin"
 fi
+python3 tools/fuxi/shared_lm.py tools/fuxi/shared_demo.jsonl "$dir/tuned.bin" \
+    --finetune "$dir/demo.npz" --eval tools/fuxi/shared_holdout.jsonl \
+    --feedback tools/fuxi/shared_feedback.jsonl --pair-weight .1 --steps 8 --lr .0001
+"$JAVA_HOME/bin/java" -cp "$cp:$dir/check.jar" cn.fuxi.input.fuxi.SharedSmokeKt "$dir/tuned.bin"
