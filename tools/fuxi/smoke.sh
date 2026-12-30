@@ -27,9 +27,10 @@ g++ -std=c++17 "${extra[@]}" -O2 -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_H
     app/src/main/cpp/fuxi/android.cpp app/src/main/cpp/rime.cpp app/src/main/cpp/dependencies.cpp -l:libyaml-cpp.so.0.8 "$RIME_LIB/librime.so.1" -o "$tmpdir/libfuxi.so"
 "$JAVA_HOME/bin/java" -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-stdlib -no-reflect -classpath "$classpath" "$src"/{DefaultPages,KeyPulse,DeferredInput,VisualPress,SolidMesh,WaterVolume,SceneTexture,ScenePack,HexInput,SpellPath,ReverseCodes,Glide,DrawGesture,SettingsHistory,FuxiLayout,CandidateViewport,CustomLayout,FreeLayout,Student,NextTransformer,ModelFiles,FuxiEngine,NativeRime,NativeTables,SchemeFiles,SchemeUpdate,SchemeImport,Checkpoint,Punctuation,Segmentation,CloudProtocol,SchemeZip,LocalData,ThemeSpec,BackupArchive,ClipKey,SyncCipher,SpeechProtocol,SyncDelta,PhraseLearning}.kt \
-    tools/fuxi/Smoke.kt tools/fuxi/DeleteDragSmoke.kt tools/fuxi/BackupMetadataSmoke.kt -d "$tmpdir/smoke.jar"
+    tools/fuxi/Smoke.kt tools/fuxi/ClipSelectionSmoke.kt tools/fuxi/DeleteDragSmoke.kt tools/fuxi/BackupMetadataSmoke.kt -d "$tmpdir/smoke.jar"
 "$JAVA_HOME/bin/java" -Xmx64m -cp "$classpath:$tmpdir/smoke.jar" cn.fuxi.input.fuxi.BackupMetadataSmokeKt
 "$JAVA_HOME/bin/java" -cp "$classpath:$tmpdir/smoke.jar" cn.fuxi.input.fuxi.DeleteDragSmokeKt
+"$JAVA_HOME/bin/java" -cp "$classpath:$tmpdir/smoke.jar" cn.fuxi.input.fuxi.ClipSelectionSmokeKt
 "$JAVA_HOME/bin/java" -Djava.library.path="$tmpdir" -cp "$classpath:$tmpdir/smoke.jar" \
     cn.fuxi.input.fuxi.SmokeKt "${FUXI_NATIVE_TEST:-$tmpdir}"
 if [[ "${FUXI_SHARED_REPLAY:-0}" == 1 ]]; then

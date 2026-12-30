@@ -11,22 +11,34 @@ internal fun String.fitsClipboard()=length<=MAX_CLIP_BYTES && toByteArray().size
 
 // Selection belongs to one panel session; never persist the collected text.
 internal class ClipSelection {
-    private val values=linkedSetOf<String>()
+    private val values=linkedMapOf<String,Int>()
     private val separators=listOf("\n"," ","")
     private var separator=0
     val size get()=values.size
     val label get()=listOf("换行","空格","连写")[separator]
-    fun next() { separator=(separator+1)%separators.size }
-    fun position(text:String)=values.indexOf(text)+1
-    fun clear() { values.clear() }
-    fun toggle(text:String):Boolean {
-        if(values.remove(text)) return true
-        if(text.isBlank() || values.size>=50 || !text.fitsClipboard()) return false
-        values.add(text)
-        if(!joined().fitsClipboard()) { values.remove(text); return false }
+    // Count UTF-8 bytes once per selected entry. Separators are single-byte ASCII or empty.
+    private fun fits(index:Int,extra:Int?=null):Boolean {
+        val gaps=if(extra==null)(size-1).coerceAtLeast(0) else size
+        return values.values.sum()+(extra ?: 0)+gaps*separators[index].length<=MAX_CLIP_BYTES
+    }
+    fun next():Boolean {
+        val target=(separator+1)%separators.size
+        if(!fits(target))return false
+        separator=target
         return true
     }
-    fun joined()=values.joinToString(separators[separator])
+    fun position(text:String)=values.keys.indexOf(text)+1
+    fun clear() { values.clear() }
+    fun toggle(text:String):Boolean {
+        if(values.remove(text)!=null) return true
+        if(values.size>=50 || text.length>MAX_CLIP_BYTES || text.isBlank()) return false
+        val bytes=try { text.encodeToByteArray(throwOnInvalidSequence=true).size }
+            catch(_:java.nio.charset.CharacterCodingException){ return false }
+        if(!fits(separator,bytes))return false
+        values[text]=bytes
+        return true
+    }
+    fun joined()=values.keys.joinToString(separators[separator])
 }
 
 internal enum class ClipUpdate { Keep, Publish, Clear }

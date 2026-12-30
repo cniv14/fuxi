@@ -291,7 +291,10 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                     if(text.fitsClipboard() && text.isNotEmpty()) insertText(text)
                     else Toast.makeText(context,"请减少选择",Toast.LENGTH_SHORT).show()
                 }
-                rail(selection.label) { selection.next(); render() }
+                rail(selection.label) {
+                    if(selection.next()) render()
+                    else Toast.makeText(context,"加入分隔符会超过 64 KiB，已保留连写。请先减少选择。",Toast.LENGTH_SHORT).show()
+                }
                 rail("取消") { selection.clear(); render() }
             }
             confirming || enabling -> {
