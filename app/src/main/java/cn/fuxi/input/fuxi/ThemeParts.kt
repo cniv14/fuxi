@@ -25,7 +25,11 @@ internal object ThemeParts {
     }
     fun wheel(c:Context):Boolean {
         if(c.getSharedPreferences("fuxi",0).getBoolean("minimal_keyboard",false))return false
-        val id=InterfaceState.owner(c) ?: return true
+        return wheelConfigured(c)
+    }
+    // Minimal mode hides wheels temporarily without removing the full-mode component.
+    fun wheelConfigured(c:Context):Boolean {
+        val id=InterfaceState.owner(c) ?: return !c.getSharedPreferences("fuxi",0).getBoolean("minimal_keyboard",false)
         return InterfaceState.store(c).getBoolean("wheel/$id",false)
     }
     fun parse(doc:JSONObject):Map<String,Any>{
@@ -72,7 +76,7 @@ internal object ThemeParts {
         fun section(keys:Set<String>)=JSONObject().apply {
             for(name in keys)values[key(c,name)]?.let { put(name,it) }
         }
-        if(wheel(c))doc.put("wheel",section(wheelKeys)) else doc.remove("wheel")
+        if(wheelConfigured(c))doc.put("wheel",section(wheelKeys)) else doc.remove("wheel")
         val style=section(styleKeys)
         if(style.length()>0)doc.put("appearance",style) else doc.remove("appearance")
     }

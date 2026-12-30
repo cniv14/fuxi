@@ -1369,7 +1369,8 @@ class ControlCenter : ComponentActivity() {
             item("AI 工作室","对话修改 · 预览 · 另存副本"){go(26)}
             item("配色、反馈与参数","查看继承项或修改当前主题"){go(25)}
             if(folder!=null){
-                val enabled=ThemeParts.wheel(this@ControlCenter)
+                val enabled=ThemeParts.wheelConfigured(this@ControlCenter)
+                if(p.flag("minimal_keyboard",false))note("轮盘只在完整模式显示，切换极简模式仍保留配置。")
                 button(if(enabled)"移除轮盘组件" else "添加轮盘组件"){
                     InterfaceState.store(this@ControlCenter).edit().putBoolean("wheel/"+folder.name,!enabled).apply()
                     show()
