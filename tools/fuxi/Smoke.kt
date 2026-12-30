@@ -278,6 +278,10 @@ fun main(args: Array<String>) = runBlocking {
         check(File(dest,"settings").readText()==sample && File(dest,"models/test").length()==600000L)
         check(runCatching { BackupArchive.unpack(config,File(tree,"bad")) }.isFailure)
         File(source,"clipboard").writeText(sample)
+        val invalidName=File(source,"models/bad\\name")
+        invalidName.writeText("invalid")
+        check(runCatching { BackupArchive.pack(source,source,zip) }.isFailure)
+        check(invalidName.delete())
         BackupArchive.pack(source,source,zip)
         val salt=BackupArchive.salt()
         val password="测试备份密码1234"

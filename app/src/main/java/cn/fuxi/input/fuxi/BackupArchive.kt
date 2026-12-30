@@ -124,10 +124,12 @@ internal object BackupArchive {
             for(name in folders) {
                 val folder=File(files,name)
                 if(!folder.exists()) continue
-                for(file in folder.walkTopDown().onEnter { !it.name.startsWith('.') && it.canonicalFile==it.absoluteFile }) {
+                require(folder.isDirectory) { "备份目录异常：$name" }
+                for(file in folder.walkTopDown().onFail { _, error -> throw error }.onEnter { !it.name.startsWith('.') && it.canonicalFile==it.absoluteFile }) {
                     if(file.isFile && file.name!="LOCK" && file.canonicalFile==file.absoluteFile) {
                         val relative=file.relativeTo(files).invariantSeparatorsPath
                         if(config && (relative.startsWith("builtin_2/source/") || relative.contains("/user/build/"))) continue
+                        require('\\' !in relative) { "文件名含反斜杠，无法恢复：$relative" }
                         entry(file,relative)
                     }
                 }
