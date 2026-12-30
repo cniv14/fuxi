@@ -73,6 +73,27 @@ internal object BackupArchive {
         return salt to key
     }
 
+    // ExternalData always deletes stage. Keep originals outside its cleanup tree
+    // until both databases commit, even if rollback itself runs out of space.
+    fun recoveryFolder(stage:File)=File(requireNotNull(stage.parentFile),
+        "restore-originals-"+java.util.UUID.randomUUID()).apply { check(mkdir()) }
+
+    fun rollbackFolders(files:File,stage:File,old:File,moved:List<String>,failure:Throwable) {
+        for(name in moved.asReversed()) {
+            try {
+                val root=File(files,name)
+                val parked=File(stage,name)
+                if(root.exists()) check(!parked.exists() && root.renameTo(parked))
+                val previous=File(old,name)
+                if(previous.exists()) check(previous.renameTo(root))
+            } catch(e:Exception) {
+                failure.addSuppressed(e)
+            }
+        }
+        // Non-recursive: a failed move must never discard the only original.
+        old.delete()
+    }
+
     /** The caller rolls back moved folders if the surrounding database transaction fails. */
     fun installFolders(files:File,stage:File,old:File,moved:MutableList<String>) {
         for(name in folders) {

@@ -152,11 +152,11 @@ internal class BackupData(private val app:Context) {
         }
         val before=settings(prefs)
         val oldLayouts=settings(presets)
-        val old=File(stage,"old").apply { check(mkdir()) }
         val moved=mutableListOf<String>()
         prepare()
         NativeRime.run("","","",false)
         FuxiEngine.release()
+        val old=BackupArchive.recoveryFolder(stage)
         db.beginTransaction()
         try {
             clips.beginTransaction()
@@ -186,17 +186,14 @@ internal class BackupData(private val app:Context) {
                 clips.setTransactionSuccessful()
                 db.setTransactionSuccessful()
             } catch(e:Throwable) {
-                for(name in moved.asReversed()) {
-                    val root=File(app.filesDir,name)
-                    if(root.exists()) root.deleteRecursively()
-                    val previous=File(old,name)
-                    if(previous.exists()) check(previous.renameTo(root))
-                }
-                apply(presets,oldLayouts)
-                apply(prefs,before)
+                BackupArchive.rollbackFolders(app.filesDir,stage,old,moved,e)
+                try { apply(presets,oldLayouts) } catch(problem:Exception) { e.addSuppressed(problem) }
+                try { apply(prefs,before) } catch(problem:Exception) { e.addSuppressed(problem) }
+                if(old.exists()) throw IOException("恢复失败，原目录已保留在应用私有目录 "+old.name,e)
                 throw e
             } finally { clips.endTransaction() }
         } finally { db.endTransaction(); profile.invalidatePriorities() }
+        old.deleteRecursively()
         if(!config) ClipboardStore.get(app).refreshMirror()
     }
 }
