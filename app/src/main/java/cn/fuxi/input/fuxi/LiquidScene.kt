@@ -30,9 +30,16 @@ internal class LiquidScene(c:Context):FrameLayout(c){
     }
     override fun onWindowVisibilityChanged(visibility:Int){
         super.onWindowVisibilityChanged(visibility)
-        offline?.visible(visibility==VISIBLE)
+        updatePlayback(visibility==VISIBLE && isShown)
+    }
+    override fun onVisibilityChanged(changedView:View,visibility:Int){
+        super.onVisibilityChanged(changedView,visibility)
+        updatePlayback(windowVisibility==VISIBLE && isShown)
+    }
+    private fun updatePlayback(shown:Boolean){
+        offline?.visible(shown)
         if(prepared) player?.let { mp ->
-            runCatching { if(visibility==VISIBLE)mp.start() else if(mp.isPlaying)mp.pause() }
+            runCatching { if(shown!=mp.isPlaying){ if(shown)mp.start() else mp.pause() } }
         }
     }
     private var draftWall:PackWall?=null
@@ -185,7 +192,7 @@ internal class LiquidScene(c:Context):FrameLayout(c){
                                 try {
                                     fit(it,v.width,v.height)
                                     prepared=true
-                                    if(windowVisibility==VISIBLE)it.start()
+                                    if(windowVisibility==VISIBLE && isShown)it.start()
                                 }catch(_:Exception){failed(it)}
                             }
                         }

@@ -162,6 +162,15 @@ class Visual(unittest.TestCase):
         self.assertIn("remaining>0 && authorized()",broker)
         self.assertIn("if(access.affectsOverlay(changed))", (SOURCE/"ReviewedWall.kt").read_text())
 
+    def test_hidden_scene(self):
+        scene=(SOURCE/"LiquidScene.kt").read_text()
+        web=(SOURCE/"ReviewedWall.kt").read_text()
+        self.assertIn("override fun onVisibilityChanged(",scene)
+        self.assertIn("updatePlayback(windowVisibility==VISIBLE && isShown)",scene)
+        self.assertIn("if(windowVisibility==VISIBLE && isShown)it.start()",scene)
+        self.assertIn("visible(host.windowVisibility==View.VISIBLE && host.isShown)",web)
+        self.assertIn("visibilitySent && active==show",web)
+
     def test_permissions(self):
         network=(SOURCE/"PackPalette.kt").read_text()
         web=(SOURCE/"ReviewedWall.kt").read_text()

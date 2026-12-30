@@ -50,6 +50,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
     private var browser:WebView?=null
     private var ready=false
     private var active=false
+    private var visibilitySent=false
     private var composing=false
     private val timeout=Runnable { if(!ready)close() }
 
@@ -151,7 +152,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
                             host.removeCallbacks(timeout)
                             fallback.visibility=View.GONE
                             v.alpha=1f
-                            visible(host.windowVisibility==View.VISIBLE)
+                            visible(host.windowVisibility==View.VISIBLE && host.isShown)
                         }
                     }
                 }
@@ -173,7 +174,8 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
         browser?.evaluateJavascript("window.dispatchEvent(new CustomEvent('fx',{detail:$event}))",null)
     }
     fun visible(show:Boolean){
-        if(!ready)return
+        if(!ready || (visibilitySent && active==show))return
+        visibilitySent=true
         active=show
         if(show){
             browser?.onResume()
@@ -200,6 +202,7 @@ internal class OfflineWall(private val host:FrameLayout,private val fallback:Vie
         host.removeCallbacks(timeout)
         presses.reset()
         ready=false
+        visibilitySent=false
         active=false
         val old=browser
         browser=null
