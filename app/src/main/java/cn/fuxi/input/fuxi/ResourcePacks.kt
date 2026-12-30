@@ -374,20 +374,7 @@ internal object ResourcePacks {
         o.only("preset","rows")
         if(o.has("preset")){
             require(!o.has("rows"))
-            val preset=o.str("preset")
-            if(target=="numbers"){
-                require(preset=="numbers")
-                return CustomLayout.default.numbers
-            }
-            if(target.startsWith("minimal")){
-                require(preset==if(target=="minimal9") "nine" else "qwerty")
-                return CustomLayout.forInput("",true,target=="minimal9").letters
-            }
-            return when(preset){
-                "nine"->CustomLayout.nine.letters
-                "qwerty"->CustomLayout.default.letters
-                else->error("未知布局")
-            }
+            return DefaultPages.preset(target,o.str("preset"))
         }
         val rows=o.getJSONArray("rows")
         require(rows.length() in 1..7)
@@ -440,17 +427,26 @@ internal object ResourcePacks {
         }else emptyList()
 
     // APK asset only. Never resolve a default through a user-supplied id or filename.
-    private var bundled:JSONObject?=null
-    @Synchronized private fun defaultDoc(c:Context):JSONObject = bundled ?: runCatching {
-        c.assets.open("defaultpack/pack.json").bufferedReader().use { parseText(it.readText()) }
-            .also { require(it.getInt("api")==2 && it.getInt("version")==1) }
-    }.getOrDefault(JSONObject()).also { bundled=it }
-
-    fun fallbackPalette(c:Context)=palettes(defaultDoc(c)).firstOrNull()
-    fun fallbackStyle(c:Context)=ThemeParts.parse(defaultDoc(c))
+    internal class Defaults(doc:JSONObject){
+        val styles=ThemeParts.parse(doc)
+        val feedback=FeedbackSpec.parse(doc)
+        val colors=palettes(doc)
+        val classic=colors.firstOrNull { it.name==doc.optString("defaultTheme") } ?: colors.firstOrNull()
+        val simple=colors.firstOrNull { it.name=="极简" }
+        val pages=if(doc.has("pages"))DefaultPages.parse(doc) else emptyMap()
+    }
+    @Volatile private var bundled:Defaults?=null
+    fun defaults(c:Context):Defaults=bundled ?: synchronized(this){
+        bundled ?: runCatching {
+            val doc=c.assets.open("defaultpack/pack.json").bufferedReader().use { parseText(it.readText()) }
+            require(doc.get("api")==2 && doc.get("version")==1)
+            Defaults(doc)
+        }.getOrElse { Defaults(JSONObject()) }.also { bundled=it }
+    }
+    fun fallbackPalette(c:Context)=defaults(c).classic
 
     fun feedback(c:Context):Pair<FeedbackSpec,FeedbackSpec>{
-        val base=FeedbackSpec.parse(defaultDoc(c))
+        val base=defaults(c).feedback
         val owner=InterfaceState.owner(c)?.takeIf { slot.matches(it) }
         val own=owner?.let {
             val dir=File(root(c),it)

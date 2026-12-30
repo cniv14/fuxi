@@ -31,9 +31,11 @@ internal class FuxiPrefs(internal val context: Context) {
         if(texts.isEmpty() || !clipboardAvailable(true)) return
         history.put(texts,fromSystem=true)
     }
-    fun flag(key: String, default: Boolean = true) = store.getBoolean(ThemeParts.key(context,key), default)
-    fun number(key: String, default: Int) = store.getInt(ThemeParts.key(context,key), default)
-    fun string(key: String, default: String = "") = store.getString(ThemeParts.key(context,key), default) ?: default
+    // Resolve missing settings at read time. Never persist inherited preferences over user edits.
+    private fun fallback(key:String):Any?=if(ThemeParts.hasDefault(key))ResourcePacks.defaults(context).styles[key] else null
+    fun flag(key: String, default: Boolean = true) = store.getBoolean(ThemeParts.key(context,key), fallback(key) as? Boolean ?: default)
+    fun number(key: String, default: Int) = store.getInt(ThemeParts.key(context,key), fallback(key) as? Int ?: default)
+    fun string(key: String, default: String = "") = store.getString(ThemeParts.key(context,key), fallback(key) as? String ?: default) ?: default
     fun clearTheme(vararg names:String){
         val edit=store.edit()
         names.forEach { edit.remove(ThemeParts.key(context,it)) }
@@ -59,7 +61,13 @@ internal class FuxiPrefs(internal val context: Context) {
         else -> context.systemNight
     }
     private val overlay by lazy { InterfaceState.store(context) }
-    fun simpleColor(i:Int):Int = InterfaceState.overlay(overlay,when(i){5->3;6->0;7->2;else->i},minimalDark) ?: if(minimalDark) when(i) {
+    fun simpleColor(i:Int):Int {
+        val dark=minimalDark
+        InterfaceState.overlay(overlay,when(i){5->3;6->0;7->2;else->i},dark)?.let { return it }
+        ResourcePacks.defaults(context).simple?.let { return (if(dark)it.night else it.day)[i.coerceIn(0,7)] }
+        return emergencyColor(i,dark)
+    }
+    private fun emergencyColor(i:Int,dark:Boolean)=if(dark) when(i) {
         0 -> 0xff16191f.toInt()
         1 -> 0xff30353e.toInt()
         2 -> 0xfff2f5fa.toInt()
@@ -92,8 +100,12 @@ internal class FuxiPrefs(internal val context: Context) {
             apply()
         }
     }
-    fun tone(i:Int,dark:Boolean):Int=InterfaceState.overlay(overlay,i,dark) ?:
-        if(dark)number(nightKeys[i],nightDefaults[i]) else number(dayKeys[i],dayDefaults[i])
+    fun tone(i:Int,dark:Boolean):Int{
+        InterfaceState.overlay(overlay,i,dark)?.let { return it }
+        val classic=ResourcePacks.fallbackPalette(context)
+        return if(dark)number(nightKeys[i],classic?.night?.get(i) ?: nightDefaults[i])
+            else number(dayKeys[i],classic?.day?.get(i) ?: dayDefaults[i])
+    }
     fun color(i:Int)=tone(i,night)
     fun font(key: String): Typeface = when (number(key, 0)) {
         1 -> Typeface.create("sans-serif-medium", Typeface.NORMAL)

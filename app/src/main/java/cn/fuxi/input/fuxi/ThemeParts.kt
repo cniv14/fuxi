@@ -17,6 +17,7 @@ internal object ThemeParts {
         "key_opacity" to 0..100,"gradient" to 0..100,"night/key_opacity" to 0..100,"night/gradient" to 0..100)
     private val styleKeys=flags+ranges.keys
     private val scoped=wheelKeys+styleKeys+setOf("key_layout","last_layout","scene","solid_id","scene_rate","wall_file","wall_video","wall_fit","wall_shade","wall_live")
+    fun hasDefault(name:String)=name in styleKeys || name in wheelKeys
     fun key(c:Context,name:String):String {
         if(name !in scoped)return name
         val owner=InterfaceState.owner(c) ?: if(c.getSharedPreferences("fuxi",0).getBoolean("minimal_keyboard",false))"minimal" else return name
@@ -51,7 +52,7 @@ internal object ThemeParts {
         val id=pack.title
         val store=InterfaceState.store(c)
         if(replace || !store.contains("wheel/$id"))store.edit().putBoolean("wheel/$id",pack.wheel).apply()
-        val style=ResourcePacks.fallbackStyle(c)+pack.appearance
+        val style=pack.appearance
         for(name in wheelKeys+styleKeys){
             val k="theme/$id/$name"
             if(!replace && prefs.contains(k))continue

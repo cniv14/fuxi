@@ -392,7 +392,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         selection=prefs.chosen(modes)
         titles=modes.associate { it.key to it.label }
         simple=prefs.flag("minimal_keyboard",false)
-        layout=CustomLayout.forInput(prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
+        layout=DefaultPages.resolve(ResourcePacks.defaults(ime).pages,prefs.string("key_layout"),simple,prefs.flag("minimal_nine",false))
         fun selected(part:String)=ResourcePacks.active(ime,part)
         portableTap.close()
         mediaMask=0
@@ -2130,7 +2130,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun chooseSimple(nine:Boolean) {
         prefs.set("minimal_nine",nine)
-        layout=CustomLayout.forInput("",true,nine)
+        layout=DefaultPages.resolve(ResourcePacks.defaults(ime).pages,"",true,nine)
         applyPackPages(nine)
         panel=false
         editing=false

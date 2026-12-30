@@ -396,7 +396,17 @@ fun main(args: Array<String>) = runBlocking {
     run {
         val saved=CustomLayout.nine.copy(toolbar=listOf("settings"),wallpaper="scene:"+"a".repeat(32))
         val encoded=saved.encode()
-        val simple=CustomLayout.forInput(encoded,true)
+        val doc=org.json.JSONObject(File("app/src/main/assets/defaultpack/pack.json").readText())
+        val pages=DefaultPages.parse(doc)
+        check(pages.keys==setOf("full","minimal9","minimal26","numbers"))
+        for(minimal in listOf(false,true))for(nine in listOf(false,true))for(value in listOf("",encoded)){
+            check(DefaultPages.resolve(pages,value,minimal,nine)==CustomLayout.forInput(value,minimal,nine))
+        }
+        val alternate=pages+("full" to DefaultPages.preset("full","nine"))
+        check(DefaultPages.resolve(alternate,"",false,false).letters==CustomLayout.nine.letters)
+        check(DefaultPages.resolve(alternate,encoded,false,false)==saved)
+        check(runCatching { DefaultPages.preset("minimal9","qwerty") }.isFailure)
+        val simple=DefaultPages.resolve(pages,encoded,true,false)
         val rows=simple.letters.rows.map { row -> row.keys.map { it.main } }
         check(rows.size==4 && rows.flatten().filter { it.length==1 && it[0] in 'a'..'z' }
             .joinToString("")=="qwertyuiopasdfghjklzxcvbnm")
