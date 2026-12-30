@@ -762,7 +762,7 @@ class ControlCenter : ComponentActivity() {
             tool(R.drawable.ic_baseline_settings_24,"配置当前组合"){go(25)}
         }
         fun row(title:String,dir:File?,minimal:Boolean){
-            val selected=!custom && dir?.name==owner && simple==minimal
+            val selected=!custom && dir?.name==owner && (dir!=null || simple==minimal)
             var colors=InterfaceState.builtins[if(minimal)1 else 0].day
             var keys=listOf(10,9,9,5)
             val thumb=object:View(ctx){
@@ -1401,7 +1401,7 @@ class ControlCenter : ComponentActivity() {
                 }
             }
         }
-        if(p.flag("minimal_keyboard",false))keyboardMode()
+        keyboardMode(editing=true)
         card("布局与素材"){
             item("添加布局与组件","完整、极简、数字页 · 图案 · H5 · 视频 · 联动与权限"){go(24)}
             if(!p.flag("minimal_keyboard",false))item("布局编辑器","修改当前主题的键位、工具栏与预设"){openEditor()}
@@ -2500,9 +2500,17 @@ class ControlCenter : ComponentActivity() {
         p.set("guide_v4",true)
         if(history.back()) navigate() else finish()
     }
-    private fun keyboardMode() {
-        card("内置主题") {
-            builtInThemes()
+    private fun keyboardMode(editing:Boolean=false) {
+        val keepTheme=editing && (InterfaceState.owner(this)!=null || InterfaceState.mixed(this))
+        card(if(keepTheme)"键盘模式" else "内置主题") {
+            if(keepTheme){
+                val simple=p.flag("minimal_keyboard",false)
+                line {
+                    button("完整",!simple){InterfaceState.changeMode(this@ControlCenter,false);show()}
+                    button("极简",simple){InterfaceState.changeMode(this@ControlCenter,true);show()}
+                }
+                note("只切换键盘模式，保留当前主题和组件。")
+            }else builtInThemes()
             if(p.flag("minimal_keyboard",false)) {
                 val nine=p.flag("minimal_nine",false)
                 line(4) {

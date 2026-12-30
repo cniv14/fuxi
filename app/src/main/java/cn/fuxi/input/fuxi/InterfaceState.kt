@@ -37,11 +37,27 @@ internal object InterfaceState {
         for(k in fields)if(k in values)before.put(k,values[k])
         return p.edit().putString("undo",before.toString())
     }
+    // An imported theme owns its page selection independently of the two built-in themes.
+    private fun applyMode(c:Context,id:String?,minimal:Boolean){
+        val editor=FuxiPrefs(c).store.edit().putBoolean("minimal_keyboard",minimal)
+        if(id!=null)editor.putBoolean("theme/$id/input_minimal",minimal)
+        editor.apply()
+    }
+    fun changeMode(c:Context,minimal:Boolean){
+        if(FuxiPrefs(c).flag("minimal_keyboard",false)==minimal)return
+        val id=owner(c)
+        if(id==null && !mixed(c)){
+            select(c,null,minimal=minimal)
+            return
+        }
+        edit(c).apply()
+        applyMode(c,id,minimal)
+    }
     fun canUndo(c:Context)=store(c).contains("undo")
     fun undo(c:Context){
         val saved=store(c).getString("undo",null) ?: return
         val state=JSONObject(saved)
-        if(state.has("minimal"))FuxiPrefs(c).set("minimal_keyboard",state.getBoolean("minimal"))
+        if(state.has("minimal"))applyMode(c,state.opt("owner") as? String,state.getBoolean("minimal"))
         val editor=store(c).edit().remove("undo")
         val name=state.opt("owner") as? String ?: builtin(c)
         editor.putString("preferred/"+name,state.opt("remembered") as? String)
@@ -66,7 +82,10 @@ internal object InterfaceState {
         require(pack==null || pack.dir.isDirectory)
         if(pack!=null)ThemeParts.load(c,pack)
         val editor=edit(c).putString("owner",pack?.title).remove("mixed")
-        if(!legacy)FuxiPrefs(c).set("minimal_keyboard",pack==null && minimal)
+        if(!legacy){
+            val mode=if(pack==null)minimal else FuxiPrefs(c).flag("theme/${pack.title}/input_minimal",false)
+            FuxiPrefs(c).set("minimal_keyboard",mode)
+        }
         for(slot in ResourcePacks.slots)editor.putString(slot,pack?.takeIf { slot in it.parts }?.title)
         val saved=store(c).getString("preferred/"+(pack?.title ?: builtin(c)),null)
         val options=pack?.themes?.ifEmpty { builtins } ?: builtins

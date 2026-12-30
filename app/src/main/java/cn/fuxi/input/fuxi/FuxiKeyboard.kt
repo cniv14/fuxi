@@ -2122,7 +2122,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun applyPackPages(nine:Boolean){
-        if(InterfaceState.owner(ime)!=null && prefs.string("key_layout").isNotEmpty())return
+        if(!simple && InterfaceState.owner(ime)!=null && prefs.string("key_layout").isNotEmpty())return
         val part=if(!simple)"布局" else if(nine)"极简九宫" else "极简26"
         ResourcePacks.active(ime,part)?.pages?.get(part)?.let { layout=layout.copy(letters=it) }
         ResourcePacks.active(ime,"数字页")?.pages?.get("数字页")?.let { layout=layout.copy(numbers=it) }
@@ -2188,7 +2188,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             row().apply {
                 cell("切换输入法",R.drawable.ic_baseline_language_24){ exit();action("picker") }
                 cell("完整模式",R.drawable.ic_fx_shelf){
-                    prefs.set("minimal_keyboard",false)
+                    InterfaceState.changeMode(ime,false)
                     exit()
                     ime.requestHideSelf(0)
                     toast("下次打开键盘时恢复完整模式")
