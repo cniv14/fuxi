@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import warnings
@@ -15,6 +17,31 @@ class Creator(unittest.TestCase):
         directory=tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.tmp=Path(directory.name)
+
+    def test_templates(self):
+        cli=[sys.executable,"-B",str(Path(__file__).with_name("pack.py"))]
+        for name in ("starter","showcase"):
+            src=DOC/"templates"/(name+".zip")
+            dest=self.tmp/name
+            out=self.tmp/(name+".zip")
+            subprocess.run(cli+["unpack",src,dest],check=True)
+            self.assertNotEqual(subprocess.run(cli+["unpack",src,dest],capture_output=True).returncode,0)
+            self.assertEqual(read_files(dest),read_files(DOC/"templates"/name))
+            subprocess.run(cli+["pack",dest,out],check=True)
+            self.assertEqual(src.read_bytes(),out.read_bytes())
+        self.assertIs(validate(read_files(dest))["appearance"]["key_border"],False)
+
+    def test_feedback(self):
+        files=read_files(DOC.parents[1]/"app/src/main/assets/defaultpack")
+        doc=validate(files)
+        tap=doc["feedback"]["taps"][0]
+        for fb in ({"version":2,"taps":[]},{"version":1,"taps":[tap,tap]},
+                   {"version":1,"taps":[dict(tap,ms=41)]},{"version":1,"network":True},
+                   {"version":1,"motions":False},{"version":1,"src":"pack.json"}):
+            with self.assertRaises(ValueError):
+                validate({"pack.json":json.dumps(dict(doc,feedback=fb)).encode()})
+        doc["feedback"]={"version":1,"taps":[]}
+        self.assertEqual(validate({"pack.json":json.dumps(doc).encode()}),doc)
 
     def test_v1_content_under_api2(self):
         for example in (DOC/"examples").iterdir():

@@ -1,0 +1,162 @@
+{
+  "api": 2,
+  "id": "showcase",
+  "version": 1,
+  "effect": "wave",
+  "controls": [
+    {
+      "type": "switch",
+      "id": "enabled",
+      "label": "触键效果",
+      "default": 0,
+      "help": "隐私输入自动关闭"
+    },
+    {
+      "type": "enum",
+      "id": "motion",
+      "label": "动画",
+      "choices": [
+        "光波",
+        "飞字"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "slider",
+      "id": "duration",
+      "label": "时长（毫秒）",
+      "min": 100,
+      "max": 900,
+      "step": 25,
+      "default": 275,
+      "visibleIf": "enabled"
+    },
+    {
+      "type": "color",
+      "id": "tint",
+      "label": "颜色",
+      "choices": [
+        "#81FFDA",
+        "#93DDE9",
+        "#E0FFF9"
+      ],
+      "default": 0,
+      "visibleIf": "enabled"
+    }
+  ],
+  "defaultTheme": "翡翠极光",
+  "themes": [
+    {
+      "name": "翡翠极光",
+      "day": [
+        "#062830",
+        "#105054",
+        "#E0FFF9",
+        "#B1E7E1",
+        "#81FFDA",
+        "#196E70",
+        "#93DDE9",
+        "#409399",
+        "#1F7775"
+      ],
+      "night": [
+        "#021526",
+        "#0A373F",
+        "#ECFFFD",
+        "#B0DCE1",
+        "#6AF4E0",
+        "#1C525C",
+        "#83EBFF",
+        "#2A7487",
+        "#125864"
+      ]
+    },
+    {
+      "name": "寒潭",
+      "day": [
+        "#021526",
+        "#0A373F",
+        "#ECFFFD",
+        "#B0DCE1",
+        "#6AF4E0",
+        "#1C525C",
+        "#83EBFF",
+        "#2A7487",
+        "#125864"
+      ],
+      "night": [
+        "#021526",
+        "#0A373F",
+        "#ECFFFD",
+        "#B0DCE1",
+        "#6AF4E0",
+        "#1C525C",
+        "#83EBFF",
+        "#2A7487",
+        "#125864"
+      ]
+    }
+  ],
+  "keys": {
+    "face": "#105054",
+    "ink": "#E0FFF9",
+    "pressed": "#81FFDA",
+    "pressedInk": "#062830",
+    "radius": 19
+  },
+  "media": {
+    "version": 1,
+    "opacity": 68,
+    "volume": 22,
+    "stamp": "seal.png",
+    "tap": "click.wav",
+    "base": "base.html",
+    "surface": "surface.html",
+    "overlay": "overlay.html"
+  },
+  "background": {
+    "type": "image",
+    "src": "sky.jpg"
+  },
+  "pages": {
+    "full": {
+      "preset": "qwerty"
+    },
+    "minimal9": {
+      "preset": "nine"
+    },
+    "minimal26": {
+      "preset": "qwerty"
+    },
+    "numbers": {
+      "preset": "numbers"
+    }
+  },
+  "pattern": {
+    "marks": {
+      " ": "✦"
+    },
+    "pressedMarks": {
+      " ": "★"
+    }
+  },
+  "appearance": {
+    "key_border": false
+  },
+  "feedback": {
+    "version": 1,
+    "taps": [
+      {
+        "name": "雨滴",
+        "ms": 10,
+        "strength": 46
+      },
+      {
+        "name": "潮涌",
+        "ms": 22,
+        "strength": 65
+      }
+    ]
+  }
+}

@@ -177,6 +177,9 @@ def validate(files):
     require(isinstance(doc,dict) and type(doc.get("api")) is int and doc["api"] in (1,2), "expected api 1 or 2")
     schema=DOC/("pack.schema.json" if doc["api"]==1 else "pack2.schema.json")
     schema_check(doc,json.loads(schema.read_text(encoding="utf-8")))
+    for rows in ("motions","taps"):
+        names=[x["name"] for x in doc.get("feedback",{}).get(rows,[])]
+        require(len(set(names))==len(names),f"duplicate feedback.{rows} name")
     seen={}
     for o in doc.get("controls",[]):
         ident,kind=o["id"],o["type"]
@@ -314,18 +317,24 @@ def pack(files, output):
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("command",choices=["validate","pack"])
+    cli.add_argument("command",choices=["validate","pack","unpack"])
     cli.add_argument("source",type=Path)
     cli.add_argument("output",nargs="?",type=Path)
     args=cli.parse_args()
-    if (args.command=="pack") != bool(args.output):
-        cli.error("pack requires a new output path, validate takes only source")
+    if (args.command!="validate") != bool(args.output):
+        cli.error("pack/unpack require a new output path, validate takes only source")
     try:
         files=read_files(args.source)
         doc=validate(files)
         if args.output:
             require(not args.source.is_dir() or args.output.resolve().parent!=args.source.resolve(),"put output outside source")
-            pack(files,args.output)
+            if args.command=="unpack":
+                args.output.mkdir()
+                for name,data in files.items():
+                    with (args.output/name).open("xb") as f:
+                        f.write(data)
+            else:
+                pack(files,args.output)
         print(f"OK API {doc['api']} {doc['id']}-{doc['version']} ({len(files)} files)")
     except (OSError,ValueError,RuntimeError,RecursionError,zipfile.BadZipFile,struct.error,zlib.error,EOFError) as exc:
         cli.error(str(exc))
