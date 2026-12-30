@@ -12,6 +12,22 @@ internal val providers=listOf(
     CloudPreset("自定义","","")
 )
 
+/** Only in-flight work needs an identity. Never persist or export it. */
+internal class SuggestionConsent {
+    @Volatile private var generation = Any()
+    fun changed() { generation = Any() }
+
+    class Ticket internal constructor(private val current: () -> Boolean) {
+        fun valid() = current()
+    }
+
+    fun capture(allowed: () -> Boolean): Ticket? {
+        val expected = generation
+        if (!allowed()) return null
+        return Ticket { allowed() && generation === expected }
+    }
+}
+
 internal object CloudProtocol {
     // Copying from chat can append a zero-width space after the port.
     // Only normalize the address and username; never change passwords.

@@ -3295,16 +3295,18 @@ class ControlCenter : ComponentActivity() {
                 put(label(CloudService.model(p),16,accent,true),12)
                 note(p.string("cloud_url"))
                 button(if(enabled) "关闭云端候选" else "启用云端候选",!enabled) {
-                    if(enabled) { p.set("cloud_on",false); show() }
+                    if(enabled) { CloudService.enableSuggestions(p,false); show() }
                     else confirm("允许向 "+java.net.URI(p.string("cloud_url")).host+" 发送当前编码和方案类型？可随时关闭。") {
-                        p.set("cloud_on",true)
+                        CloudService.enableSuggestions(p,true)
                         show()
                     }
                 }
                 if(enabled) button("用 nihao 测试连接") {
                     lifecycleScope.launch {
                         try {
-                            val words=CloudService.suggest(p,"nihao",listOf("白霜全拼"))
+                            val grant=CloudService.ticket(p,test=true) ?: return@launch toast("云端候选已关闭或处于无痕模式")
+                            val words=CloudService.suggest(p,"nihao",listOf("白霜全拼"),grant)
+                            if(!grant.valid())return@launch
                             toast(if(words.isEmpty()) "已连接，模型未返回有效候选" else words.joinToString("  ") { it.text })
                         } catch(e:CancellationException) { throw e }
                           catch(_:Exception) { toast("连接失败，请检查网络、模型名和密钥") }

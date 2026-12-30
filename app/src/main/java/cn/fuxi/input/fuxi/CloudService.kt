@@ -56,8 +56,17 @@ internal object CloudService {
         p.store.edit().remove("cloud_key").remove("cloud_url").remove("cloud_model").remove("cloud_on").apply()
     }
 
-    suspend fun suggest(p:FuxiPrefs,code:String,schemes:List<String>):List<Segment> = withContext(requests) {
-        if(!p.flag("cloud_on",false) || p.flag("private",false)) return@withContext emptyList()
+    private val consent=SuggestionConsent()
+    fun enableSuggestions(p:FuxiPrefs, enabled:Boolean) {
+        consent.changed()
+        p.set("cloud_on",enabled)
+    }
+    fun ticket(p:FuxiPrefs, test:Boolean=false)=consent.capture {
+        p.flag("cloud_on",false) && !p.flag("private",false) && (test || !p.pure)
+    }
+
+    suspend fun suggest(p:FuxiPrefs,code:String,schemes:List<String>,ticket:SuggestionConsent.Ticket):List<Segment> = withContext(requests) {
+        check(ticket.valid())
         val url=CloudProtocol.endpoint(p.string("cloud_url"))
         val saved=p.string("cloud_key")
         val key=if(saved=="@default")AiProfiles(p.context).token("default",url) else {
@@ -68,7 +77,9 @@ internal object CloudService {
             cipher.doFinal(data,12,data.size-12).decodeToString()
         }
         val payload=CloudProtocol.request(model(p),code,schemes)
-        CloudProtocol.parse(post(url,key,payload,false){p.flag("cloud_on",false) && !p.flag("private",false)},code)
+        val response=post(url,key,payload,false,ticket::valid)
+        check(ticket.valid())
+        CloudProtocol.parse(response,code)
     }
 
     suspend fun rank(p:FuxiPrefs,grant:String,context:String,words:List<Segment>):String = withContext(requests) {
@@ -99,9 +110,12 @@ internal object CloudService {
     }
 
     private suspend fun post(url:String,key:String,payload:String,ranking:Boolean,allowed:()->Boolean):String {
-        val connection=URL(url).openConnection() as HttpsURLConnection
-        currentCoroutineContext().ensureActive()
+        return send(URL(url).openConnection() as HttpsURLConnection,key,payload,ranking,allowed)
+    }
+
+    internal suspend fun send(connection:HttpsURLConnection,key:String,payload:String,ranking:Boolean,allowed:()->Boolean):String {
         try {
+            currentCoroutineContext().ensureActive()
             connection.apply {
                 connectTimeout=if(ranking)1200 else 3000
                 readTimeout=if(ranking)1800 else 5500
@@ -119,18 +133,20 @@ internal object CloudService {
                 it.write(payload.toByteArray())
             }
             currentCoroutineContext().ensureActive()
-            check(connection.responseCode in 200..299)
+            check(allowed() && connection.responseCode in 200..299)
             val bytes=ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buf=ByteArray(4096)
                 while(true) {
                     currentCoroutineContext().ensureActive()
+                    check(allowed())
                     val n=input.read(buf)
                     if(n<0) break
                     require(bytes.size()+n<=65536)
                     bytes.write(buf,0,n)
                 }
             }
+            check(allowed())
             return bytes.toString("UTF-8")
         } finally { connection.disconnect() }
     }

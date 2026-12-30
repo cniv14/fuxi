@@ -1074,22 +1074,28 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun scheduleCloud(ticket:Long,selected:List<Mode>) {
         val code=pending
-        val cloud=!prefs.pure && CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)
+        fun fieldAllowed()=ime.currentInputEditorInfo?.let {
+            permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
+        }==true
+        val cloud=CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin) && !prefs.pure && fieldAllowed()
         if(!cloud && prefs.string("rank_mode","local")=="local")return
         val menu=RankedMenu(choices ?: return)
         scheduleRank(ticket,menu)
         if(!cloud)return
+        val grant=CloudService.ticket(prefs) ?: return
+        val connection=ime.currentInputConnection ?: return
         // Scheme aliases, learned words, editor contents and the fixed prefix stay local.
         val base=menu.base
         fun current()=ticket==serial && blockedRank!=ticket && choices===menu.shown && pending==code &&
             cloudMenuAvailable(page,preview.rolling,preview.browsing) && !prefs.pure &&
-            CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)
+            connection===ime.currentInputConnection && fieldAllowed() &&
+            CloudProtocol.eligible(code,grant.valid(),personal,latin)
         val types=selected.map { it.scheme?.label ?: "Rime" }.distinct()
         cloudJob=ime.serviceScope.launch {
             kotlinx.coroutines.delay(600)
             if(!current()) return@launch
             val extra=try {
-                CloudService.suggest(prefs,code,types)
+                CloudService.suggest(prefs,code,types,grant)
             } catch(e:CancellationException) { throw e } catch(_:Exception) { return@launch }
             if(extra.isEmpty()) return@launch
             while(preview.touching && ticket==serial) kotlinx.coroutines.delay(60)
