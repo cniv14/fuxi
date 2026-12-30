@@ -292,15 +292,23 @@ internal object ResourcePacks {
         require(stop+22+u16()==size && offset+length==stop && length<=4*MB) { "ZIP 目录长度错误" }
         input.seek(offset)
         val names=mutableSetOf<String>()
+        val spans=mutableListOf<Pair<Long,Long>>()
         repeat(count){
             require(input.filePointer+46<=stop && u32()==0x02014b50L)
             input.seek(input.filePointer+4)
-            require(u16() and 1==0) { "不支持加密 ZIP" }
-            input.seek(input.filePointer+18)
+            val flags=u16()
+            require(flags and 1==0) { "不支持加密 ZIP" }
+            val method=u16()
+            input.seek(input.filePointer+4)
+            val crc=u32()
+            val compressed=u32()
+            val plain=u32()
+            require(method!=0 || compressed==plain) { "ZIP 存储长度不一致" }
             val n=u16()
             val skip=u16()+u16()
             require(n in 1..384)
-            input.seek(input.filePointer+8)
+            require(u16()==0) { "不支持分卷 ZIP" }
+            input.seek(input.filePointer+6)
             val local=u32()
             val bytes=ByteArray(n).also { input.readFully(it) }
             val name=bytes.decodeToString(throwOnInvalidSequence=true)
@@ -311,11 +319,24 @@ internal object ResourcePacks {
             require(local+30+n<=offset && next<=stop)
             input.seek(local)
             require(u32()==0x04034b50L)
-            input.seek(local+26)
+            input.seek(local+6)
+            require(u16()==flags && u16()==method) { "ZIP 本地压缩参数不匹配" }
+            input.seek(local+14)
+            // Streaming writers can defer CRC and lengths to a data descriptor.
+            fun matches(value:Long,expected:Long)=value==expected || (flags and 8!=0 && value==0L)
+            require(matches(u32(),crc) && matches(u32(),compressed) && matches(u32(),plain)) {
+                "ZIP 本地校验值或长度不匹配"
+            }
             require(u16()==n)
             val extra=u16()
             require(local+30+n+extra<=offset && bytes.contentEquals(ByteArray(n).also { input.readFully(it) })) { "ZIP 本地文件名不匹配" }
+            val dataEnd=input.filePointer+compressed
+            require(dataEnd<=offset) { "ZIP 数据超出文件范围" }
+            spans.add(local to dataEnd)
             input.seek(next)
+        }
+        spans.sortedBy { it.first }.zipWithNext { a,b ->
+            require(a.second<=b.first) { "ZIP 文件数据重叠" }
         }
         require(input.filePointer==stop)
         count

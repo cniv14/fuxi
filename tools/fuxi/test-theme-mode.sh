@@ -54,6 +54,55 @@ import java.util.*;
 import java.io.File;
 import java.nio.file.Files;
 class Mode {
+    static void archives(ResourcePacks packs,File dir)throws Exception{
+        var check=ResourcePacks.class.getDeclaredMethod("checkDirectory",File.class);
+        check.setAccessible(true);
+        Files.createDirectories(dir.toPath());
+        var archive=new File(dir,"import.zip");
+        for(boolean stored:new boolean[]{true,false}){
+            try(var out=new java.util.zip.ZipOutputStream(Files.newOutputStream(archive.toPath()))){
+                var file=new java.util.zip.ZipEntry("pack.json");
+                byte[] data="{}".getBytes();
+                if(stored){
+                    var crc=new java.util.zip.CRC32();
+                    crc.update(data);
+                    file.setMethod(0);file.setSize(data.length);file.setCrc(crc.getValue());
+                }
+                out.putNextEntry(file);out.write(data);out.closeEntry();
+                out.putNextEntry(new java.util.zip.ZipEntry("art.png"));out.write(data);out.closeEntry();
+            }
+            assert check.invoke(packs,archive).equals(2);
+            var good=Files.readAllBytes(archive.toPath());
+            var buffer=java.nio.ByteBuffer.wrap(good).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int central=buffer.getInt(good.length-6);
+            for(int at:new int[]{6,8,14,18,22,central+34,-1,-2}){
+                var bad=good.clone();
+                if(at>=0)bad[at]^=1;
+                else {
+                    // Keep both sizes consistent but consume part of the second header or directory.
+                    var b=java.nio.ByteBuffer.wrap(bad).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    int size=at==-1?central-39:central;
+                    b.putInt(central+20,size).putInt(18,size);
+                    if(stored)b.putInt(central+24,size).putInt(22,size);
+                }
+                Files.write(archive.toPath(),bad);
+                try{
+                    check.invoke(packs,archive);
+                    throw new AssertionError("accepted contradictory local header at "+at);
+                }catch(java.lang.reflect.InvocationTargetException e){
+                    if(!(e.getCause() instanceof IllegalArgumentException))throw e;
+                }
+            }
+        }
+        for(String folder:List.of("collection","templates")){
+            for(File example:new File("docs/packs/"+folder).listFiles((d,n)->n.endsWith(".zip"))){
+                try(var zip=new java.util.zip.ZipFile(example)){
+                    assert check.invoke(packs,example).equals(zip.size());
+                }
+            }
+        }
+        System.out.println("Theme ZIP stored, streamed, overlap and bundled examples OK");
+    }
     static ResourcePack pack(String name){
         var colors=Collections.nCopies(9,0);
         return new ResourcePack(new File("."),name,Map.of(),null,null,null,null,
@@ -63,6 +112,7 @@ class Mode {
     public static void main(String[] args) throws Exception{
         var c=new Context();
         var packs=ResourcePacks.INSTANCE;
+        archives(packs,c.getNoBackupFilesDir());
         var id="demo-1";
         var source=new File(c.getNoBackupFilesDir(),"fxpacks/"+id);
         assert source.mkdirs();
