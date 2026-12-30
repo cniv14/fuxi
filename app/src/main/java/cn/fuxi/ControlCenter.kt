@@ -685,13 +685,22 @@ class ControlCenter : ComponentActivity() {
         put(SeekBar(this@ControlCenter).apply {
             max=end-start
             progress=value-start
-            minimumHeight=dp(38)
+            minimumHeight=dp(48)
+            contentDescription=showValue.text
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(bar:SeekBar) {}
+                private var dragging=false
+                override fun onStartTrackingTouch(bar:SeekBar) { dragging=true }
                 override fun onProgressChanged(bar:SeekBar,n:Int,fromUser:Boolean) {
                     showValue.text="$title    ${start+n}"
+                    bar.contentDescription=showValue.text
+                    // TalkBack and D-pad adjustments never receive onStopTrackingTouch.
+                    if(fromUser && !dragging) p.set(key,start+n)
                 }
-                override fun onStopTrackingTouch(bar:SeekBar) { p.set(key,start+bar.progress); show() }
+                override fun onStopTrackingTouch(bar:SeekBar) {
+                    dragging=false
+                    p.set(key,start+bar.progress)
+                    show()
+                }
             })
         },4)
     }
@@ -1092,6 +1101,7 @@ class ControlCenter : ComponentActivity() {
                         put(SeekBar(ctx).apply {
                             max=(o.high-o.low)/o.step
                             progress=(n-o.low)/o.step
+                            contentDescription=caption.text
                             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                                 override fun onStartTrackingTouch(bar:SeekBar){}
                                 override fun onStopTrackingTouch(bar:SeekBar){}
@@ -1099,6 +1109,7 @@ class ControlCenter : ComponentActivity() {
                                     if(user){
                                         val value=o.low+v*o.step
                                         caption.text=o.label+" · "+value
+                                        bar.contentDescription=caption.text
                                         o.save(ctx,pack.title,value)
                                         refresh()
                                     }
