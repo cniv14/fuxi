@@ -1,0 +1,80 @@
+name: Publish already signed Glass 34.10
+on:
+  push:
+    branches: [release/glass-3410-verified]
+    paths: [.github/workflows/publish-verified-3410.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'cniv14/fuxi' && github.ref == 'refs/heads/release/glass-3410-verified'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify original signed bytes and compare downloaded pre-release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: cniv14/fuxi
+          REV: 6192a1575ebc4807458d15f9cc4dc54daea6e6d9
+          TAG: v0.2.0-alpha.34-glass.10
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.1.0'
+          fi
+          for edition in Full Lite; do
+            apk=Fuxi-Glass.10-$edition-arm64.apk
+            if [[ "$edition" == Full ]]; then
+              refs="74e176e81ce446c2129713ac3ac411aa88244652 49c2c3a8c1d03cacd7332fedc50631ac74b02458 3d60627b02dda85cd1c63e346869588b6864f86c df6b483bfabdf222788f1d627f235cf92e374fe5 ebca3084d934fbb767ac3992e74a16421eaf05de 1fe887a5746652769f0d67f4723b2ffc186c0788 5b6d70481dd1c55d3b680e33e6f9170e9e5fd134 b439ec96455dbc8a61c0529d5bcdda0d2414176c b88f4ee9e3d0ef09179ce10c5f7ab1c8bff1c806 8496e8a46c53096231c7161a7003a2a3834be7f2"
+              hash=5d84b2f936c428f22149eee2a20dcd2d258942e473cda2689121f2241c257370
+              size=37772080
+            else
+              refs="d2779a8450dd717ede1b6de49f50f8fca35eb2e6 885cb7e3bbbd98420bc3a95904398601fd888547"
+              hash=e422f6a97907caee11a7dbbf4c46c27f3b6d80c46deb8f82e6cae3b86ed1ac8c
+              size=5695720
+            fi
+            for ref in $refs; do
+              gh api "repos/$GH_REPO/git/blobs/$ref" --jq .content | base64 -d >> "$apk"
+            done
+            test "$(stat -c %s "$apk")" = "$size"
+            echo "$hash  $apk" > "$apk.sha256"
+            sha256sum -c "$apk.sha256"
+            "$tools/apksigner" verify --verbose --print-certs "$apk" > cert
+            test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' cert)" = 64c117c06b4d21f6260168953a2f21e219ac7a1b18d7c6417bc9130e962780d9
+            test "$(grep -Ec '^Verified using v[23] scheme .*: true$' cert)" = 2
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            "$tools/aapt" dump badging "$apk" > info
+            grep -F "package: name='cn.fuxi' versionCode='154' versionName='0.2.0-alpha.34-glass.10' " info
+            grep -x "native-code: 'arm64-v8a'" info
+            unzip -p "$apk" META-INF/version-control-info.textproto | grep -F "revision: \"$REV\""
+          done
+          cat > notes <<'END'
+          **首次安装请下载 Full。** Lite 仅供已安装完整资源的用户更新。两个版本均为 ARM64，包名 cn.fuxi，版本码 154。
+
+          ### 本版改进
+          - 默认主题包统一提供日夜配色、布局预设、键帽动效、轮盘和振动建议。缺失项按字段继承，保留用户覆盖与显式关闭，不继承网页授权。
+          - 「主题 → 配置 → 振动手感」支持关闭、系统默认、自定义、强度、时长和试按。导入不会改变振动，选择预设后才会复制到全局振动设置。
+          - 「主题 → 编辑 → 键盘模式」可保留主题和组件切换完整、极简模式，按主题版本记忆，支持撤销。
+          - 修复混合布局导出、极简隐藏轮盘时配置丢失、工作室配色截断和媒体参数保存问题。
+
+          ### 开发与兼容
+          [中文开发手册](https://github.com/cniv14/fuxi/blob/6192a1575ebc4807458d15f9cc4dc54daea6e6d9/docs/packs/HANDBOOK.md) · [最小模板](https://raw.githubusercontent.com/cniv14/fuxi/6192a1575ebc4807458d15f9cc4dc54daea6e6d9/docs/packs/templates/starter.zip) · [Showcase 综合示例](https://raw.githubusercontent.com/cniv14/fuxi/6192a1575ebc4807458d15f9cc4dc54daea6e6d9/docs/packs/templates/showcase.zip)
+
+          完整 Showcase 仅适用于伏羲 Glass 34.10 及以上。顶层 feedback 字段不能直接用于北极狐 1.8.2 或伏羲 34.9。北极狐请在新版伏羲「主题 → 编辑 → 导出通用主题 · 北极狐」生成兼容副本，导出时省略新增反馈配方。
+
+          ### 验证
+          47 项 Python 测试和网页模板检查通过。[Full 和 Lite 构建与 Release Lint](https://github.com/cniv14/fuxi/actions/runs/52687991993)通过。已核验正式签名、版本、源码和 16 KiB 对齐。未进行 Android 真机安装、振感、跨端主题导入验证。下载校验请见 SHA256SUMS。
+          END
+          cat *.apk.sha256 > SHA256SUMS
+          gh release create "$TAG" --target "$REV" --prerelease --title '伏羲 Android α34.10 Glass · 主题继承与自定义振动' --notes-file notes *.apk SHA256SUMS
+          test "$(gh api repos/$GH_REPO/git/ref/tags/$TAG --jq .object.sha)" = "$REV"
+          mkdir checked
+          for f in *.apk SHA256SUMS; do
+            curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$f" -o "checked/$f"
+            cmp "$f" "checked/$f"
+          done
+          cd checked
+          sha256sum -c SHA256SUMS
