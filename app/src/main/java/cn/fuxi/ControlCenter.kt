@@ -567,11 +567,19 @@ class ControlCenter : ComponentActivity() {
                     InterfaceState.select(this,theme)
                     withContext(Dispatchers.Main){
                         go(1)
+                        val summary=(theme.parts+listOfNotNull(
+                            if(theme.themes.isNotEmpty())"配色 × "+theme.themes.size else null,
+                            if(theme.appearance.isNotEmpty())"外观" else null,
+                            if(theme.wheel)"轮盘" else null,
+                            if(theme.media!=null)"通用媒体" else null,
+                            if(theme.feedback.motions!=null)"动效列表" else null,
+                            if(theme.feedback.taps!=null)"振动列表" else null
+                        )).joinToString("、")
                         if(theme.media!=null || theme.wall?.document!=null || theme.wall?.studio!=null || theme.keyHtml!=null)
-                            AlertDialog.Builder(this@ControlCenter).setTitle("已导入 · "+theme.title)
-                                .setMessage("主题可能包含本地网页、声音或脚本。不要启用不可信内容。交互可能暴露操作时序，联网会向指定站点暴露 IP。导入不会授予这些权限，未支持的脚本不会执行。")
-                                .setPositiveButton("知道了",null).show()
-                        else toast(result)
+                            AlertDialog.Builder(this@ControlCenter).setTitle("已选用 · "+theme.title)
+                                .setMessage(summary+"\n\n主题可能包含本地网页、声音或脚本。不要启用不可信内容。交互可能暴露操作时序，联网会向指定站点暴露 IP。导入不会授予这些权限，未支持的脚本不会执行。")
+                                .setPositiveButton("查看配置"){_,_->go(25)}.setNegativeButton("稍后",null).show()
+                        else toast(result+" · "+summary)
                     }
                 }catch(_:LegacySkinFound){
                     withContext(Dispatchers.Main){
@@ -1375,9 +1383,9 @@ class ControlCenter : ComponentActivity() {
                 show()
             }
             button("另存主题 ZIP",true){pick("pack_out","Fuxi-Mix.zip")}
-            note("包含主题配色、组件和轮盘配置，不包含授权与输入数据。")
+            note("保留主题配色、布局、组件、轮盘和作者反馈预设。不会携带个人振动设置、授权或输入数据。")
             button("导出通用主题 · 北极狐"){pick("polar_out","Fuxi-Polar.zip")}
-            note("导出通用媒体、日夜配色、基础键帽、主题效果与参数、静态背景（160 KiB 和 1600 像素以内）。通用媒体内的页面原样保留；原生布局、按键选择器与授权留在本机。")
+            note("导出通用媒体、日夜配色、基础键帽、主题效果与参数、静态背景（160 KiB 和 1600 像素以内）。通用媒体内的页面原样保留；原生布局、按键选择器、反馈预设与授权留在本机。")
         }
         if(folder!=null)card("主题目录"){
             val dir=ResourcePacks.directory(this@ControlCenter,folder.name)

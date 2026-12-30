@@ -25,7 +25,8 @@ internal data class KeyHtml(val document:String?,val ink:Int,val pressedInk:Int,
 internal data class KeyAtlas(val bitmap:android.graphics.Bitmap,val ink:Int,val pressedInk:Int,val geometry:String?)
 internal data class ResourcePack(val dir:File,val title:String,val pages:Map<String,KeyPage>,
                                 val caps:PackCaps?,val pattern:PackPattern?,val wall:PackWall?,val keyHtml:KeyHtml?,
-                                val themes:List<InterfaceTheme>,val defaultTheme:String?,val controls:List<ThemeOption>,val effect:String?,val wheel:Boolean=false,val appearance:Map<String,Any> = emptyMap(),val media:ThemeMedia?=null) {
+                                val themes:List<InterfaceTheme>,val defaultTheme:String?,val controls:List<ThemeOption>,val effect:String?,val wheel:Boolean=false,val appearance:Map<String,Any> = emptyMap(),val media:ThemeMedia?=null,
+                                val feedback:FeedbackSpec=FeedbackSpec()) {
     val parts get()=pages.keys.toList()+listOfNotNull(caps?.let{"键帽"},pattern?.let{"图案"},keyHtml?.let{"H5键面"},wall?.let{"背景"},effect?.let{"效果"})
 }
 
@@ -451,7 +452,10 @@ internal object ResourcePacks {
     fun feedback(c:Context):Pair<FeedbackSpec,FeedbackSpec>{
         val base=FeedbackSpec.parse(defaultDoc(c))
         val owner=InterfaceState.owner(c)?.takeIf { slot.matches(it) }
-        val own=owner?.let { runCatching { FeedbackSpec.parse(parse(File(root(c),"$it/pack.json"))) }.getOrNull() } ?: FeedbackSpec()
+        val own=owner?.let {
+            val dir=File(root(c),it)
+            cache.get(dir)?.feedback ?: runCatching { FeedbackSpec.parse(parse(File(dir,"pack.json"))) }.getOrNull()
+        } ?: FeedbackSpec()
         return own to base
     }
 
@@ -625,7 +629,7 @@ internal object ResourcePacks {
         }else null
         val html=if(template!=null)KeyHtml(sheet,color(template.str("ink")),
             color(template.str("pressedInk")),requireNotNull(access),template.str("panel").ifEmpty { null },author) else null
-        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect,m.has("wheel"),ThemeParts.parse(m),media).also { require(feedback!=FeedbackSpec() || it.parts.isNotEmpty() || themes.isNotEmpty() || it.wheel || it.appearance.isNotEmpty()) }
+        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect,m.has("wheel"),ThemeParts.parse(m),media,feedback).also { require(feedback!=FeedbackSpec() || it.parts.isNotEmpty() || themes.isNotEmpty() || it.wheel || it.appearance.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri,portable:Boolean=false){
