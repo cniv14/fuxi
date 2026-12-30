@@ -6,7 +6,9 @@ import json
 import math
 from pathlib import Path
 import re
+import shutil
 import struct
+import tempfile
 
 
 def rows(content):
@@ -68,6 +70,8 @@ def write_index(dest, dictionary):
     for code, word, kind in sorted(dictionary):
         key, text = code.encode(), word.encode()
         score = dictionary[code, word, kind]
+        if len(key) > 255 or len(text) > 65535:
+            raise ValueError("拼音索引超限：编码最长 255 字节，词条最长 65535 字节")
         dest.write(struct.pack("<IfBBH", len(pool), score, len(key),
                                int(kind == "correction"), len(text)))
         pool.extend(key)
@@ -75,7 +79,7 @@ def write_index(dest, dictionary):
     dest.write(pool)
 
 
-def compile_all(output, archive, english, frost):
+def _compile_sources(output, archive, english, frost):
     sources = {
         "wubi86": [archive / "vendor/wubi86-jidian/wubi86_jidian.dict.yaml"],
         "pinyin": [frost / "cn_dicts" / f"{name}.dict.yaml" for name in
@@ -118,8 +122,51 @@ def compile_all(output, archive, english, frost):
         manifest[scheme] = {"sources": records, "entries": len(dictionary),
                             "sha256": hashlib.sha256(compiled.read_bytes()).hexdigest()}
         print(f"{scheme}: {len(dictionary):,} entries", flush=True)
-    Path(__file__).with_name("manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def compile_all(output, archive, english, frost):
+    from natural import build
+    output.mkdir(parents=True, exist_ok=True)
+    manifest = Path(__file__).with_name("manifest.json")
+    # Natural stores row references into the matching Pinyin index. Stage the
+    # entire generation before touching live files, even on separate volumes.
+    with tempfile.TemporaryDirectory(dir=output) as raw, tempfile.TemporaryDirectory(dir=manifest.parent) as meta:
+        stage = Path(raw)
+        records = _compile_sources(stage, archive, english, frost)
+        build(stage)
+        pending = Path(meta) / manifest.name
+        pending.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        names = ("fuxi_english.tsv", "fuxi_natural.fxd", "fuxi_pinyin.fxd", "fuxi_wubi86.tsv")
+        files = [(stage / name, output / name) for name in names] + [(pending, manifest)]
+        # The manifest is installed last, so only raw files need rollback.
+        backup = Path(tempfile.mkdtemp(prefix=".previous-", dir=output))
+        installed = []
+        keep = False
+        try:
+            for name in names:
+                if (output / name).exists():
+                    shutil.copy2(output / name, backup / name)
+            for src, target in files:
+                src.replace(target)
+                installed.append(target)
+        except OSError as error:
+            for target in reversed(installed):
+                try:
+                    old = backup / target.name
+                    if old.exists():
+                        old.replace(target)
+                    else:
+                        target.unlink()
+                except OSError:
+                    keep = True
+            if keep:
+                raise OSError(f"词库回滚未完成，已保留备份：{backup}") from error
+            raise
+        finally:
+            if not keep:
+                shutil.rmtree(backup)
+
 
 
 if __name__ == "__main__":
@@ -129,5 +176,3 @@ if __name__ == "__main__":
     parser.add_argument("frost", type=Path)
     args = parser.parse_args()
     compile_all(Path(__file__).resolve().parents[2] / "app/src/main/res/raw", args.archive, args.english, args.frost)
-    from natural import build
-    build(Path(__file__).resolve().parents[2] / "app/src/main/res/raw")
