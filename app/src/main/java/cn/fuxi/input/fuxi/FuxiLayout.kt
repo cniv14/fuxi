@@ -139,3 +139,28 @@ internal class CursorDrag(private val step: Float) {
         }
     }
 }
+
+/** One physical backspace drag. A coalesced MOVE must not queue an unbounded delete burst. */
+internal class DeleteDrag(private val density:Float) {
+    private var anchor=0f
+    private var started=false
+    private var cancelled=false
+    fun cancel(){ cancelled=true }
+
+    fun move(dx:Float,send:(Boolean)->Unit){
+        if(cancelled || !dx.isFinite())return
+        if(!started){
+            anchor=if(dx>0) -5*density else 5*density
+            started=true
+        }
+        val step=20*density
+        repeat(16){
+            if(cancelled || abs(dx-anchor)<step)return
+            val forward=dx>anchor
+            anchor+=if(forward)step else -step
+            send(forward)
+        }
+        // Discard excess travel so UP at the same position cannot replay it.
+        if(abs(dx-anchor)>=step)anchor=dx
+    }
+}

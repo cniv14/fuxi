@@ -22,7 +22,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     private var matrix:ArrowMatrix?=null
     private var sliding=false
     private var steps=0
-    private var deleteX=0f
+    private var deleteDrag:DeleteDrag?=null
     private val punctuation=!board.simple && (key.main=="，" || key.main=="。")
     private val shortcut=key.wheel.isEmpty() && (key.main=="，" && key.down in listOf("language",",") ||
         key.main=="。" && key.down==".")
@@ -154,12 +154,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                     if(board.haptics) keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 }
             } else {
-                if(steps==0) { deleteX=if(dx>0) -5*d else 5*d; steps=1 }
-                while(abs(dx-deleteX)>=20*d) {
-                    val forward=dx>deleteX
-                    deleteX+=if(forward) 20*d else -20*d
-                    board.slideDelete(forward)
-                }
+                val gesture=deleteDrag ?: DeleteDrag(d).also { deleteDrag=it }
+                gesture.move(dx,board::slideDelete)
             }
             return
         }
@@ -246,6 +242,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             MotionEvent.ACTION_UP -> {
                 if (!isPressed) return true
                 track(event)
+                if(!isPressed)return true // dispatch may have rebuilt the keyboard
                 if(sliding) {
                     val n=steps
                     sliding=false
@@ -300,6 +297,8 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         if(sliding && key.main=="⇧") board.roll(0,true)
         sliding=false
         steps=0
+        deleteDrag?.cancel()
+        deleteDrag=null
         matrix?.close()
         matrix=null
         directSwipe=""
