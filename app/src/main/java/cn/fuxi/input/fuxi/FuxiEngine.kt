@@ -29,6 +29,7 @@ internal object FuxiEngine {
     private val mutex = Mutex()
     private var ready = false
     @Volatile private var student: Student? = null
+    private var modelRevision:Any? = null
     @Volatile private var modelId = ""
     private external fun releaseGpu()
     @Synchronized fun release() {
@@ -37,9 +38,11 @@ internal object FuxiEngine {
         modelId = ""
     }
     @Synchronized fun model(id: String, load: () -> ByteArray) {
-        if (student == null || modelId != id) {
+        val revision = ModelFiles.ranking.revision
+        if (student == null || modelId != id || modelRevision !== revision) {
             student = Student(load())
             modelId = id
+            modelRevision = revision
         }
     }
     // Retain the mapping for the lifetime of the native engine.

@@ -137,6 +137,41 @@ private fun backgrounds() {
     } finally { dir.deleteRecursively() }
 }
 
+private fun checkStudent(model:ByteArray):FloatArray {
+    // A replacement can have the same filename, size and timestamp.
+    val importedFile=File.createTempFile("rank-test",".bin")
+    try {
+        var reads=0
+        var selected=importedFile.name
+        fun loadRank()=FuxiEngine.model(importedFile.name) { reads++; importedFile.readBytes() }
+        importedFile.writeBytes(model)
+        loadRank()
+        ModelFiles.predictors.changed()
+        loadRank()
+        check(reads==1)
+        check(ModelFiles.ranking.remove(importedFile) { selected="builtin" })
+        check(selected=="builtin")
+        val revision=ModelFiles.ranking.revision
+        check(!ModelFiles.ranking.remove(importedFile) { error("reset on failed delete") })
+        check(ModelFiles.ranking.revision===revision)
+        importedFile.writeBytes(model)
+        loadRank()
+        loadRank()
+        check(reads==2)
+        FuxiEngine.model("builtin") { model }
+    } finally { importedFile.delete() }
+    val actual = Student(model).score(listOf(
+        PathScore("你好Python", 1.45f, 2, 0, 1, 1),
+        PathScore("你号Python", -2.34f, 3, 0, 1, 0),
+        PathScore("你好𠮷", -.5f, 2, 0, 0, 1)
+    ))
+    // Original student.py, run-20261214-133100-943615.
+    val expected = floatArrayOf(1.6308873f, -2.6916625f, -1.7043833f)
+    println(actual.toList())
+    check(actual.indices.all { abs(actual[it] - expected[it]) < .0001f })
+    return expected
+}
+
 fun main(args: Array<String>) = runBlocking {
     deferredKeys()
     backgrounds()
@@ -378,15 +413,7 @@ fun main(args: Array<String>) = runBlocking {
     check(ReverseCodes("",phonetics).find("你好")?.replace(" ","")=="nihao")
     check(ReverseCodes("",phonetics,index("natural")).find("你好")=="nihk")
     val model = File(raw, "fuxi_student.bin").readBytes()
-    val actual = Student(model).score(listOf(
-        PathScore("你好Python", 1.45f, 2, 0, 1, 1),
-        PathScore("你号Python", -2.34f, 3, 0, 1, 0),
-        PathScore("你好𠮷", -.5f, 2, 0, 0, 1)
-    ))
-    // Original student.py, run-20261214-133100-943615.
-    val expected = floatArrayOf(1.6308873f, -2.6916625f, -1.7043833f)
-    println(actual.toList())
-    check(actual.indices.all { abs(actual[it] - expected[it]) < .0001f })
+    val expected = checkStudent(model)
     FuxiEngine.prepare {
         val mapped = File(raw, "fuxi_pinyin.fxd").inputStream().channel.use {
             it.map(FileChannel.MapMode.READ_ONLY, 0, it.size())

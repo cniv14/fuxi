@@ -191,7 +191,11 @@ internal class BackupData(private val app:Context) {
                 try { apply(prefs,before) } catch(problem:Exception) { e.addSuppressed(problem) }
                 if(old.exists()) throw IOException("恢复失败，原目录已保留在应用私有目录 "+old.name,e)
                 throw e
-            } finally { clips.endTransaction() }
+            } finally {
+                if ("models" in moved) ModelFiles.ranking.changed()
+                if ("predictors" in moved) ModelFiles.predictors.changed()
+                clips.endTransaction()
+            }
         } finally { db.endTransaction(); profile.invalidatePriorities() }
         old.deleteRecursively()
         if(!config) ClipboardStore.get(app).refreshMirror()

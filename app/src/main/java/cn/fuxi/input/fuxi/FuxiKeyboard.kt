@@ -1019,6 +1019,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if((!shared && mode !in listOf("llm","auto")) || !personal || !prefs.student || latin || upperQuery)return
         val profiles=AiProfiles(ime)
         val grant=if(shared)"" else profiles.rankGrant ?: return
+        val predictorRevision=ModelFiles.predictors.revision
         val id=prefs.string("next_model","large")
         if(!shared && profiles.url(profiles.rankSlot).isBlank())return
         val connection=ime.currentInputConnection ?: return
@@ -1032,7 +1033,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             personal && isShown && composing && !waiting && !group && draft==null && screen==null &&
             !latin && !upperQuery && !englishRun && !preview.touching && pressed.isEmpty() &&
             cloudMenuAvailable(page,preview.rolling,preview.browsing) && connection===ime.currentInputConnection &&
-            selection==schemes && prefs.student && (if(shared)prefs.string("next_model","large")==id else profiles.rankGrant==grant) &&
+            selection==schemes && prefs.student && (if(shared)predictorRevision===ModelFiles.predictors.revision && prefs.string("next_model","large")==id else profiles.rankGrant==grant) &&
             prefs.string("rank_mode")==mode && prefs.number("rank_limit",48)==limit &&
             ime.currentInputEditorInfo?.let { permitsHistory(it) &&
                 it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0 }==true
@@ -1949,15 +1950,18 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     // Both consumers run on Dispatchers.Default. Never load a second copy in parallel.
     @Synchronized private fun predictor(id:String):NextTransformer {
-        nextModel?.takeIf { nextModelId==id }?.let { return it }
+        val revision=ModelFiles.predictors.revision
+        nextModel?.takeIf { nextModelId==id && nextRevision===revision }?.let { return it }
         val loaded=runCatching {
             if(id=="large")NextTransformer(BundledData.raw(ime,R.raw.fuxi_next_large).use { it.readBytes() })
             else files.predictor(id)?.let { NextTransformer(it.readBytes()) }
         }.getOrNull() ?: NextTransformer(BundledData.raw(ime,R.raw.fuxi_next).use { it.readBytes() })
+        nextRevision=revision
         nextModelId=id
         nextModel=loaded
         return loaded
     }
+    private var nextRevision:Any?=null
     private var nextModelId=""
     private var nextModel:NextTransformer?=null
     private var nextJob:Job?=null
@@ -2032,6 +2036,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(epoch!=predictionEpoch || !personal || composing || !prefs.flag("next_enabled") || connection!==ime.currentInputConnection)return@launch
             val left=snapshot.first
             if(!left.endsWith(suffix) || left.takeLast(32).none{it in '一'..'鿿'})return@launch
+            val predictorRevision=ModelFiles.predictors.revision
             val id=prefs.string("next_model","large")
             val mode=prefs.string("predict_mode")
             val result=withContext(Dispatchers.Default){
@@ -2040,7 +2045,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 loaded to loaded.localPrediction(left,snapshot.second,mode=="shared"){job.isActive}
             }
             if(epoch!=predictionEpoch || !prefs.flag("next_enabled"))return@launch
-            if(id!=prefs.string("next_model","large") || mode!=prefs.string("predict_mode"))return@launch
+            if(predictorRevision!==ModelFiles.predictors.revision || id!=prefs.string("next_model","large") || mode!=prefs.string("predict_mode"))return@launch
             if(!personal || composing || context!=nextContext || connection!==ime.currentInputConnection || !isShown)return@launch
             nextWords=result.second
             postDelayed(expireNext,8000)

@@ -656,6 +656,7 @@ class ControlCenter : ComponentActivity() {
                 val stem=name.trim('.').ifBlank { "Fuxi" }
                 val file=File(folder,"$stem.bin").takeUnless{it.exists()} ?: File(folder,stem+"-"+UUID.randomUUID().toString().take(6)+".bin")
                 try { file.writeBytes(bytes) } catch(e:Exception){ file.delete(); throw e }
+                (if(predict) ModelFiles.predictors else ModelFiles.ranking).changed()
                 p.set(if(predict) "next_model" else "model",file.name)
                 p.set(if(predict) "next_enabled" else "model_enabled",true)
             }
@@ -3435,9 +3436,13 @@ class ControlCenter : ComponentActivity() {
                     p.set("next_model",id);p.set("next_enabled",true);show()
                 }
                 if(id.endsWith(".bin")) button("删除 $title",red=true){
-                    if(selected==id)p.set("next_model","builtin")
-                    files.predictor(id)?.delete()
-                    show()
+                    confirm("删除这个已导入的预测模型？") {
+                        val removed=ModelFiles.predictors.remove(File(files.predictors,id)) {
+                            if(p.string("next_model","large")==id)p.set("next_model","builtin")
+                        }
+                        if(!removed)toast("删除失败，已保留模型选择")
+                        show()
+                    }
                 }
             }
             button("导入预测模型 · FXT1 / FXT2"){pick("predictor")}
@@ -3471,8 +3476,10 @@ class ControlCenter : ComponentActivity() {
                 }
                 if(id!="builtin") button("删除 $title",red=true) {
                     confirm("删除这个已导入的模型？") {
-                        if(p.modelId==id) p.set("model","builtin")
-                        File(files.models,id).delete()
+                        val removed=ModelFiles.ranking.remove(File(files.models,id)) {
+                            if(p.modelId==id) p.set("model","builtin")
+                        }
+                        if(!removed)toast("删除失败，已保留模型选择")
                         show()
                     }
                 }
