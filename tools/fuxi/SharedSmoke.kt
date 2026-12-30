@@ -13,6 +13,23 @@ fun main(args:Array<String>){
     check(model.semantic(left,before){false}===before)
     val next=model.causalWords(left){true}
     check("晴朗" in next)
+    check(model.localPrediction(left,"",true){true}==next)
+    val traditional=model.suggest(left)
+    check(traditional.isNotEmpty() && model.localPrediction(left,"",false){true}==traditional)
+    // Reproduce the former ifEmpty fallback when a causal job is cancelled.
+    var unnecessary=0
+    model.causalWords(left){false}.ifEmpty { unnecessary++;model.suggest(left) }
+    check(unnecessary==1)
+    var cancelled=0
+    check(model.localPrediction(left,"",true){ ++cancelled==1 }.isEmpty())
+    check(cancelled==3) // entry, causal rejection, fallback guard
+    val repeated="天".repeat(32768)
+    var fullChecks=0
+    check(model.suggest(repeated,repeated){fullChecks++;true}.isNotEmpty())
+    var stopped=0
+    check(model.suggest(repeated,repeated){++stopped<6}.isEmpty())
+    check(stopped<10 && fullChecks>1000)
+    println("Prediction cancellation: redundant fallback 1 -> 0, active checks $fullChecks -> $stopped")
     val locked=Segment("天气","tq","test")
     val split=listOf(Segment("晴","x","test"),Segment("朗","y","test"))
     val illegal=listOf(Segment("晴朗","zz","test"))

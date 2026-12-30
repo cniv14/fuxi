@@ -854,7 +854,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun lookup(index:Int?) {
         val priorReview=review
         review=null
-        if(composing)predictionEpoch++
+        if(composing){
+            predictionEpoch++
+            // The editor fallback still needs the recent commit, not its stale suggestions.
+            forgetNext(keepContext=true)
+        }
         if(::preview.isInitialized)preview.rolling=-1
         serial++
         resolvingGlide=false
@@ -1970,14 +1974,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         forgetNext()
         if(!composing && !group && isShown)render()
     }
-    private fun forgetNext(){
+    private fun forgetNext(keepContext:Boolean=false){
         removeCallbacks(expireNext)
         nextJob?.cancel()
         nextJob=null
         nextSnapshotActive=false
         predictionPermission=null
         nextWords=emptyList()
-        nextContext=""
+        if(!keepContext)nextContext=""
     }
     fun editorCaretMoved(){
         freezeRank()
@@ -1999,7 +2003,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         nextJob=ime.serviceScope.launch {
             // Wait for the editor to apply commitText. Never request monitoring.
             kotlinx.coroutines.delay(32)
-            if(!personal || composing || connection!==ime.currentInputConnection)return@launch
+            if(epoch!=predictionEpoch || !personal || composing || !prefs.flag("next_enabled") || connection!==ime.currentInputConnection)return@launch
             nextSnapshotActive=true
             val suffix=value.takeLast(10)
             val snapshot=withContext(Dispatchers.IO){
@@ -2025,7 +2029,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     }
                 }catch(_:Exception){context to ""}
             } ?: return@launch
-            if(!personal || composing || connection!==ime.currentInputConnection)return@launch
+            if(epoch!=predictionEpoch || !personal || composing || !prefs.flag("next_enabled") || connection!==ime.currentInputConnection)return@launch
             val left=snapshot.first
             if(!left.endsWith(suffix) || left.takeLast(32).none{it in '一'..'鿿'})return@launch
             val id=prefs.string("next_model","large")
@@ -2033,9 +2037,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val result=withContext(Dispatchers.Default){
                 val loaded=predictor(id)
                 val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
-                val predicted=if(mode=="shared")loaded.causalWords(left){job.isActive} else emptyList()
-                loaded to predicted.ifEmpty { loaded.suggest(left,snapshot.second) }
+                loaded to loaded.localPrediction(left,snapshot.second,mode=="shared"){job.isActive}
             }
+            if(epoch!=predictionEpoch || !prefs.flag("next_enabled"))return@launch
             if(id!=prefs.string("next_model","large") || mode!=prefs.string("predict_mode"))return@launch
             if(!personal || composing || context!=nextContext || connection!==ime.currentInputConnection || !isShown)return@launch
             nextWords=result.second
@@ -2216,7 +2220,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var edgeDirection=0
     private var returning=false
     override fun dispatchTouchEvent(e:android.view.MotionEvent):Boolean {
-        if(e.actionMasked==android.view.MotionEvent.ACTION_DOWN){freezeRank();predictionEpoch++}
+        if(e.actionMasked==android.view.MotionEvent.ACTION_DOWN){
+            freezeRank()
+            predictionEpoch++
+            // Freeze visible predictions under the finger, including a pending network upgrade.
+            nextJob?.cancel()
+        }
         if(canAnimate)scene.touch(e)
         when(e.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {

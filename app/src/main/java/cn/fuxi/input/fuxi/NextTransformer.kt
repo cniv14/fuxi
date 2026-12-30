@@ -281,9 +281,18 @@ internal class NextTransformer(bytes:ByteArray){
         return found.keys.sortedByDescending { found.getValue(it) }.take(8)
     }
 
-    fun suggest(text:String,right:String=""):List<String>{
-        if(text.isEmpty())return emptyList()
+    // An empty causal result may mean cancellation, not a request for another model pass.
+    fun localPrediction(text:String,right:String,shared:Boolean,active:()->Boolean):List<String>{
+        if(!active())return emptyList()
+        val predicted=if(shared)causalWords(text,active) else emptyList()
+        if(!active())return emptyList()
+        return predicted.ifEmpty { suggest(text,right,active) }
+    }
+
+    fun suggest(text:String,right:String="",active:()->Boolean={true}):List<String>{
+        if(text.isEmpty() || !active())return emptyList()
         val logits=scores(text,right)
+        if(!active())return emptyList()
         val candidates=HashMap<String,Float>()
         var peak=Float.NEGATIVE_INFINITY
         for(i in 1 until logits.size)if(logits[i].isFinite()){
@@ -327,7 +336,9 @@ internal class NextTransformer(bytes:ByteArray){
         fun scan(doc:String){
             if(doc.isEmpty())return
             var pos=doc.indexOf(suffix.last())
+            var matches=0
             while(pos>=0 && pos+1<doc.length){
+                if(matches++%64==0 && !active())return
                 var k=1
                 while(k<suffix.length && pos>=k && suffix[suffix.length-k-1]==doc[pos-k])k++
                 val a=pos+1
@@ -344,7 +355,11 @@ internal class NextTransformer(bytes:ByteArray){
                 pos=doc.indexOf(suffix.last(),pos+1)
             }
         }
-        scan(text);scan(right)
+        if(!active())return emptyList()
+        scan(text)
+        if(!active())return emptyList()
+        scan(right)
+        if(!active())return emptyList()
         for((w,gain) in recall){
             val prior=candidates[w]?:peak-6f
             candidates[w]=max(prior+min(2.5f,gain*.4f),peak-5.1f+gain)
@@ -362,6 +377,6 @@ internal class NextTransformer(bytes:ByteArray){
                 best.add(entry)
             }
         }
-        return best.sortedWith(order).map { it.key }
+        return if(active())best.sortedWith(order).map { it.key } else emptyList()
     }
 }
