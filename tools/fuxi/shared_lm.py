@@ -281,6 +281,31 @@ def fingerprint(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path else None
 
 
+def corpus_rows(path):
+    with path.open('rb') as stream:
+        for number, raw in enumerate(stream, 1):
+            if not raw.strip():
+                continue
+            try:
+                row = json.loads(raw.decode('utf8'))
+            except (ValueError, RecursionError):
+                raise ValueError(f'line {number}: invalid UTF-8 JSON') from None
+            words = row.get('words') if isinstance(row,dict) else None
+            if not isinstance(words,list) or not words or not all(
+                    isinstance(w,str) and w and all('一'<=c<='鿿' for c in w) for w in words):
+                raise ValueError(f'line {number}: expected nonempty Chinese words')
+            if 'doc' in row and (not isinstance(row['doc'],str) or not row['doc'].strip()
+                                 or row['doc'].strip()!=row['doc'] or not row['doc'].isprintable()):
+                raise ValueError(f'line {number}: invalid doc')
+            yield number,row
+
+
+def vocabulary(groups, limit):
+    chars = collections.Counter(c for row in groups['train'] for w in row for c in w)
+    terms = collections.Counter(w for row in groups['train'] for w in row if 2<=len(w)<=6)
+    return ['_']+[w for w,_ in chars.most_common()+terms.most_common()][:limit-1]
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('corpus', type=Path)
@@ -313,18 +338,20 @@ def main():
     if args.output.suffix!='.bin' or checkpoint.exists() or args.output.exists():
         cli.error('use a new .bin filename with no existing sibling .npz')
     groups = collections.defaultdict(list)
-    for line in args.corpus.read_text('utf8').splitlines():
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        words = row['words']
-        if row['split'] not in ('train','valid') or not isinstance(words,list) or not words or not all(
-            isinstance(w,str) and w and all('一'<=c<='鿿' for c in w) for w in words):
-            cli.error('expected split=train/valid and nonempty Chinese words')
-        groups[row['split']].append(words)
-    chars = collections.Counter(c for row in groups['train'] for w in row for c in w)
-    terms = collections.Counter(w for row in groups['train'] for w in row if 2<=len(w)<=6)
-    vocab = ['_']+[w for w,_ in chars.most_common()+terms.most_common()][:args.limit-1]
+    documents, sentences = {}, {}
+    try:
+        for number, row in corpus_rows(args.corpus):
+            split, words = row.get('split'), row['words']
+            if split not in ('train','valid'):
+                raise ValueError(f'line {number}: expected split=train/valid')
+            for index, key in ((documents,row.get('doc')), (sentences,''.join(words))):
+                if key is not None and index.setdefault(key,split) != split:
+                    raise ValueError(f'line {number}: document or sentence overlaps train and valid')
+            groups[split].append(words)
+    except ValueError as error:
+        cli.error(str(error))
+    del documents, sentences
+    vocab = vocabulary(groups,args.limit)
     if len(vocab)<6:
         cli.error('need at least five distinct tokens')
     rng = np.random.default_rng(args.seed)
@@ -340,6 +367,8 @@ def main():
             cli.error('no in-vocabulary samples: '+split)
         return np.asarray(samples, dtype=np.int32)
     train, valid = dataset('train'), dataset('valid')
+    total = sum(len(w) for row in groups['valid'] for w in row)
+    print('validation chars', total, 'out-of-vocabulary', total-len(valid))
     events = preferences(args.feedback) if args.feedback else []
     extra = preference_rows(model,events)
     pairs = []
