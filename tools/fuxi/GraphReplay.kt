@@ -25,7 +25,7 @@ fun main(args:Array<String>)=runBlocking {
         val left=when(code){"tianqi"->"今天";"qinglang"->"天气";else->"早餐吃"}
         val inputs=(1..code.length).map { code.take(it) }+listOf(code.dropLast(1),code)
         val rawFrames=inputs.map { FuxiEngine.lookup(it,Scheme.Pinyin,false) }
-        val frames=inputs.map { FuxiEngine.lookup(it,Scheme.Pinyin,true) }
+        val frames=inputs.map { FuxiEngine.lookup(it,Scheme.Pinyin,true,lattice=true) }
         for(mode in listOf("native","student","shared","incremental","feedback")){
             val model=if(mode=="feedback")pref else base
             var history:NextTransformer.Frame?=null
@@ -37,8 +37,8 @@ fun main(args:Array<String>)=runBlocking {
                 val graph=if(mode=="shared")frames[i] else {
                     val frame=NextTransformer.Frame(keys,left,model)
                     val result=model.refine(frames[i],keys,left,history,frame){true}
-                    check(result==model.refine(frames[i],keys,left){true})
-                    check(result.sentence==frames[i].sentence || result.sentence in frames[i].paths)
+                    check(result==model.refine(frames[i],keys,left,history,reuseScores=false){true})
+                    check(result.sentence==frames[i].sentence || result.sentence in frames[i].paths || frame.branches.any { it.parts==result.sentence })
                     history=frame
                     hits+=frame.reused
                     result
@@ -60,21 +60,31 @@ fun main(args:Array<String>)=runBlocking {
     val bundled=NextTransformer(bytes("fuxi_next.bin"))
     var hits=0
     var count=0
+    var extended=0
     for(code in listOf("nihao","tianqi","zhongguo")){
         val first=NextTransformer.Frame(code,"",bundled)
-        bundled.refine(FuxiEngine.lookup(code,Scheme.Pinyin,true),code,"",output=first){true}
+        bundled.refine(FuxiEngine.lookup(code,Scheme.Pinyin,true,lattice=true),code,"",output=first){true}
         for(c in "aeomdshw"){
             val keys=code+c
-            val graph=FuxiEngine.lookup(keys,Scheme.Pinyin,true)
+            val graph=FuxiEngine.lookup(keys,Scheme.Pinyin,true,lattice=true)
             val frame=NextTransformer.Frame(keys,"",bundled)
             val warm=bundled.refine(graph,keys,"",first,frame){true}
             val cold=NextTransformer.Frame(keys,"",bundled)
-            check(warm==bundled.refine(graph,keys,"",output=cold){true})
+            check(warm==bundled.refine(graph,keys,"",first,output=cold,reuseScores=false){true})
             check(frame.branches==cold.branches)
+            check(graph.graph.size<=48 && frame.branches.size<=4)
+            extended+=frame.branches.count { it.parts!=graph.sentence && it.parts !in graph.paths }
             hits+=frame.reused
             count++
         }
     }
+    for(keys in listOf("n","nihao","wqvb","wqvbshurufa","wqvbPythonxiedaima","zhongguo")){
+        val plain=FuxiEngine.lookup(keys,Scheme.Mixed,true)
+        val detailed=FuxiEngine.lookup(keys,Scheme.Mixed,true,lattice=true)
+        check(plain.graph.isEmpty() && detailed.graph.size<=48)
+        check(detailed.copy(graph=emptyList())==plain)
+        check(detailed.graph.all { keys.startsWith(it.segment.code,it.begin) })
+    }
     check(hits>0) { "No genuine decoder branch was reused" }
-    println("Bundled FXT: $count native extensions, $hits reused branch prefixes")
+    println("Bundled FXT: $count native extensions, $hits reused branch prefixes, $extended non-menu paths retained")
 }
