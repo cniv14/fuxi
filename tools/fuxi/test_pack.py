@@ -18,6 +18,10 @@ class Creator(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.tmp=Path(directory.name)
 
+    def test_reference_current(self):
+        from pack_fields import appendix
+        self.assertTrue((DOC/"HANDBOOK.md").read_text(encoding="utf-8").endswith(appendix()))
+
     def test_templates(self):
         cli=[sys.executable,"-B",str(Path(__file__).with_name("pack.py"))]
         for name in ("starter","showcase"):
