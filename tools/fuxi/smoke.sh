@@ -30,3 +30,6 @@ g++ -std=c++17 "${extra[@]}" -O2 -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_H
     tools/fuxi/Smoke.kt -d "$tmpdir/smoke.jar"
 "$JAVA_HOME/bin/java" -Djava.library.path="$tmpdir" -cp "$classpath:$tmpdir/smoke.jar" \
     cn.fuxi.input.fuxi.SmokeKt "${FUXI_NATIVE_TEST:-$tmpdir}"
+if [[ "${FUXI_SHARED_REPLAY:-0}" == 1 ]]; then
+    FUXI_GRAPH_LIB="$tmpdir" bash tools/fuxi/test-shared.sh
+fi

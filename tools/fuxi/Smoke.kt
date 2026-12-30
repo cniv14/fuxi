@@ -527,6 +527,7 @@ fun main(args: Array<String>) = runBlocking {
     check(FuxiEngine.lookup("abeierqun",Scheme.Pinyin,false).words.any { it.text=="阿贝尔群" })
     check(FuxiEngine.lookup("aabidaer",Scheme.Natural,false).words.any { it.text=="阿比达尔" })
     check(FuxiEngine.lookup("aabidaer",Scheme.English,false).words.none { it.scheme=="natural" })
+    replayPrefixes()
     val splitWords=listOf(Segment("你","ni","pinyin"),Segment("好","hao","pinyin"),Segment("吗","ma","pinyin"))
     val hello=Segment("你好","nihao","pinyin")
     val extended=revise(splitWords,"nihaoma",0,hello,"nihaoma".map { it.toString() })!!
@@ -1437,4 +1438,25 @@ fun main(args: Array<String>) = runBlocking {
     println("Pure Rime process_key, native selection, commit and input isolation OK")
     NativeRime.run("","","",false)
     println("OK")
+}
+
+private fun replayPrefixes(){
+    // Query every prefix, including deletion and re-entry. Measure actual dictionary recall.
+    for((scheme,keys,gold) in listOf(Triple(Scheme.Pinyin,"nihao","你好"),
+        Triple(Scheme.Wubi,"qtdn","键盘布局"),Triple(Scheme.Natural,"aabidaer","阿比达尔"))){
+        for(student in listOf(false,true)){
+            val sequence=(1..keys.length).map { keys.take(it) } + listOf(keys.dropLast(1),keys)
+            val frames=sequence.map { FuxiEngine.lookup(it,scheme,student) }
+            val final=frames.last()
+            check(final==frames[keys.lastIndex])
+            val rank=final.words.indexOfFirst { it.text==gold }+1
+            println("Replay $scheme student=$student frames=${frames.size} rank=$rank paths=${final.paths.size}")
+            check(rank>0)
+            frames.zip(sequence).forEach { (frame,typed) ->
+                check(frame.paths.all { path -> path.joinToString("") { it.code }==typed })
+            }
+        }
+    }
+    val paths=FuxiEngine.lookup("nihao",Scheme.Pinyin,true)
+    check(paths.paths.all { paths.tailScores[it]?.isFinite()==true })
 }

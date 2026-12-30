@@ -28,3 +28,11 @@ for extra in ['{"id":"7","kind":"undo","target":"2"}', '{"id":"1","kind":"undo",
     raise AssertionError('accepted repeated undo or duplicate ID')
 print('Feedback replay OK')
 PY
+# Optional Linux/JNI pass. Supply the directory containing the host libfuxi.so.
+if [[ -n "${FUXI_GRAPH_LIB:-}" ]]; then
+    "$JAVA_HOME/bin/java" -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+        -no-stdlib -no-reflect -classpath "$cp" -Xfriend-paths="$classes" \
+        tools/fuxi/GraphReplay.kt -d "$dir/graph.jar"
+    "$JAVA_HOME/bin/java" -Djava.library.path="$FUXI_GRAPH_LIB" -cp "$cp:$dir/graph.jar" \
+        cn.fuxi.input.fuxi.GraphReplayKt "$dir" "$dir/demo.bin" "$dir/preferred.bin"
+fi
