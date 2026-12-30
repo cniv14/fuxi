@@ -52,6 +52,7 @@ if (updateOnly) {
             exclude("raw/*.bin","raw/*.tsv","raw/*.fxd")
         }
         from(base.dir("assets/palette")) { into("assets/palette") }
+        from(base.dir("assets/defaultpack")) { into("assets/defaultpack") }
         val ids = base.dir("res/raw").asFile.listFiles()!!.filter { it.extension in listOf("bin","tsv","fxd") }.map { it.name }
         inputs.property("rawNames",ids.sorted())
         doLast {

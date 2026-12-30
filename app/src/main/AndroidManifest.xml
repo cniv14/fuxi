@@ -2,6 +2,7 @@
     <!-- Studio checks API 29 before entering the optional JS sandbox. -->
     <uses-sdk tools:overrideLibrary="androidx.javascriptengine"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="cn.fuxi.voice.TRANSCRIBE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>

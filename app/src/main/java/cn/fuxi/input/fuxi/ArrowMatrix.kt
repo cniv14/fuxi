@@ -52,7 +52,7 @@ internal class ArrowMatrix(private val key:View,private val insert:(String)->Uni
         if(next>=0) {
             entered=true
             grid.getChildAt(next).background=GradientDrawable().apply { setColor(prefs.color(3));cornerRadius=12*d }
-            if(prefs.flag("haptics")) key.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if(prefs.flag("haptics")) key.keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
     }
     private fun choose(i:Int) {

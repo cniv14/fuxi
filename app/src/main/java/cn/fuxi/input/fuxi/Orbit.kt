@@ -90,7 +90,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         quick=initial>=0
         try { popup.showAtLocation(anchor,Gravity.LEFT or Gravity.TOP,left,top) }
         catch(_:WindowManager.BadTokenException) { return false }
-        if(prefs.flag("haptics")) anchor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if(prefs.flag("haptics")) anchor.keyFeedback(HapticFeedbackConstants.LONG_PRESS)
         return true
     }
     fun move(event:MotionEvent) {
@@ -144,7 +144,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         variant=if(preview) -1 else variants.numberHit(angle,reach)
         if(category!=previous || old!=variant || wasCancel!=cancelNumber) {
             if(prefs.flag("haptics") && (category!=previous || variant>=0))
-                anchor.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                anchor.keyFeedback(HapticFeedbackConstants.CLOCK_TICK)
             contentDescription=description()
             invalidate()
         }
@@ -202,7 +202,7 @@ internal class Orbit(private val anchor:View,private val labels:List<String>,pri
         active=choice
         tone=mark
         contentDescription=description()
-        if(active>=0 && prefs.flag("haptics")) anchor.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if(active>=0 && prefs.flag("haptics")) anchor.keyFeedback(HapticFeedbackConstants.CLOCK_TICK)
         invalidate()
     }
     fun close(accept:Boolean=false) {

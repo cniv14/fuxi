@@ -675,7 +675,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 val key=prefs.string(shape.pref,shape.default)
                 if(key.isEmpty() || key !in DrawGesture.actions || composing || waiting || searchPanel!=null) false
                 else {
-                    if(haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    if(haptics) keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     action(key)
                     true
                 }
@@ -1826,7 +1826,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             setPadding(dp(6),dp(6),dp(6),dp(6))
             setOnClickListener { click() }
             if(hold!=null) setOnLongClickListener {
-                if(haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                if(haptics) keyFeedback(HapticFeedbackConstants.LONG_PRESS)
                 hold()
                 true
             }
@@ -1994,7 +1994,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 setCompoundDrawables(null,icon,null,null)
                 contentDescription=if(typing.wide) "后天，全角，长按切换标点" else "先天，半角，长按切换标点"
                 setOnLongClickListener {
-                    if(haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    if(haptics) keyFeedback(HapticFeedbackConstants.LONG_PRESS)
                     setWidth(true)
                     true
                 }

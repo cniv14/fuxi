@@ -51,10 +51,11 @@ internal object ThemeParts {
         val id=pack.title
         val store=InterfaceState.store(c)
         if(replace || !store.contains("wheel/$id"))store.edit().putBoolean("wheel/$id",pack.wheel).apply()
+        val style=ResourcePacks.fallbackStyle(c)+pack.appearance
         for(name in wheelKeys+styleKeys){
             val k="theme/$id/$name"
             if(!replace && prefs.contains(k))continue
-            when(val value=pack.appearance[name]){
+            when(val value=style[name]){
                 is Int->e.putInt(k,value)
                 is Boolean->e.putBoolean(k,value)
                 is String->e.putString(k,value)

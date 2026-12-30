@@ -1,0 +1,18 @@
+{
+  "api":2, "id":"fuxi-default", "version":1,
+  "appearance":{"key_border":true,"key_bare":false,"key_bold":false,"inverse_keys":false},
+  "themes":[{"name":"经典","day":["#152934", "#192f3b", "#eff7fa", "#254955", "#60e1c7", "#efc486", "#72e4ce", "#9abdff", "#a9bfca"],"night":["#181b2a", "#22263b", "#f3f5fc", "#3b4974", "#91a6ee", "#a0deca", "#a2b9fa", "#d0d8ec", "#c6c6c6"]}],
+  "feedback":{
+    "version":1,
+    "motions":[
+      {"name":"水晶","cycles":0,"bounce":0,"shine":"sharp","edge":135,"drift":0},
+      {"name":"果冻","cycles":15,"bounce":120,"shine":"none","edge":0,"drift":0},
+      {"name":"液态玻璃","cycles":9,"bounce":65,"shine":"soft","edge":85,"drift":18}
+    ],
+    "taps":[
+      {"name":"短促","ms":7,"strength":45},
+      {"name":"清脆","ms":12,"strength":80},
+      {"name":"软弹","ms":24,"strength":35}
+    ]
+  }
+}

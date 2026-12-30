@@ -267,7 +267,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     }
     private fun View.tap(action:()->Unit) {
         setOnClickListener {
-            if(interactive && p.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if(interactive && p.flag("haptics")) keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             action()
         }
     }
@@ -303,7 +303,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                 MotionEvent.ACTION_CANCEL -> vertical=false
                 MotionEvent.ACTION_UP -> if(vertical) {
                     if(kotlin.math.abs(dy)>dp(16)) {
-                        if(p.flag("haptics")) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if(p.flag("haptics")) v.keyFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         val ratio=(x-v.paddingLeft)/(v.width-v.paddingLeft-v.paddingRight).coerceAtLeast(1)
                         reshape(index,dy<0,ratio.coerceIn(0f,1f))
                     }
@@ -328,7 +328,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             over=v
             v?.apply {
                 scaleX=1.07f; scaleY=1.07f; translationY=-dp(2).toFloat()
-                if(p.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if(p.flag("haptics")) keyFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
         }
         var x=0f

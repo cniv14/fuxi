@@ -47,7 +47,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             steering=direction
             if(direction!=null) {
                 board.cursor(direction)
-                if(board.haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if(board.haptics) keyFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 postDelayed(repeatStick,335)
             }
         }
@@ -63,14 +63,14 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
             if(key.holdAction=="disabled") return
             if (key.holdAction.isNotEmpty()) {
                 held=true
-                if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                if(board.haptics) keyFeedback(HapticFeedbackConstants.LONG_PRESS)
                 if(key.main==" " && key.holdAction=="Voice") releaseVoice=board.holdVoice()
                 else if(key.cursor && key.holdAction=="language") languageHold=true
                 else board.holdAction(key.holdAction)
             } else if(key.main=="⇧" && !key.hasWheel) {
                 held=true
                 matrix=ArrowMatrix(this@FuxiKeyView,board::matrixInput).also { it.open() }
-                if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                if(board.haptics) keyFeedback(HapticFeedbackConstants.LONG_PRESS)
             } else if (key.main == "⌫" && !key.hasWheel) {
                 held = true
                 board.action("⌫")
@@ -80,7 +80,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 val letters=key.main.startsWith("letters:") && key.more==key.main.drop(8)
                 orbit=board.symbolWheel(this@FuxiKeyView,startX,startY,key)
                 if(orbit==null) {
-                    if(board.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    if(board.haptics) keyFeedback(HapticFeedbackConstants.LONG_PRESS)
                     if(key.more.isNotEmpty()) board.showGroup(key.more,letters,forceEnglish=letters)
                     else if(digit!=null) orbit=board.expandDigit(this@FuxiKeyView,startX,startY,digit)
                 }
@@ -151,7 +151,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 if(steps!=n) {
                     steps=n
                     board.roll(n)
-                    if(board.haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    if(board.haptics) keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 }
             } else {
                 if(steps==0) { deleteX=if(dx>0) -5*d else 5*d; steps=1 }
@@ -237,7 +237,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 flashUntil=android.os.SystemClock.uptimeMillis()+90
                 invalidate()
                 postInvalidateDelayed(95)
-                if (board.haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (board.haptics) keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 board.dismissGroup()
                 if((!board.simple || key.main=="⌫" || key.hold.isNotEmpty()) && key.main!="Stick" && key.main!="Trackpad")
                     postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())

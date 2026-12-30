@@ -126,7 +126,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 else -> context.getDrawable(android.R.drawable.list_selector_background)
             }
             setOnClickListener {
-                if(prefs.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if(prefs.flag("haptics")) keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 click()
             }
         },params.apply { setMargins(dp(1),dp(2),dp(1),dp(2)) })

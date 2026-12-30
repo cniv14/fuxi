@@ -818,16 +818,60 @@ class ControlCenter : ComponentActivity() {
         val owner=InterfaceState.owner(this)
         val installed=ResourcePacks.installed(this)
         val menu=column()
-        if(owner==null && !InterfaceState.mixed(this))card("键帽动效"){
+        val (own,base)=ResourcePacks.feedback(this)
+        val override=owner!=null && p.flag("theme/$owner/use_default_feedback",false)
+        val resolved=if(override)base else own.inherit(base)
+        fun source(custom:Boolean)=if(override)"已恢复内置包" else if(custom)"主题自定义" else if(owner==null)"内置包" else "继承内置包"
+        card("振动手感 · 全局"){
+            val enabled=p.flag("haptics")
+            val custom=p.flag("tap_custom",false)
+            fun choose(on:Boolean,manual:Boolean,tap:TapRecipe?=null){
+                val edit=p.store.edit().putBoolean("haptics",on).putBoolean("tap_custom",manual)
+                if(tap!=null)edit.putInt("tap_ms",tap.ms).putInt("tap_strength",tap.strength)
+                edit.apply()
+                show()
+            }
+            line {
+                button("关闭",!enabled){choose(false,false)}
+                button("系统默认",enabled && !custom){choose(true,false)}
+                button("自定义",enabled && custom){choose(true,true)}
+            }
+            if(enabled && custom){
+                val taps=resolved.taps.orEmpty()
+                note("建议来自"+source(own.taps!=null)+if(taps.isEmpty())" · 无预设" else " · 点选后应用到所有主题")
+                if(taps.isNotEmpty())line {
+                    for(tap in taps)button(tap.name,p.number("tap_ms",12)==tap.ms && p.number("tap_strength",55)==tap.strength){
+                        choose(true,true,tap)
+                    }
+                }
+                slider("强度（%）","tap_strength",1,100,55)
+                slider("时长（毫秒）","tap_ms",4,40,12)
+                note("滑动刻度较轻，长按较强。遵循系统触觉设置，省电时暂停自定义振动。Android 8 以下使用系统反馈，部分设备不支持调强度。")
+            }
+            if(enabled)put(chip("试按振动"){}.apply {
+                setOnClickListener { it.keyFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP) }
+            })
+        }
+        val motionPref=KeyMotion.pref(this)
+        card("键帽动效 · "+source(own.motions!=null)){
             val ctx=this@ControlCenter
             val simple=p.flag("minimal_keyboard",false)
             val painter=KeyPainter(ctx,simple)
-            val selected=p.number(KeyMotion.PREF,0)
+            val selected=p.number(motionPref,0)
             val fx=KeyMotion.create(ctx,p,simple,painter.skin.dark)
             line {
-                KeyMotion.titles.forEachIndexed { i,title ->
-                    button(title,i==selected){ p.set(KeyMotion.PREF,i);show() }
+                (listOf("关闭")+resolved.motions.orEmpty().map { it.name }).forEachIndexed { i,title ->
+                    button(title,i==selected){ p.set(motionPref,i);show() }
                 }
+            }
+            if(owner!=null && (own.motions!=null || own.taps!=null)){
+                val key="theme/$owner/use_default_feedback"
+                val useDefault=p.flag(key,false)
+                button(if(useDefault)"恢复主题预设" else "改用内置包预设"){
+                    p.store.edit().putBoolean(key,!useDefault).remove(motionPref).apply()
+                    show()
+                }
+                note("切换会关闭本主题动效，不改全局振动设置。")
             }
             val samples=LinearLayout(ctx).apply {
                 setBackgroundColor(painter.skin.base)
@@ -849,7 +893,7 @@ class ControlCenter : ComponentActivity() {
             }
             put(samples,8)
             note(if(selected!=0 && fx==null)"系统已关闭动画或设备内存较低，保留静态键帽。"
-                else "点击上方按键试用。经典与极简共用，下次唤起键盘生效。")
+                else "点击上方按键试用。按主题记忆，下次唤起键盘生效。")
         }
         card("主题配色"){
             put(menu)
@@ -1311,8 +1355,11 @@ class ControlCenter : ComponentActivity() {
         val owner=InterfaceState.owner(this)
         val folder=ResourcePacks.installed(this).find { it.name==owner }
         card("正在编辑 · "+InterfaceState.title(this)){
+            val feedback=ResourcePacks.feedback(this@ControlCenter).first
+            if(owner!=null)note(if(p.flag("theme/$owner/use_default_feedback",false))"本机使用内置反馈，导出保留作者预设。"
+                else "反馈预设 · "+(if(feedback.motions==null)"动效继承" else "动效自定义")+" / "+(if(feedback.taps==null)"振动继承" else "振动自定义"))
             item("AI 工作室","对话修改 · 预览 · 另存副本"){go(26)}
-            item("配色与参数","编辑当前主题"){go(25)}
+            item("配色、反馈与参数","查看继承项或修改当前主题"){go(25)}
             if(folder!=null){
                 val enabled=ThemeParts.wheel(this@ControlCenter)
                 button(if(enabled)"移除轮盘组件" else "添加轮盘组件"){
@@ -1443,6 +1490,7 @@ class ControlCenter : ComponentActivity() {
                         slider("上滑灵敏度","swipe_up",1,9,5)
                         slider("下滑灵敏度","swipe_down",1,9,5)
                         toggle("按键与选词振动","haptics")
+                        item("振动手感","系统默认、主题预设、强度与时长"){go(25)}
                     }
                     card("画手势") {
                         toggle("在键盘上画图触发操作","draw_gestures",true,true)

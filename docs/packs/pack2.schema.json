@@ -9,6 +9,7 @@
   ],
   "not": {"required":["layout","pages"],"properties":{"pages":{"required":["full"]}}},
   "anyOf": [
+    {"required":["feedback"]},
     {"required":["layout"]},
     {
       "required": [
@@ -57,6 +58,98 @@
     }
   ],
   "properties": {
+    "feedback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "motions": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "cycles",
+              "bounce",
+              "shine",
+              "edge",
+              "drift"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[一-鿿A-Za-z0-9_-]{1,8}$"
+              },
+              "cycles": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "bounce": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 120
+              },
+              "shine": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "sharp",
+                  "soft"
+                ]
+              },
+              "edge": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "drift": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30
+              }
+            }
+          }
+        },
+        "taps": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "ms",
+              "strength"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[一-鿿A-Za-z0-9_-]{1,8}$"
+              },
+              "ms": {
+                "type": "integer",
+                "minimum": 4,
+                "maximum": 40
+              },
+              "strength": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              }
+            }
+          }
+        }
+      },
+      "minProperties": 2
+    },
     "media": {
       "type": "object",
       "additionalProperties": false,

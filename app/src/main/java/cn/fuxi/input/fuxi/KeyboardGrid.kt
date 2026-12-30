@@ -182,7 +182,7 @@ internal class KeyboardGrid(context:Context,private val page:KeyPage):ViewGroup(
             if(path.move(index,if(index<0) "" else letter(index),time,release)) {
                 land(old)
                 lift()
-                if(vibrate) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                if(vibrate) keyFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
             }
             val key=getChildAt(path.current)
             key.translationX=x-key.left-key.width/2f

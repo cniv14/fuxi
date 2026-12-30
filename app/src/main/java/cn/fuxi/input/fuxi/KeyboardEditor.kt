@@ -954,7 +954,7 @@ class KeyboardEditor : ComponentActivity() {
                         }
                     } else if(target!=null || abs(x-x0)>slop || abs(y-y0)>slop) {
                         val next=page.snap(start,x,y,width,height)
-                        if(next!=target && prefs.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if(next!=target && prefs.flag("haptics")) keyFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         target=next
                     }
                     if(event.actionMasked==MotionEvent.ACTION_UP) {

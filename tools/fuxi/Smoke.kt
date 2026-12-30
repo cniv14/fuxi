@@ -43,8 +43,17 @@ private fun deferredKeys(){
 }
 
 private fun backgrounds() {
-    for(mode in 0..3){
-        val frames=(0..360).map { keyPulse(mode,it/360f) }
+    fun spec(json:String)=FeedbackSpec.parse(org.json.JSONObject(json))
+    val defaults=spec(File("app/src/main/assets/defaultpack/pack.json").readText())
+    check(spec("{}").inherit(defaults)==defaults)
+    val muted=spec("""{"feedback":{"version":1,"taps":[]}}""").inherit(defaults)
+    check(muted.taps!!.isEmpty() && muted.motions==defaults.motions)
+    for(extra in listOf("""{"version":2,"taps":[]}""","""{"version":1,"network":true}""","""{"version":1,"motions":false}""",
+        """{"version":1,"taps":[{"name":"x","ms":41,"strength":1}]}""",
+        """{"version":1,"taps":[],"src":"pack.json"}"""))check(runCatching { spec("""{"feedback":$extra}""") }.isFailure)
+    for((index,recipe) in defaults.motions!!.withIndex()){
+        val mode=index+1
+        val frames=(0..360).map { recipe.pulse(it/360f) }
         check(frames.first()==0f && frames.last()==0f && frames.all { abs(it)<=1.2f })
         if(mode<=1)check(frames.all { it==0f })
         else check(frames.max()>0.4f && frames.min()<0f)

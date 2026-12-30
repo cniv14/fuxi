@@ -348,6 +348,7 @@ internal object ResourcePacks {
                         r.endArray()
                     }
                     JsonToken.STRING -> r.nextString()
+                    JsonToken.BOOLEAN -> r.nextBoolean()
                     JsonToken.NUMBER -> r.nextString().let { it.toIntOrNull() ?: it.toDouble().also { n->require(n.isFinite()) } }
                     else -> error("清单值类型错误")
                 }
@@ -418,15 +419,7 @@ internal object ResourcePacks {
         require(taps.containsAll(listOf("⌫"," ","↵","123"))) { "缺少退格、空格、回车或数字切换" }
         return page
     }
-    fun read(dir:File,verify:Boolean=false):ResourcePack {
-        val m=parse(File(dir,"pack.json"))
-        val api=m.get("api") as Int
-        require(api in 1..2) { "仅支持资源包 API 1 和 2" }
-        if(api==1)m.only("api","id","version","layout","keys","background")
-        else m.only("api","id","version","layout","pages","themes","defaultTheme","controls","effect","wheel","appearance","media",*components.values.toTypedArray())
-        val controls=ThemeOption.parse(m)
-        val effect=if(m.has("effect"))m.str("effect").also { require(it in listOf("rise","wave")) } else null
-        val themes=if(m.has("themes")){
+    private fun palettes(m:JSONObject):List<InterfaceTheme> = if(m.has("themes")){
             val items=m.getJSONArray("themes")
             require(items.length() in 1..16) { "主题需要 1 到 16 套配色" }
             val names=mutableSetOf<String>()
@@ -444,6 +437,34 @@ internal object ResourcePacks {
                 InterfaceTheme(name,day,if(t.has("night"))tones("night") else day)
             }
         }else emptyList()
+
+    // APK asset only. Never resolve a default through a user-supplied id or filename.
+    private var bundled:JSONObject?=null
+    @Synchronized private fun defaultDoc(c:Context):JSONObject = bundled ?: runCatching {
+        c.assets.open("defaultpack/pack.json").bufferedReader().use { parseText(it.readText()) }
+            .also { require(it.getInt("api")==2 && it.getInt("version")==1) }
+    }.getOrDefault(JSONObject()).also { bundled=it }
+
+    fun fallbackPalette(c:Context)=palettes(defaultDoc(c)).firstOrNull()
+    fun fallbackStyle(c:Context)=ThemeParts.parse(defaultDoc(c))
+
+    fun feedback(c:Context):Pair<FeedbackSpec,FeedbackSpec>{
+        val base=FeedbackSpec.parse(defaultDoc(c))
+        val owner=InterfaceState.owner(c)?.takeIf { slot.matches(it) }
+        val own=owner?.let { runCatching { FeedbackSpec.parse(parse(File(root(c),"$it/pack.json"))) }.getOrNull() } ?: FeedbackSpec()
+        return own to base
+    }
+
+    fun read(dir:File,verify:Boolean=false):ResourcePack {
+        val m=parse(File(dir,"pack.json"))
+        val api=m.get("api") as Int
+        require(api in 1..2) { "仅支持资源包 API 1 和 2" }
+        if(api==1)m.only("api","id","version","layout","keys","background")
+        else m.only("api","id","version","layout","pages","themes","defaultTheme","controls","effect","wheel","appearance","media","feedback",*components.values.toTypedArray())
+        val feedback=FeedbackSpec.parse(m)
+        val controls=ThemeOption.parse(m)
+        val effect=if(m.has("effect"))m.str("effect").also { require(it in listOf("rise","wave")) } else null
+        val themes=palettes(m)
         val preferred=if(m.has("defaultTheme"))m.str("defaultTheme") else themes.firstOrNull()?.name
         require(preferred==null || themes.any { it.name==preferred }) { "找不到默认配色" }
         val title=m.str("id")+"-"+(m.get("version") as Int)
@@ -604,7 +625,7 @@ internal object ResourcePacks {
         }else null
         val html=if(template!=null)KeyHtml(sheet,color(template.str("ink")),
             color(template.str("pressedInk")),requireNotNull(access),template.str("panel").ifEmpty { null },author) else null
-        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect,m.has("wheel"),ThemeParts.parse(m),media).also { require(it.parts.isNotEmpty() || themes.isNotEmpty() || it.wheel || it.appearance.isNotEmpty()) }
+        return ResourcePack(dir,title,pages,caps,decoration,if(wall!=null && (wall.document!=null || wall.studio!=null))wall.copy(access=access) else wall,html,themes,preferred,controls,effect,m.has("wheel"),ThemeParts.parse(m),media).also { require(feedback!=FeedbackSpec() || it.parts.isNotEmpty() || themes.isNotEmpty() || it.wheel || it.appearance.isNotEmpty()) }
     }
     // Export only selected pack components. Never enumerate editor, profile or skin files.
     @Synchronized fun export(c:Context,uri:Uri,portable:Boolean=false){
@@ -710,6 +731,7 @@ internal object ResourcePacks {
                 m.put("defaultTheme",options.first().name)
             }
             if(!portable){
+                base?.let { parse(File(it.dir,"pack.json")).optJSONObject("feedback") }?.let { m.put("feedback",it) }
                 ThemeParts.save(c,m)
                 saveLayout(c,m)
             }

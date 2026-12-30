@@ -78,7 +78,7 @@ internal object InterfaceState {
             InterfaceTheme("我的配色",row("day"),row("night"))
         }.getOrNull() else null
         val fallback=if(pack!=null && pack.themes.isEmpty())
-            InterfaceTheme("经典",builtins[0].day,builtins[7].day) else null
+            ResourcePacks.fallbackPalette(c) ?: InterfaceTheme("经典",builtins[0].day,builtins[7].day) else null
         colors(editor,if(legacy || saved=="")null else custom ?: options.find { it.name==saved }
             ?: options.find { it.name==preferred } ?: fallback)
         editor.apply()

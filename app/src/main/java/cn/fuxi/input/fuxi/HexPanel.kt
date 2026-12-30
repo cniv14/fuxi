@@ -26,7 +26,7 @@ internal class HexPanel(context:Context,private val prefs:FuxiPrefs,
             setTextColor(skin.colors[tone])
             background=skin.toolbar(tone,d,false)
             setOnClickListener {
-                if(prefs.flag("haptics")) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if(prefs.flag("haptics")) keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 click()
                 update()
             }

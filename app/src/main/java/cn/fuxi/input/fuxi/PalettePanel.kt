@@ -73,7 +73,7 @@ internal class PalettePanel(context:Context, private val prefs:FuxiPrefs, privat
     private var entries=emptyList<String>()
     private fun recent()=if(!personal) emptyList() else prefs.string(recentKey).split(' ').filter { it.isNotBlank() }
     private fun tap(view:View) {
-        if(prefs.flag("haptics")) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if(prefs.flag("haptics")) view.keyFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
     private fun key(value:String,tone:Int,action:()->Unit)=TextView(context).apply {
         text=value
@@ -157,7 +157,7 @@ internal class PalettePanel(context:Context, private val prefs:FuxiPrefs, privat
                 pins.size>=64 -> "已收藏 64 项，请先取消一项"
                 else -> { pins.add(value); "已收藏" }
             }
-            if(prefs.flag("haptics"))v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            if(prefs.flag("haptics"))v.keyFeedback(HapticFeedbackConstants.LONG_PRESS)
             prefs.set(pinsKey,pins.joinToString(" "))
             drawGrid(false)
             Toast.makeText(context,message,Toast.LENGTH_SHORT).show()
