@@ -149,7 +149,6 @@ public final class ThemeMedia {
         private SoundPool pool;
         private AudioManager audio;
         private int sample;
-        private float gain;
         private long last;
         private volatile int epoch;
         public void close(){
@@ -162,7 +161,6 @@ public final class ThemeMedia {
             final int ticket=epoch;
             final byte[] data=media.bytes(4);
             final Context app=c.getApplicationContext();
-            gain=Math.min(100,volume)/100f;
             audio=(AudioManager)app.getSystemService(Context.AUDIO_SERVICE);
             IO.execute(()->{
                 if(ticket!=epoch)return;
@@ -185,7 +183,9 @@ public final class ThemeMedia {
                 }catch(Exception ignored){if(bank!=null)bank.release();}
             });
         }
-        public void play(){
+        public void play(int volume){
+            if(volume<=0)return;
+            float gain=Math.min(100,volume)/100f;
             long now=SystemClock.uptimeMillis();
             if(pool==null||now-last<55)return;
             try{

@@ -84,3 +84,16 @@ HTML、CSS 和 JS 在设置中生成一个 192×96 的 PNG，左右两个 96×96
 运行 `python3 -B tools/fuxi/test_visual.py -v`、`node tools/fuxi/check_jade.js`、`node tools/fuxi/check_tide.js` 做本地格式、源码及模拟画布检查。它们没有执行 Android 网络栈或 WebView。设备验证还须覆盖首次拒绝、重装、撤销、升级、敏感字段、私网 DNS、TLS 证书失败、错误响应、渲染进程退出、屏幕旋转和两种模式下的原生触摸及无障碍操作。
 
 手动刷新只接受点击时的那次联网授权。下载过程中撤销联网、本地运行或改用交互时，未完成的请求不能再写入缓存。重新授权后请再次点击获取。已发出的请求无法撤回。
+
+### 通用媒体反馈的生效时机
+
+重新打开键盘时加载已启用的网页和短音。已打开的键盘在触发反馈前复核当前主题和媒体开关。切换到其他主题、关闭短音或音量设为 0 后，下一次按键不再触发旧短音。已加载的短音按最新音量播放，已播放的片段不会被截断。关闭接管、撤销节奏授权或面板指纹变化后，旧面板不再收到新的 beat。开启新组件或从零音量首次加载音频仍需重新打开键盘。
+
+在仓库根目录使用 JDK 17、Gradle 9.6.1 的 Kotlin 编译器离线复测反馈判断（仅 JVM，不模拟 Android 播放或 WebView）：
+
+```bash
+lib="$GRADLE_HOME/lib"
+tmp=$(mktemp -d)
+"$JAVA_HOME/bin/java" -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$lib/kotlin-stdlib-2.3.21.jar" app/src/main/java/cn/fuxi/input/fuxi/MediaFeedback.kt tools/fuxi/MediaFeedbackSmoke.kt -d "$tmp/test.jar"
+"$JAVA_HOME/bin/java" -cp "$tmp/test.jar:$lib/kotlin-stdlib-2.3.21.jar" cn.fuxi.input.fuxi.MediaFeedbackSmokeKt
+```

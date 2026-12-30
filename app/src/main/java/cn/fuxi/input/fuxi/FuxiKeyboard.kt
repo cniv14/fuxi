@@ -114,7 +114,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var mediaMask=0
     private var mediaOpacity=0
     private var offlinePanel:PolarPanel?=null
-    private var beatGrant:String?=null
+    private var mediaFeedback:MediaFeedback?=null
     private var panelTools=emptyList<String>()
     fun stamp(canvas:android.graphics.Canvas,w:Int,h:Int){
         if(mediaMask and 8==0 || !personal)return
@@ -125,9 +125,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var motion:ThemeMotion?=null
     fun effect(source:View,launch:Boolean,action:String="") {
         if(!launch && personal){
-            portableTap.play()
-            if(android.os.Build.VERSION.SDK_INT>=26)beatGrant?.let {
-                if(PackAccess.store(ime).getBoolean(it,false))offlinePanel?.beat()
+            mediaFeedback?.dispatch(InterfaceState.owner(ime),{ portableTap.play(it) }){
+                if(android.os.Build.VERSION.SDK_INT>=26)offlinePanel?.beat()
             }
         }
         val spec=motion ?: return
@@ -407,17 +406,20 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         fun selected(part:String)=ResourcePacks.active(ime,part)
         portableTap.close()
         mediaMask=0
-        offlinePanel=null;beatGrant=null
+        offlinePanel=null;mediaFeedback=null
         panelTools=emptyList()
         val owner=if(personal)selected("owner") else null
         media=owner?.media
         if(owner!=null)owner.media?.let { pack ->
             val prefs=PackAccess.store(ime)
             mediaMask=prefs.getInt(owner.title+"/media",0) and pack.approved
-            if(pack.panel() && (!prefs.getBoolean(owner.title+"/panel",false) || prefs.getString(owner.title+"/panelHash","")!=PolarPanel.fingerprint(pack.bytes(0))))mediaMask=mediaMask and 1.inv()
-            if(pack.panel() && mediaMask and 1!=0 && android.os.Build.VERSION.SDK_INT>=26)panelTools=PolarPanel.toolbar(pack)
-            if(pack.panel() && mediaMask and 1!=0 && android.os.Build.VERSION.SDK_INT>=26)
-                beatGrant=owner.title+"/beat/"+PolarPanel.fingerprint(pack.bytes(0))
+            val hash=if(pack.panel())PolarPanel.fingerprint(pack.bytes(0)) else null
+            if(hash!=null && (!prefs.getBoolean(owner.title+"/panel",false) || prefs.getString(owner.title+"/panelHash","")!=hash))mediaMask=mediaMask and 1.inv()
+            val panel=hash!=null && mediaMask and 1!=0 && android.os.Build.VERSION.SDK_INT>=26
+            if(panel)panelTools=PolarPanel.toolbar(pack)
+            if(panel || mediaMask and 16!=0)mediaFeedback=MediaFeedback(
+                owner.title,mediaMask,if(panel)hash else null,pack.volume,
+                prefs::getInt,{prefs.getBoolean(it,false)},{prefs.getString(it,null)})
             mediaOpacity=prefs.getInt(owner.title+"/opacity",pack.opacity)
             portableTap.open(ime,pack,mediaMask,prefs.getInt(owner.title+"/volume",pack.volume))
         }
@@ -475,7 +477,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     fun finish() {
         review=null
-        offlinePanel=null;beatGrant=null;portableTap.close();media=null;mediaMask=0
+        offlinePanel=null;mediaFeedback=null;portableTap.close();media=null;mediaMask=0
         forgetNext()
         scene.end()
         canAnimate=false
