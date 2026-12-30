@@ -3,6 +3,10 @@ import argparse
 import collections
 import hashlib
 import json
+import io
+import os
+import tempfile
+import zipfile
 import struct
 import time
 from pathlib import Path
@@ -179,8 +183,88 @@ def evaluate(model, path):
             probs = model.run(np.array(data))
             return np.mean([np.log(max(probs[i,model.ids[c]],1e-30)) for i,c in enumerate(word)])
         return max(row['options'],key=score)
-    print('same-span top1 baseline/model',sum(r['gold']==r['options'][0] for r in rows),
-          sum(r['gold']==rank(r) for r in rows),'of',len(rows))
+    if not rows:
+        raise ValueError('empty evaluation')
+    hits = sum(r['gold']==rank(r) for r in rows)
+    print('same-span top1 baseline/model',sum(r['gold']==r['options'][0] for r in rows),hits,'of',len(rows))
+    return hits
+
+
+def metrics(model, valid, path):
+    hits = np.zeros(2, dtype=int)
+    for j in range(0,len(valid),64):
+        b = valid[j:j+64]
+        top = np.argsort(-model.run(b[:,:-1]),axis=1)[:,:5]
+        hits += [np.sum(top[:,0]==b[:,-1]),np.sum((top==b[:, -1:]).any(1))]
+    print('validation in-vocab chars',len(valid),'top1/top5',hits/len(valid))
+    return hits.tolist()+([evaluate(model,path)] if path else [])
+
+
+def digest(arrays):
+    h = hashlib.sha256()
+    for name,x in sorted(arrays.items()):
+        h.update(json.dumps([name,x.dtype.str,x.shape]).encode())
+        h.update(x.tobytes())
+    return h.hexdigest()
+
+
+def restore(path, model, config, rng, tune=False):
+    # Read a bounded snapshot. Never deserialize Python objects.
+    limit = 32*1024*1024
+    with path.open('rb') as f:
+        raw = f.read(limit+1)
+    if len(raw)>limit:
+        raise ValueError('oversized checkpoint')
+    keys = {prefix+k for prefix in ('','m_','v_') for k in model.p} | {'vocab','depth','state','checksum'}
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if (len(archive.infolist())!=len(keys) or set(archive.namelist())!={k+'.npy' for k in keys}
+                or any(x.compress_type!=zipfile.ZIP_STORED for x in archive.infolist())):
+            raise ValueError('unsupported checkpoint (legacy weights lack Adam/RNG state)')
+    with np.load(io.BytesIO(raw),allow_pickle=False) as z:
+        data = {k:z[k] for k in keys}
+    if data.pop('checksum').item()!=digest(data):
+        raise ValueError('damaged checkpoint')
+    state = json.loads(data['state'].item())
+    original = state['config']
+    if tune:
+        original = dict(original, **{k:config[k] for k in ('feedback','lr','batch','seed')})
+    if original!=config or data['vocab'].tolist()!=model.vocab or data['depth'].item()!=model.depth:
+        raise ValueError('corpus, vocabulary or training settings changed')
+    if type(state['step'])!=int or state['step']<1:
+        raise ValueError('invalid step')
+    m, v = {}, {}
+    for k,x in model.p.items():
+        for a in (data[k],data['m_'+k],data['v_'+k]):
+            if a.shape!=x.shape or a.dtype!=x.dtype or not np.isfinite(a).all():
+                raise ValueError('invalid tensor '+k)
+        x[:] = data[k]
+        m[k],v[k] = data['m_'+k],data['v_'+k]
+        if (v[k]<0).any():
+            raise ValueError('negative Adam variance')
+    if tune:
+        return 0,{},{}
+    rng.bit_generator.state = state['rng']
+    return state['step'],m,v
+
+
+def snapshot(path, model, config, rng, step, m, v):
+    state = dict(config=config,step=step,rng=rng.bit_generator.state)
+    arrays = dict(model.p, vocab=np.asarray(model.vocab), depth=np.asarray(model.depth),
+                  state=np.asarray(json.dumps(state,sort_keys=True)))
+    for k in model.p:
+        arrays['m_'+k],arrays['v_'+k] = m[k],v[k]
+    # Link only after writing and verifying. Existing runs are never replaced.
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        stage = Path(tmp)/'model.npz'
+        np.savez(stage,checksum=digest(arrays),**arrays)
+        restored = Model(model.vocab,model.depth,np.random.default_rng(0))
+        restore(stage,restored,config,np.random.default_rng(0))
+        os.link(stage,path)
+    return restored
+
+
+def fingerprint(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path else None
 
 
 def main():
@@ -195,7 +279,15 @@ def main():
     cli.add_argument('--seed', type=int, default=17)
     cli.add_argument('--feedback', type=Path)
     cli.add_argument('--eval', type=Path)
+    source = cli.add_mutually_exclusive_group()
+    source.add_argument('--resume',type=Path)
+    source.add_argument('--finetune',type=Path)
+    cli.add_argument('--save-every',type=int,default=0)
     args = cli.parse_args()
+    if args.save_every<0 or (args.finetune and not (args.feedback and args.eval)):
+        cli.error('finetune needs --feedback and --eval; save interval must be nonnegative')
+    config = dict(version=1,corpus=fingerprint(args.corpus),feedback=fingerprint(args.feedback),
+                  depth=args.depth,batch=args.batch,lr=args.lr,limit=args.limit,seed=args.seed)
     if not (1<=args.batch<=512 and 6<=args.limit<=8192 and args.steps>0 and 0<args.lr<=.1):
         cli.error('invalid training options')
     checkpoint = args.output.with_suffix('.npz')
@@ -232,9 +324,19 @@ def main():
         return np.asarray(samples, dtype=np.int32)
     train, valid = dataset('train'), dataset('valid')
     extra = preference_rows(model,preferences(args.feedback)) if args.feedback else []
-    m, v = {}, {}
+    if config['corpus']!=fingerprint(args.corpus) or config['feedback']!=fingerprint(args.feedback):
+        cli.error('dataset changed while reading')
+    initial, m, v = 0, {}, {}
+    baseline = None
+    if args.resume or args.finetune:
+        initial,m,v = restore(args.resume or args.finetune,model,config,rng,bool(args.finetune))
+        if args.finetune and not len(extra):
+            cli.error('no active feedback')
+        print('source step',initial,'(finetune resets optimizer)' if args.finetune else '')
+        baseline = metrics(model,valid,args.eval)
+    end = initial+args.steps
     start = time.perf_counter()
-    for step in range(1,args.steps+1):
+    for step in range(initial+1,end+1):
         batch = train[rng.integers(len(train), size=args.batch)]
         if len(extra) and args.batch>=4:
             n = args.batch//4
@@ -245,24 +347,17 @@ def main():
             m[k] = .9*m.get(k,0)+.1*g
             v[k] = .999*v.get(k,0)+.001*g*g
             x -= args.lr*(m[k]/(1-.9**step))/(np.sqrt(v[k]/(1-.999**step))+1e-8)
-        if step in (1,args.steps):
+        if step in (initial+1,end):
             print('step',step,'loss',loss)
-    with checkpoint.open('xb') as f:
-        np.savez(f, vocab=vocab, depth=args.depth, **model.p)
-    with np.load(checkpoint,allow_pickle=False) as saved:
-        restored = Model(saved['vocab'].tolist(),int(saved['depth']),rng)
-        for key in restored.p:
-            restored.p[key][:] = saved[key]
+        if args.save_every and step%args.save_every==0 and step<end:
+            snapshot(checkpoint.with_suffix('.step%d.npz'%step),model,config,rng,step,m,v)
+    restored = snapshot(checkpoint,model,config,rng,end,m,v)
     np.testing.assert_array_equal(model.run(valid[:4,:-1]),restored.run(valid[:4,:-1]))
-    hits = np.zeros(2)
-    for j in range(0,len(valid),64):
-        b = valid[j:j+64]
-        probs = restored.run(b[:,:-1])
-        top = np.argsort(-probs,axis=1)[:,:5]
-        hits += [np.sum(top[:,0]==b[:,-1]),np.sum((top==b[:, -1:]).any(1))]
-    print('validation in-vocab chars',len(valid),'top1/top5',hits/len(valid),'elapsed',time.perf_counter()-start)
-    if args.eval:
-        evaluate(restored,args.eval)
+    result = metrics(restored,valid,args.eval)
+    if baseline is not None:
+        print('hits before/after',baseline,result)
+        print('gate: KEEP SOURCE' if any(a<b for a,b in zip(result,baseline)) else 'gate: no measured drop')
+    print('elapsed',time.perf_counter()-start)
     restored.export(args.output)
 
 

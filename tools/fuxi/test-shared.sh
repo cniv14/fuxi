@@ -4,7 +4,8 @@ cd "$(dirname "$0")/../.."
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 export OPENBLAS_NUM_THREADS=1
-python3 tools/fuxi/shared_lm.py tools/fuxi/shared_demo.jsonl "$dir/demo.bin" --eval tools/fuxi/shared_eval.jsonl
+python3 tools/fuxi/shared_lm.py tools/fuxi/shared_demo.jsonl "$dir/first.bin" --steps 20
+python3 tools/fuxi/shared_lm.py tools/fuxi/shared_demo.jsonl "$dir/demo.bin" --resume "$dir/first.npz" --steps 40 --eval tools/fuxi/shared_eval.jsonl
 classes="$PWD/app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes"
 lib="$GRADLE_HOME/lib"
 cp="$JSON_JAR:$classes:$lib/kotlin-stdlib-2.3.21.jar:$lib/kotlinx-coroutines-core-jvm-1.10.2.jar"
