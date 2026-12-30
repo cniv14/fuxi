@@ -193,18 +193,29 @@ internal object NextWordLlm {
 /** Two independent jobs may finish in either order. Only permute surviving
  * original segments; leave cloud insertions and unrelated slots untouched. */
 internal class RankedMenu(val base:Choices){
+    // Mirror focusWords: never move across a decoder boundary. Keep the
+    // original scheme, correction slots and the decoded sentence intact.
+    val eligible:List<Segment> by lazy {
+        val target=base.sentence.lastOrNull()
+        if(target==null || target.code.isEmpty())emptyList() else {
+            val exact=base.words.filter { it.code==target.code && it.scheme==target.scheme && it !in base.alternatives }
+            CandidateRank.slots(exact).map { exact[it] }
+        }
+    }
     private var augmented=base
     private var order:List<Segment>?=null
     var shown=base
         private set
     fun cloud(menu:Choices):Choices { augmented=menu;return merge() }
-    fun rank(words:List<Segment>):Choices { order=words;return merge() }
+    fun rank(words:List<Segment>):Choices {
+        require(words.size==eligible.size && eligible.all { original -> words.count { it===original }==1 })
+        order=words
+        return merge()
+    }
     private fun merge():Choices {
         val ranked=order ?: return augmented.also { shown=it }
-        if(augmented===base)return base.copy(words=ranked).also { shown=it }
-        val ids=CandidateRank.slots(base.words)
-        val slots=augmented.words.indices.filter { i -> ids.any { base.words[it]===augmented.words[i] } }
-        val retained=ids.map { ranked[it] }.filter { word -> slots.any { augmented.words[it]===word } }
+        val slots=augmented.words.indices.filter { i -> eligible.any { it===augmented.words[i] } }
+        val retained=ranked.filter { word -> slots.any { augmented.words[it]===word } }
         if(retained.size!=slots.size)return shown
         val words=augmented.words.toMutableList()
         slots.forEachIndexed { i,id -> words[id]=retained[i] }

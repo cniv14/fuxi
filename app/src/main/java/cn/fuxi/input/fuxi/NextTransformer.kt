@@ -134,6 +134,95 @@ internal class NextTransformer(bytes:ByteArray){
         for(layer in layers)x=layer(x)
         return output(x.copyOfRange((window-1)*D,window*D))
     }
+    private fun distribution(left:String):FloatArray {
+        val logits=scores(left,"")
+        val high=logits.maxOrNull()!!
+        val norm=high+ln(logits.sumOf { exp((it-high).toDouble()) }).toFloat()
+        require(norm.isFinite())
+        for(i in logits.indices)logits[i]-=norm
+        return logits
+    }
+
+    // Only the focused span reaches this method. Share prefix computations,
+    // and leave unsupported words exactly where the original decoder put them.
+    // Re-evaluate only decoder-supplied alternatives on the next lookup.
+    // The baseline is the incumbent; no editor writes or synthetic splits.
+    fun refine(base:Choices,code:String,left:String,active:()->Boolean):Choices {
+        fun legal(path:List<Segment>)=path.isNotEmpty() && path.joinToString(""){it.code}==code &&
+            path.all { it.code.isNotEmpty() && it.scheme !in listOf("raw","english","cloud","path") &&
+                it.text.isNotEmpty() && it.text.all { c -> c in '一'..'鿿' && ids[c.code]!=0 } }
+        if(base.paths.isEmpty() || base.text.length !in 1..8 || !legal(base.sentence))return base
+        val beam=(listOf(base.sentence)+base.paths.filter { legal(it) && it.sumOf { s->s.text.length }<=8 })
+            .distinctBy { it.joinToString("") { s->s.text } }.take(4)
+        if(beam.size<2)return base
+        val cache=mutableMapOf<String,FloatArray>()
+        val scores=beam.mapIndexed { rank,path ->
+            val text=path.joinToString("") { it.text }
+            var prefix=left.takeLast(10)
+            var sum=0.0
+            for(c in text){
+                if(!active())return base
+                sum+=cache.getOrPut(prefix){distribution(prefix)}[ids[c.code]]
+                prefix=(prefix+c).takeLast(10)
+            }
+            sum/text.length-0.35*rank
+        }
+        val order=scores.indices.sortedByDescending { scores[it] }
+        val best=order.first()
+        if(best==0 || scores[best]-scores[order[1]]<0.75 || !active())return base
+        return base.copy(sentence=beam[best],paths=(listOf(base.sentence)+base.paths).distinct())
+    }
+
+    fun semantic(left:String,words:List<Segment>,active:()->Boolean):List<Segment>{
+        val positions=words.indices.filter { i ->
+            val text=words[i].text
+            text.length in 1..6 && text.all { ids[it.code]!=0 }
+        }
+        if(positions.size<2)return words
+        val cache=mutableMapOf<String,FloatArray>()
+        val scores=positions.associateWith { i ->
+            val text=words[i].text
+            var prefix=left.takeLast(10)
+            var sum=0.0
+            for(c in text){
+                if(!active())return words
+                sum+=cache.getOrPut(prefix){distribution(prefix)}[ids[c.code]]
+                prefix=(prefix+c).takeLast(10)
+            }
+            sum/text.length
+        }
+        val sorted=positions.sortedByDescending { scores.getValue(it) }
+        return words.toMutableList().apply { positions.forEachIndexed { i,pos -> this[pos]=words[sorted[i]] } }
+    }
+
+    fun causalWords(left:String,active:()->Boolean):List<String>{
+        val found=mutableMapOf<String,Double>()
+        var path=""
+        var sum=0.0
+        for(step in 1..4){
+            if(!active())return emptyList()
+            val logp=distribution(left+path)
+            val best=java.util.PriorityQueue<Int>(5,compareBy { logp[it] })
+            for(i in 1 until vocab.size){
+                if(best.size<5 || logp[i]>logp[best.peek()]){
+                    best.add(i)
+                    if(best.size>5)best.poll()
+                }
+            }
+            val next=best.maxBy { logp[it] }
+            for(i in best){
+                val word=path+vocab[i]
+                if(word.length<=6 && word.all { it in '一'..'鿿' || it in '㐀'..'䶿' } &&
+                    (word.length==1 || knownWord(word)))
+                    found[word]=maxOf(found[word] ?: Double.NEGATIVE_INFINITY,(sum+logp[i])/step)
+            }
+            if(vocab[next].length!=1 || vocab[next][0] !in '一'..'鿿')break
+            path+=vocab[next]
+            sum+=logp[next]
+        }
+        return found.keys.sortedByDescending { found.getValue(it) }.take(8)
+    }
+
     fun suggest(text:String,right:String=""):List<String>{
         if(text.isEmpty())return emptyList()
         val logits=scores(text,right)

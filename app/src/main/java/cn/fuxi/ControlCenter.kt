@@ -3372,6 +3372,7 @@ class ControlCenter : ComponentActivity() {
             val status=when {
                 !(if(predict)p.flag("next_enabled") else p.student) -> if(predict)"预测已关闭" else "排序关闭或纯 Rime 模式"
                 mode=="local" -> "本地"
+                mode=="shared" -> "端侧共享 · "+p.string("next_model","large")
                 !allowed || endpoint.isEmpty() || p.flag("private",false) -> "本地回退 · 请检查联网授权、服务和无痕状态"
                 mode=="auto" -> "自动 · 满 ${limit} 字时请求 LLM"
                 else -> "LLM · 不限上下文长度"
@@ -3388,6 +3389,19 @@ class ControlCenter : ComponentActivity() {
                         show()
                     }
                 }
+            }
+            button("端侧共享 Transformer",mode=="shared"){
+                p.set(modeKey,"shared")
+                p.set(if(predict)"next_enabled" else "model_enabled",true)
+                show()
+            }
+            if(mode=="shared"){
+                note("共用「上屏后预测」中选择的一份 FXT 模型，仅在本机推理。默认保留原切分。")
+                if(!predict){
+                    toggle("增量复核未确认的切分","shared_paths",false)
+                    note("只比较译码器给出的合法路径。置信不足保留原顺序，继续输入时再判断。已锁定或上屏内容不变。")
+                }
+                return
             }
             if(mode=="auto")slider("自动切换阈值（光标前当前行字符数）",limitKey,8,128,48)
             item("LLM · "+model.ifEmpty { "配置 AI 服务" },endpoint.ifEmpty { "配置默认服务或单项独立服务" }){go(18)}

@@ -223,3 +223,5 @@ bash tools/fuxi/prepare-rime.sh
 在「本地模型 → 上屏后预测」导入 FXT1 BIN、切换或恢复内置预测。预测字沿用普通候选栏，上方编码位置标记“预测”。「选择排序模型」单独管理 Student / FuxiLang。已选择外部排序模型的用户可点选内置 FuxiLang 使用本版排序。
 内置排序由原 Student 和 FXP1 表组成。表内含 20 个汇总排序系数及来自 [Tatoeba 中文例句贡献者](https://tatoeba.org/zh-cn/downloads) 的公开字串统计，不含个人词频表。运行 `python tools/fuxi/public_rank.py cmn_sentences.tsv.bz2 app/src/main/res/raw/fuxi_rank.bin` 可重建。个人训练导出的 BIN 包含可读词语和编码，请仅本地使用。
 本版仅在安装同签名 MPKG 插件时显示相应入口。
+
+[端侧共享 Transformer 训练、偏好反馈与切分复核](docs/SHARED_LM.md)

@@ -1,0 +1,7 @@
+{"split":"train","words":["今天","天气","晴朗"]}
+{"split":"train","words":["明天","天气","晴朗"]}
+{"split":"train","words":["天气","晴朗","适合","散步"]}
+{"split":"train","words":["今天","天气","晴朗","适合","散步"]}
+{"split":"train","words":["早餐","吃","苹果"]}
+{"split":"train","words":["明天","早餐","吃","苹果"]}
+{"split":"valid","words":["明天","天气","晴朗","适合","散步"]}

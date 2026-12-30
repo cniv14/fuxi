@@ -883,6 +883,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val glided=glideMatches
         glideMatches=emptyList()
         val english=englishRun
+        val refine=personal && prefs.student && prefs.string("rank_mode")=="shared" &&
+            prefs.flag("shared_paths",false) && !upperQuery && !english && index==null &&
+            boundaries.isEmpty() && activeJoins.isEmpty() && glided.isEmpty()
         val customRanking=personal
         val learn=personal && prefs.flag("learn")
         lookupJob=ime.serviceScope.launch {
@@ -904,7 +907,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                         val query=if(resolved.length==value.length) resolved else value
                         return priorities.apply(if(learn) profile.rank(encoders,query,raw) else raw)
                     }
-                    val base=if(index!=null) old ?: Choices(emptyList(),emptyList()) else {
+                    val baseline=if(index!=null) old ?: Choices(emptyList(),emptyList()) else {
                         val blocks=splitRanges(code.length,boundaries).map { range ->
                             val typed=code.substring(range)
                             val found=decode(typed,options.drop(range.first).take(typed.length))
@@ -920,6 +923,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                             Choices(earlier+blocks.last().sentence,blocks.first().words,blocks.last().paths.map { earlier+it })
                         }
                     }
+                    val base=if(refine && baseline.paths.isNotEmpty()){
+                        val id=prefs.string("next_model","large")
+                        val better=try {
+                            kotlinx.coroutines.withTimeoutOrNull(45){
+                                val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
+                                predictor(id).refine(baseline,code,prefix.joinToString(""){it.text}){job.isActive}
+                            }
+                        } catch(e:CancellationException){throw e} catch(_:Exception){null}
+                        if(better==null || better===baseline)baseline else priorities.apply(better)
+                    }else baseline
                     val parts=prefix+base.sentence
                     val at=index ?: parts.lastIndex
                     val target=parts[at]
@@ -977,13 +990,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun scheduleRank(ticket:Long,menu:RankedMenu){
         val mode=prefs.string("rank_mode")
-        if(mode !in listOf("llm","auto") || !personal || !prefs.student || latin || upperQuery)return
+        val shared=mode=="shared"
+        if((!shared && mode !in listOf("llm","auto")) || !personal || !prefs.student || latin || upperQuery)return
         val profiles=AiProfiles(ime)
-        val grant=profiles.rankGrant ?: return
-        if(profiles.url(profiles.rankSlot).isBlank())return
+        val grant=if(shared)"" else profiles.rankGrant ?: return
+        val id=prefs.string("next_model","large")
+        if(!shared && profiles.url(profiles.rankSlot).isBlank())return
         val connection=ime.currentInputConnection ?: return
-        val base=menu.base
-        if(CandidateRank.slots(base.words).size<2)return
+        val words=menu.eligible
+        if(words.size<2)return
+        val preceding=(fixed+menu.base.sentence.dropLast(1)).joinToString("") { it.text }.takeLast(10)
         val limit=prefs.number("rank_limit",48)
         val code=pending
         val schemes=selection
@@ -991,23 +1007,37 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             personal && isShown && composing && !waiting && !group && draft==null && screen==null &&
             !latin && !upperQuery && !englishRun && !preview.touching && pressed.isEmpty() &&
             cloudMenuAvailable(page,preview.rolling,preview.browsing) && connection===ime.currentInputConnection &&
-            selection==schemes && prefs.student && profiles.rankGrant==grant &&
+            selection==schemes && prefs.student && (if(shared)prefs.string("next_model","large")==id else profiles.rankGrant==grant) &&
             prefs.string("rank_mode")==mode && prefs.number("rank_limit",48)==limit &&
             ime.currentInputEditorInfo?.let { permitsHistory(it) &&
                 it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0 }==true
         rankJob=ime.serviceScope.launch {
-            kotlinx.coroutines.delay(maxOf(360L,lastRankAt+1000-SystemClock.elapsedRealtime()))
+            kotlinx.coroutines.delay(if(shared)80L else maxOf(360L,lastRankAt+1000-SystemClock.elapsedRealtime()))
             if(!current())return@launch
             try {
                 val prefix=withContext(Dispatchers.IO){
                     CandidateRank.context(connection.getTextBeforeCursor(256,0)?.toString().orEmpty())
                 }
-                if(!current() || !CandidateRank.enabled(mode,true,true,prefix.codePointCount(0,prefix.length),limit))return@launch
+                if(!current())return@launch
+                if(shared){
+                    val ranked=kotlinx.coroutines.withTimeoutOrNull(350){
+                        withContext(Dispatchers.Default){
+                            val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
+                            predictor(id).semantic(prefix+preceding,words){job.isActive}
+                        }
+                    }
+                    if(current() && ranked!=null && ranked!=words){
+                        choices=menu.rank(ranked)
+                        render()
+                    }
+                    return@launch
+                }
+                if(!CandidateRank.enabled(mode,true,true,prefix.codePointCount(0,prefix.length),limit))return@launch
                 lastRankAt=SystemClock.elapsedRealtime()
-                val ranked=CandidateRank.resolve(base.words,prefix,::current){CloudService.rank(prefs,grant,prefix,base.words)}
+                val ranked=CandidateRank.resolve(words,prefix,::current){CloudService.rank(prefs,grant,prefix,words)}
                 if(current())CloudService.rankStatus=grant to (ranked!=null)
                 if(ranked==null)return@launch
-                if(current() && ranked!=base.words){
+                if(current() && ranked!=words){
                     choices=menu.rank(ranked)
                     render()
                 }
@@ -1889,6 +1919,17 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         })
     }
 
+    // Both consumers run on Dispatchers.Default. Never load a second copy in parallel.
+    @Synchronized private fun predictor(id:String):NextTransformer {
+        nextModel?.takeIf { nextModelId==id }?.let { return it }
+        val loaded=runCatching {
+            if(id=="large")NextTransformer(BundledData.raw(ime,R.raw.fuxi_next_large).use { it.readBytes() })
+            else files.predictor(id)?.let { NextTransformer(it.readBytes()) }
+        }.getOrNull() ?: NextTransformer(BundledData.raw(ime,R.raw.fuxi_next).use { it.readBytes() })
+        nextModelId=id
+        nextModel=loaded
+        return loaded
+    }
     private var nextModelId=""
     private var nextModel:NextTransformer?=null
     private var nextJob:Job?=null
@@ -1964,22 +2005,18 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val left=snapshot.first
             if(!left.endsWith(suffix) || left.takeLast(32).none{it in '一'..'鿿'})return@launch
             val id=prefs.string("next_model","large")
-            val model=nextModel.takeIf { nextModelId==id }
+            val mode=prefs.string("predict_mode")
             val result=withContext(Dispatchers.Default){
-                val loaded=model ?: runCatching {
-                    if(id=="large") NextTransformer(BundledData.raw(ime,R.raw.fuxi_next_large).use{it.readBytes()})
-                    else files.predictor(id)?.let { NextTransformer(it.readBytes()) }
-                }.getOrNull() ?: NextTransformer(BundledData.raw(ime,R.raw.fuxi_next).use{it.readBytes()})
-                loaded to loaded.suggest(left,snapshot.second)
+                val loaded=predictor(id)
+                val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
+                val predicted=if(mode=="shared")loaded.causalWords(left){job.isActive} else emptyList()
+                loaded to predicted.ifEmpty { loaded.suggest(left,snapshot.second) }
             }
-            if(id!=prefs.string("next_model","large"))return@launch
-            nextModelId=id
-            nextModel=result.first
+            if(id!=prefs.string("next_model","large") || mode!=prefs.string("predict_mode"))return@launch
             if(!personal || composing || context!=nextContext || connection!==ime.currentInputConnection || !isShown)return@launch
             nextWords=result.second
             postDelayed(expireNext,8000)
             render()
-            val mode=prefs.string("predict_mode")
             if(mode!="llm" && mode!="auto")return@launch
             val ai=AiProfiles(ime)
             val grant=ai.predictGrant ?: return@launch

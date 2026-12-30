@@ -1,0 +1,6 @@
+{"id":"1","kind":"lock","left":"今天","chosen":"天气"}
+{"id":"2","kind":"pick","left":"早餐吃","chosen":"晴朗"}
+{"id":"3","kind":"undo","target":"2"}
+{"id":"4","kind":"pick","left":"天气","chosen":"苹果"}
+{"id":"5","kind":"correct","target":"4","left":"天气","chosen":"晴朗"}
+{"id":"6","kind":"pick","left":"早餐吃","chosen":"苹果"}

@@ -559,7 +559,7 @@ fun main(args: Array<String>) = runBlocking {
         check(r.enabled("auto",true,true,48,48) && r.enabled("llm",true,true,0,48))
         check(!r.enabled("llm",false,true,100,48) && !r.enabled("llm",true,false,100,48))
         check(r.context("不可见\n"+"🌙".repeat(130))=="🌙".repeat(128))
-        val words=listOf(Segment("苹果","secret","imported"),Segment("abc","xyz","raw"),Segment("晴朗","other","pinyin"))
+        val words=listOf(Segment("苹果","secret","imported"),Segment("abc","xyz","raw"),Segment("晴朗","secret","imported"))
         val payload=r.request("test","天气",r.slots(words).map { words[it].text })
         check("secret" !in payload && "xyz" !in payload && "天气" in payload)
         check(r.endpoint("https://example.org/v1/chat/completions")=="https://example.org/v1/completions")
@@ -569,12 +569,17 @@ fun main(args: Array<String>) = runBlocking {
             {"index":0,"text":"天气苹果","logprobs":{"tokens":["天气","苹果"],"token_logprobs":[null,-0.4]}}]}"""
         val moved=checkNotNull(r.resolve(words,"天气",{true}){ok})
         check(moved[0]===words[2] && moved[1]===words[1] && moved[2]===words[0])
-        val baseMenu=Choices(emptyList(),words)
+        val baseMenu=Choices(listOf(words.first()),words)
         val remote=Segment("云端","code","cloud")
         val augmented=baseMenu.copy(words=listOf(words[0],remote,words[1],words[2]))
         val merged=listOf(words[2],remote,words[1],words[0])
-        RankedMenu(baseMenu).apply { rank(moved);check(cloud(augmented).words==merged) }
-        RankedMenu(baseMenu).apply { cloud(augmented);check(rank(moved).words==merged) }
+        RankedMenu(baseMenu).apply { rank(listOf(moved[0],moved[2]));check(cloud(augmented).words==merged) }
+        RankedMenu(baseMenu).apply { cloud(augmented);check(rank(listOf(moved[0],moved[2])).words==merged) }
+        val other=listOf(Segment("短","s","imported"),Segment("长","secretZ","imported"),
+            Segment("异","secret","pinyin"),Segment("错","secret","imported"))
+        val mixed=baseMenu.copy(words=listOf(words[0])+other+words[2],alternatives=setOf(other.last()))
+        val protected=RankedMenu(mixed).rank(listOf(words[2],words[0]))
+        check(protected.words==listOf(words[2])+other+words[0] && protected.sentence===mixed.sentence)
         for(bad in listOf(ok.replace("index\":1","index\":0"),ok.replace("晴朗","晴空"),
             ok.replace("-0.5","0.1"),ok.replace("天气\",\"晴","天气晴\",\""), "{}"))
             check(r.resolve(words,"天气",{true}){bad}==null)
