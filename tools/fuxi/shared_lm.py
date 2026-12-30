@@ -184,34 +184,49 @@ def preference_rows(model, events):
     return np.asarray(rows,dtype=np.int32)
 
 
-def evaluate(model, path):
-    rows = [json.loads(line) for line in path.read_text('utf8').splitlines() if line.strip()]
-    for row in rows:
-        options = row['options']
-        if not (2<=len(options)<=8 and row['gold'] in options and
-                all(1<=len(w)<=6 and all(c in model.ids and c!='_' for c in w) for w in options)):
-            raise ValueError('invalid evaluation options')
+def evaluation_rows(model, path):
+    rows = []
+    with path.open('rb') as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line.decode('utf8'))
+            except (ValueError, RecursionError):
+                raise ValueError(f'eval line {number}: invalid UTF-8 JSON') from None
+            options = row.get('options') if isinstance(row, dict) else None
+            if not (isinstance(options, list) and 2 <= len(options) <= 8
+                    and isinstance(row.get('left'), str) and row.get('gold') in options
+                    and all(isinstance(w, str) and 1 <= len(w) <= 6
+                            and all(c in model.ids and c != '_' for c in w) for w in options)
+                    and len(set(options)) == len(options)):
+                raise ValueError(f'eval line {number}: expected left, distinct in-vocabulary options and matching gold')
+            rows.append(row)
+    if not rows:
+        raise ValueError('empty evaluation')
+    return rows
+
+
+def evaluate(model, rows):
     def rank(row):
         def score(word):
             data = [model.encode(row['left']+word[:i]) for i in range(len(word))]
             probs = model.run(np.array(data))
             return np.mean([np.log(max(probs[i,model.ids[c]],1e-30)) for i,c in enumerate(word)])
         return max(row['options'],key=score)
-    if not rows:
-        raise ValueError('empty evaluation')
     hits = sum(r['gold']==rank(r) for r in rows)
     print('same-span top1 baseline/model',sum(r['gold']==r['options'][0] for r in rows),hits,'of',len(rows))
     return hits
 
 
-def metrics(model, valid, path):
+def metrics(model, valid, evaluation):
     hits = np.zeros(2, dtype=int)
     for j in range(0,len(valid),64):
         b = valid[j:j+64]
         top = np.argsort(-model.run(b[:,:-1]),axis=1)[:,:5]
         hits += [np.sum(top[:,0]==b[:,-1]),np.sum((top==b[:, -1:]).any(1))]
     print('validation in-vocab chars',len(valid),'top1/top5',hits/len(valid))
-    return hits.tolist()+([evaluate(model,path)] if path else [])
+    return hits.tolist()+([evaluate(model,evaluation)] if evaluation else [])
 
 
 def digest(arrays):
@@ -381,6 +396,11 @@ def main():
             cli.error('pair loss requires an active explicit correction')
     if config['corpus']!=fingerprint(args.corpus) or config['feedback']!=fingerprint(args.feedback):
         cli.error('dataset changed while reading')
+    # Freeze one comparison set before training or writing any checkpoint.
+    try:
+        evaluation = evaluation_rows(model,args.eval) if args.eval else None
+    except (ValueError, OSError) as error:
+        cli.error(str(error))
     initial, m, v = 0, {}, {}
     baseline = None
     if args.resume or args.finetune:
@@ -388,7 +408,7 @@ def main():
         if args.finetune and not len(extra):
             cli.error('no active feedback')
         print('source step',initial,'(finetune resets optimizer)' if args.finetune else '')
-        baseline = metrics(model,valid,args.eval)
+        baseline = metrics(model,valid,evaluation)
     end = initial+args.steps
     start = time.perf_counter()
     for step in range(initial+1,end+1):
@@ -413,7 +433,7 @@ def main():
             snapshot(checkpoint.with_suffix('.step%d.npz'%step),model,config,rng,step,m,v)
     restored = snapshot(checkpoint,model,config,rng,end,m,v)
     np.testing.assert_array_equal(model.run(valid[:4,:-1]),restored.run(valid[:4,:-1]))
-    result = metrics(restored,valid,args.eval)
+    result = metrics(restored,valid,evaluation)
     if baseline is not None:
         print('hits before/after',baseline,result)
         print('gate: KEEP SOURCE' if any(a<b for a,b in zip(result,baseline)) else 'gate: no measured drop')

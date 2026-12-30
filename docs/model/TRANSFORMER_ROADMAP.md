@@ -57,7 +57,7 @@ python "$t/shared_lm.py" "$t/shared_demo.jsonl" "$out/pref.bin" --feedback "$t/s
 每行一个 UTF-8 JSON 对象。先按来源或文档分割再生成训练窗口，避免相邻句泄漏到验证集。
 
 - [语料](../../tools/fuxi/shared_demo.jsonl) 示例 `{"split":"train","words":["今天","天气","晴朗"]}`，另留 valid 行。仅用 U+4E00–9FFF 基本汉字。
-- [排序评测](../../tools/fuxi/shared_eval.jsonl) 示例 `{"left":"天气","options":["苹果","晴朗"],"gold":"晴朗"}`。options 按原顺序提供同一编码范围的合法候选。该评测不运行真实召回。
+- [排序评测](../../tools/fuxi/shared_eval.jsonl) 示例 `{"left":"天气","options":["苹果","晴朗"],"gold":"晴朗"}`。left 为字符串，options 按原顺序提供同一编码范围的 2–8 个互不重复的合法候选，每项 1–6 个词表内汉字，gold 必须在其中。训练前一次读取并校验，前后评测共用同一份数据。该评测不运行真实召回。
 - [可选反馈](../../tools/fuxi/shared_feedback.jsonl) 使用唯一 id。lock、pick 含 left 和 chosen，分别最多十字和六字。undo 的 target 指向尚有效的旧事件，correct 还须提供相同前文和不同选择。锁定、纠正按字权重 3，点选 1，每批反馈最多四分之一。属于监督重采样，尚未部署线上 RL。
 - 仅使用允许训练的自有或授权语料，另查权重再分发许可。不要提交私有语料、日志、凭据和反馈记录。当前无自动偏好采集、上传或后台训练。将来采集须明确选择加入，并排除密码、无痕、敏感字段。
 

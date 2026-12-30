@@ -16,6 +16,19 @@ class CorpusTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 0 if ok else 2, p.stderr)
                 return p.stdout if ok else p.stderr
 
+            demo = root/'shared_demo.jsonl'
+            evaluation = Path(tmp)/'eval.jsonl'
+            for options in (['苹果','苹果'], '苹果', ['苹果',None]):
+                row = dict(left='天气', options=options, gold='苹果')
+                evaluation.write_text('\n'+json.dumps(row), encoding='utf8')
+                err = run('shared_lm.py',demo,'invalid.bin','--steps','1','--save-every','1',
+                          '--eval',evaluation,ok=False)
+                self.assertIn('eval line 2',err)
+                self.assertFalse((Path(tmp)/'invalid.npz').exists())
+                self.assertFalse((Path(tmp)/'invalid.bin').exists())
+            out = run('shared_lm.py',demo,'valid.bin','--steps','1','--eval',root/'shared_eval.jsonl')
+            self.assertIn('same-span top1 baseline/model',out)
+
             src = root/'shared_sources.jsonl'
             def prepare(source, target, ok=True):
                 return run('prepare_shared.py',source,target,'--valid-percent','20',ok=ok)
