@@ -64,6 +64,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         }
     }
     private var lastResult:Choices?=null
+    private var lastPrediction=false
     private var lastSelected=-1
     private var lastLabels=emptyList<String>()
     var touching=false
@@ -316,10 +317,9 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     }
 
     private val glidePosition=IntArray(2)
-    private fun View.candidate(word:Segment,pick:(Segment)->Unit) {
+    private fun View.candidate(word:Segment,pick:(Segment)->Unit,glide:Boolean,enableWheel:Boolean) {
         tap { pick(word) }
         if(!interactive && !wheelPreview) return
-        val glide=interactive && p.flag("glide_pick",false)
         var choosing=false
         var over:View?=null
         fun hover(v:View?) {
@@ -333,7 +333,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         }
         var x=0f
         var y=0f
-        if(!simple && ThemeParts.wheel(context) && (wheelPreview || p.flag("candidate_wheel"))) setOnLongClickListener { v ->
+        if(enableWheel) setOnLongClickListener { v ->
             if(choosing) return@setOnLongClickListener false
             val native=nativeFrame!=null
             val actions=if(native) listOf(WordAction.Pick,WordAction.Pin)+
@@ -407,7 +407,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
     fun render(fixed:List<Segment>,pending:String,result:Choices?,page:Int=0,focus:Int=-1,
                pick:(Segment)->Unit={},edit:(Int)->Unit={},cancel:()->Unit={},
                boundaries:Set<Int> = emptySet(),onlyReverse:Boolean=false,prediction:Boolean=false) {
-        if(onlyReverse!=exclusive) {
+        if(onlyReverse!=exclusive || prediction!=lastPrediction) {
             resetPosition()
             exclusive=onlyReverse
         }
@@ -471,7 +471,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         val selected=rolling.takeIf { it in words.indices } ?: frame?.selected ?: 0
         val labels=frame?.labels.orEmpty()
         val resetMenu=at!=previousFocus || target!=previousTarget || pending!=previousPending
-        val menuChanged=resetMenu || visible!=previousWords || tip!=previousTip ||
+        val menuChanged=resetMenu || candidatePresentationChanged(lastResult,result,lastPrediction,prediction) || visible!=previousWords || tip!=previousTip ||
             labels!=lastLabels || page!=previousPage
         if(!menuChanged && result===lastResult && !prediction && wheel==null &&
             canMoveHighlight(lastSelected,selected,visible.size,reverseEnabled)){
@@ -485,12 +485,17 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             wheel=null
             cells.removeAllViews()
             reverseLabel=null
+            // Resolve scoped theme preferences once per strip, not once per word.
+            val gestures=visible.isNotEmpty() && !prediction && (interactive || wheelPreview)
+            val glide=gestures && interactive && p.flag("glide_pick",false)
+            val enableWheel=gestures && !simple && ThemeParts.wheel(context) && (wheelPreview || p.flag("candidate_wheel"))
+            val reverseBelow=visible.isNotEmpty() && reverseEnabled && (exclusive || !p.flag("reverse_upper",false))
             visible.forEachIndexed { i,word ->
                 cells.addView(cell().apply {
                     minimumWidth=dp(36)
                     if(i==selected) background=pane("glass_menu",3,p.number("radius",9))
                     val mark=if(result?.alternatives?.contains(word)==true) "≈ " else when(word.scheme) { "cloud" -> "☁ "; "path" -> "↶ "; else -> "" }
-                    val reverse=reverseEnabled && (!p.flag("reverse_upper",false) || exclusive) && i==selected
+                    val reverse=reverseBelow && i==selected
                     if(!prediction && (hints && !exclusive || reverse)) {
                         val hint=if(!hints || reverse) "" else if(frame!=null) listOfNotNull(labels.getOrNull(i),word.code.takeIf { it.isNotBlank() }).joinToString("  ")
                             else mark+word.code
@@ -505,7 +510,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
                         (if(path.size>3) "…" else "")+path.takeLast(3).joinToString("·") { it.text }
                     } else word.text
                     addView(label((if(hints) "" else mark)+title,menuSize,if(word.scheme=="cloud") 4 else 2))
-                    if(prediction) tap { pick(word) } else candidate(word,pick)
+                    if(prediction) tap { pick(word) } else candidate(word,pick,glide,enableWheel)
                 },LayoutParams(-2,-1))
             }
             if(frame!=null && (frame.page>0 || !frame.last)) {
@@ -520,6 +525,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         else if(frame!=null && (resetMenu || page!=previousPage || selected!=lastSelected))
             lower.reveal(selected,false,selected==0)
         else if(resetMenu || page!=previousPage) lower.reveal(page*max,false,true)
+        lastPrediction=prediction
         lastResult=result
         lastSelected=selected
         lastLabels=labels

@@ -46,3 +46,8 @@ internal class CandidateSwipe {
             kotlin.math.abs(dx)>kotlin.math.abs(dy)*1.6f
     }
 }
+
+// Equal visible words can still have different labels and tap/long-press behavior.
+internal fun candidatePresentationChanged(before:Choices?,after:Choices?,wasPrediction:Boolean,prediction:Boolean)=
+    wasPrediction!=prediction || (before!==after &&
+        (before?.alternatives.orEmpty()!=after?.alternatives.orEmpty() || before?.paths.orEmpty()!=after?.paths.orEmpty()))

@@ -833,6 +833,15 @@ fun main(args: Array<String>) = runBlocking {
         check(q.swipe(18*density,-6*density,density,9,9).isEmpty())
     }
     check(keepCandidates(true,true) && !keepCandidates(false,true) && !keepCandidates(true,false))
+    run {
+        val word=Segment("测试","ceshi","test")
+        val plain=Choices(emptyList(),listOf(word))
+        check(!candidatePresentationChanged(plain,plain.copy(),false,false))
+        check(candidatePresentationChanged(plain,plain,false,true))
+        check(candidatePresentationChanged(plain,plain,true,false))
+        check(candidatePresentationChanged(plain,plain.copy(alternatives=setOf(word)),false,false))
+        check(candidatePresentationChanged(plain,plain.copy(paths=listOf(listOf(word))),false,false))
+    }
     CandidateSwipe().apply {
         begin(); cancel(); check(!finish(200f,0f,100,1f))
         begin(); check(finish(-100f,0f,120,2f))
