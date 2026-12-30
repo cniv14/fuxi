@@ -4,6 +4,60 @@ import java.io.File
 import java.nio.channels.FileChannel
 import kotlinx.coroutines.runBlocking
 
+private data class Outcome(val recalled:Boolean,val scoreable:Boolean,val baseline:Boolean,val shared:Boolean)
+
+private fun compareMenu(model:NextTransformer,graph:Choices,left:String,gold:String):Outcome {
+    val menu=RankedMenu(graph)
+    val positions=model.semanticPositions(menu.eligible)
+    val first=graph.words.firstOrNull()
+    // Only count coverage when the displayed first slot actually participates.
+    val scoreable=positions.size>=2 && positions.any { menu.eligible[it]===first }
+    val ranked=menu.rank(model.semantic(left,menu.eligible){true})
+    if(!scoreable)check(ranked.words.firstOrNull()===first)
+    return Outcome(graph.words.any { it.text==gold },scoreable,first?.text==gold,
+        ranked.words.firstOrNull()?.text==gold)
+}
+
+private fun report(label:String,rows:List<Outcome>){
+    fun ratio(test:(Outcome)->Boolean)="${rows.count(test)}/${rows.size}"
+    println("Coverage $label recall=${ratio{it.recalled}} scoreable=${ratio{it.scoreable}} "+
+        "student=${ratio{it.baseline}} shared=${ratio{it.shared}} "+
+        "fixed=${rows.count{!it.baseline && it.shared}} lost=${rows.count{it.baseline && !it.shared}}")
+}
+
+private fun syntheticCoverage(model:NextTransformer){
+    fun synthetic(gold:String,vararg options:String):Outcome{
+        val words=options.map { Segment(it,"xy","test") }
+        return compareMenu(model,Choices(words.take(1),words),"天气",gold)
+    }
+    val cases=listOf(
+        synthetic("晴朗","苹果","晴朗"), synthetic("苹果","苹果","晴朗"),
+        synthetic("雪","雪","晴朗"), synthetic("雪","苹果","晴朗"))
+    check(cases==listOf(Outcome(true,true,false,true),Outcome(true,true,true,false),
+        Outcome(true,false,true,true),Outcome(false,true,false,false)))
+    report("synthetic",cases)
+
+}
+
+private fun coverage(label:String,model:NextTransformer){
+    val queries=listOf(
+        Triple(Scheme.Pinyin,"ni","你"),Triple(Scheme.Pinyin,"tian","天"),
+        Triple(Scheme.Pinyin,"tianqi","天气"),Triple(Scheme.Pinyin,"qinglang","晴朗"),
+        Triple(Scheme.Pinyin,"pingguo","苹果"),Triple(Scheme.Pinyin,"jintiantianqi","今天天气"),
+        Triple(Scheme.Pinyin,"tianqii","天气"),Triple(Scheme.Pinyin,"nihao","你好"),
+        Triple(Scheme.Wubi,"wq","你"),Triple(Scheme.Wubi,"wqvb","你好"),
+        Triple(Scheme.Mixed,"n","你"),Triple(Scheme.Mixed,"zhongguo","中国"),
+        Triple(Scheme.Mixed,"wqvbshurufa","你好输入法"))
+    val results=queries.map { (scheme,code,gold) ->
+        val graph=FuxiEngine.lookup(code,scheme,true,lattice=true)
+        val left=when(code){"tianqi"->"今天";"qinglang"->"天气";"pingguo"->"早餐吃";else->""}
+        val length=when(code.length){in 1..2->"1-2";in 3..5->"3-5";else->"6+"}
+        "$scheme/$length" to compareMenu(model,graph,left,gold)
+    }
+    report(label,results.map { it.second })
+    results.groupBy({it.first},{it.second}).forEach { (group,rows)->report("$label/$group",rows) }
+}
+
 /** Real dictionary and Student weights, deliberately tiny synthetic FXT2 models. */
 fun main(args:Array<String>)=runBlocking {
     val root=File(args[0],"builtin")
@@ -20,6 +74,8 @@ fun main(args:Array<String>)=runBlocking {
             bytes("extra_natural.tsv"),bytes("fuxi_student.bin"))
     }
     val base=NextTransformer(File(args[1]).readBytes())
+    syntheticCoverage(base)
+    coverage("native-demo",base)
     val pref=NextTransformer(File(args[2]).readBytes())
     for((code,target) in listOf("tianqi" to "天气","qinglang" to "晴朗","pingguo" to "苹果")){
         val left=when(code){"tianqi"->"今天";"qinglang"->"天气";else->"早餐吃"}
@@ -58,6 +114,7 @@ fun main(args:Array<String>)=runBlocking {
     }
     // Probe genuine one-letter extensions separately with a wider bundled vocabulary.
     val bundled=NextTransformer(bytes("fuxi_next.bin"))
+    coverage("native-bundled",bundled)
     var hits=0
     var count=0
     var extended=0

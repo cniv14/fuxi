@@ -231,11 +231,13 @@ internal class NextTransformer(bytes:ByteArray){
         return base.copy(sentence=beam[best],paths=(listOf(base.sentence)+base.paths).distinct())
     }
 
-    fun semantic(left:String,words:List<Segment>,active:()->Boolean):List<Segment>{
-        val positions=words.indices.filter { i ->
+    internal fun semanticPositions(words:List<Segment>)=words.indices.filter { i ->
             val text=words[i].text
             text.length in 1..6 && text.all { ids[it.code]!=0 }
         }
+
+    fun semantic(left:String,words:List<Segment>,active:()->Boolean):List<Segment>{
+        val positions=semanticPositions(words)
         if(positions.size<2)return words
         val cache=mutableMapOf<String,FloatArray>()
         val scores=positions.associateWith { i ->
