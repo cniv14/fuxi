@@ -1,0 +1,79 @@
+name: Publish already signed 0.2.0beta0
+on:
+  push:
+    branches: [release/beta0-verified]
+    paths: [.github/workflows/publish-verified-beta0.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'cniv14/fuxi' && github.ref == 'refs/heads/release/beta0-verified'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify original signed bytes and compare downloaded pre-release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: cniv14/fuxi
+          REV: fb3c1227257f3fc056e253492f1d0dec5d21a9f8
+          TAG: v0.2.0beta0
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.1.0'
+          fi
+          for edition in Full Lite; do
+            apk=Fuxi-0.2.0beta0-$edition-arm64.apk
+            if [[ "$edition" == Full ]]; then
+              refs="f6e164181abd7de5ba992534d4df72874c0947b3 12e2265450118946c0e98539a26181d6ee9a4d4a 6ae42f7af7c72a639e9bcee41d12045446080224 e1afdb95caff03e3aa6772c89c9981285e3a4208 82a231ddb3cc63b0741b7bd33b92a555f9453fa8 2702b6317e08a64b8e826d02c3b7af2e23d44e8b 971d7c764fddfd2e6d1d3789e047a7199e456310 5dddd2701e34b675c251454001888b1fd4d4bbf3 5ac3767b2224faafff85ea19d1e47dce68c40aac b6b7d1e3310ce234411378de5718cc84f962cda0"
+              hash=cabed4a791796bfa85f72bbbbaa88c5ba63f3c13cd0a66615030e39b0fc70961
+              size=37780384
+            else
+              refs="bb33aad1dbfb9dea6a4b9cd370693c83a5341b45 46ca529ba7e054a2804ed8e4c0a32da99e430b89"
+              hash=13deedb67ae00b404fd00bce76a940dcac0f93e4dbdb2c48869572872b96b5bf
+              size=5699928
+            fi
+            for ref in $refs; do
+              gh api "repos/$GH_REPO/git/blobs/$ref" --jq .content | base64 -d >> "$apk"
+            done
+            test "$(stat -c %s "$apk")" = "$size"
+            echo "$hash  $apk" > "$apk.sha256"
+            sha256sum -c "$apk.sha256"
+            "$tools/apksigner" verify --verbose --print-certs "$apk" > cert
+            test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' cert)" = 64c117c06b4d21f6260168953a2f21e219ac7a1b18d7c6417bc9130e962780d9
+            test "$(grep -Ec '^Verified using v[23] scheme .*: true$' cert)" = 2
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            "$tools/aapt" dump badging "$apk" > info
+            grep -F "package: name='cn.fuxi' versionCode='155' versionName='0.2.0beta0' " info
+            grep -x "native-code: 'arm64-v8a'" info
+            unzip -p "$apk" META-INF/version-control-info.textproto | grep -F "revision: \"$REV\""
+          done
+          cat > notes <<'END'
+          **首次安装请选择 Full。** Lite 仅用于已有完整资源的用户更新。两版均为 Android ARM64，包名 cn.fuxi，版本码 155，沿用原正式签名。
+
+          ### 相比 Glass 34.10
+          - Android 12 及以上的控制中心和引导页跟随系统动态配色与明暗模式，保留自定义键盘配色。旧系统继续使用静态配色。
+          - Android 13 及以上可在支持的桌面开启主题图标。未开启时保留普通图标。
+          - 修复预测与普通候选切换、近似匹配及路径提示更新时沿用旧显示或操作的问题。候选栏每次重建只读取一次手势配置，避免逐词重复读取。
+          - 防止多指切换和取消滑动误翻候选页。修复方向键与 TalkBack 调整滑块后设置未保存的问题，补充数值朗读。
+          - 重装主题保留旧草稿并隔离新资源，重载前撤销旧授权，避免旧缓存回填。保存和导出时保留同名但日夜颜色不同的预设。
+          - 备份遇到无法恢复的文件名或目录读取错误时及时报错，避免遗漏数据。
+
+          ### 验证
+          49 项 Python 测试、4 组网页检查、4 项服务端测试、原生冒烟和两版 Release Lint 通过。两包已核对 v2/v3 签名和 16 KiB 对齐。尚未在 Android 真机验证，尤其是壁纸取色、桌面图标、多指操作和 TalkBack。
+
+          [构建记录](https://github.com/cniv14/fuxi/actions/runs/52731620038) · [主题开发手册](https://github.com/cniv14/fuxi/blob/v0.2.0beta0/docs/packs/HANDBOOK.md)
+          END
+          cat *.apk.sha256 > SHA256SUMS
+          gh release create "$TAG" --target "$REV" --prerelease --title '伏羲 Android 0.2.0beta0 · 系统动态配色与候选优化' --notes-file notes *.apk SHA256SUMS
+          test "$(gh api repos/$GH_REPO/git/ref/tags/$TAG --jq .object.sha)" = "$REV"
+          mkdir checked
+          for f in *.apk SHA256SUMS; do
+            curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$f" -o "checked/$f"
+            cmp "$f" "checked/$f"
+          done
+          cd checked
+          sha256sum -c SHA256SUMS
