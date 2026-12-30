@@ -414,6 +414,20 @@ fun main(args: Array<String>) = runBlocking {
     check(track.empty && samples.size==5)
     point('a',20); point('s',60); point('d',100)
     check(glideSpellings(track.finish()).first()=="ad")
+    for(pattern in listOf("as","asdfgh","qwertyuiop")){
+        repeat(100){ i -> point(pattern[i%pattern.length],i*40) }
+        point('z',4000)
+        point('z',4020)
+        check(track.ready(135))
+        val longPath=track.finish()
+        check(longPath.size<=48 && longPath.first().key==pattern.first())
+        check(longPath.last().key=='z' && longPath.last().end==4020L)
+        check(longPath.zipWithNext().none { (a,b)->a.key==b.key })
+        val variants=glideSpellings(longPath)
+        check(variants.size in 1..128 && variants.distinct()==variants)
+        check(variants.all { it.first()==pattern.first() && it.last()=='z' })
+        check(track.empty && !track.ready(80))
+    }
     val regular=(0..8).map { Segment("exact$it","ni","pinyin") }
     val alternative=Segment("你","ni","pinyin")
     val original=Choices(regular.take(1),regular)
