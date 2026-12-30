@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Only the broken rings and central strokes carry alpha. The launcher supplies both colors. -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M50,26 H58 M50,82 H58 M26,50 V58 M82,50 V58
+            M30,41 Q33,34 40,30 M68,30 Q75,34 78,41
+            M30,67 Q33,74 40,78 M68,78 Q75,74 78,67
+            M54,38 Q63,38 68,46 M70,54 Q70,63 62,68
+            M54,70 Q45,70 40,62 M38,54 Q38,45 46,40
+            M55,48 Q61,48 59,54 M53,60 Q47,60 49,54" />
+</vector>

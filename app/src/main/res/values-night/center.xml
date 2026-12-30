@@ -1,0 +1,11 @@
+<resources>
+    <color name="center_guide">#BCF2E5</color>
+    <color name="center_ink">#E3EEF2</color>
+    <color name="center_hero">#1B393F</color>
+    <color name="center_surface">#1B292F</color>
+    <color name="center_muted">#A9C1C9</color>
+    <color name="center_accent">#70E1C8</color>
+    <color name="center_pale">#25453F</color>
+    <color name="center_subtitle">#91E0CE</color>
+    <color name="center_progress">#304643</color>
+</resources>

@@ -30,12 +30,12 @@ class ControlCenter : ComponentActivity() {
     private val db by lazy { Profile.get(this) }
     private val titles=listOf("主题","编辑主题","输入方案","词频与学习","打字统计","数据导出","模型推理","英文设置")
     private val notes=listOf("选择主题 导入主题 配色 外观","布局 资源包 皮肤包 H5 背景 权限 玻璃","混输 · Rime 导入与导出","自造词与个人偏好","速度、码长与常用词","打字日志 · 选择样本 · 上屏记录","小模型与内存管理","候选大小写")
-    private val ink get()=if(systemNight) 0xffe3eef2.toInt() else Color.rgb(21,48,55)
-    private val hero get()=if(systemNight) 0xff1b393f.toInt() else ink
-    private val surface get()=if(systemNight) 0xff1b292f.toInt() else Color.WHITE
-    private val muted get()=if(systemNight) 0xffa9c1c9.toInt() else Color.rgb(80,106,111)
-    private val accent get()=if(systemNight) 0xff70e1c8.toInt() else Color.rgb(0,112,103)
-    private val pale get()=if(systemNight) 0xff25453f.toInt() else Color.rgb(222,242,237)
+    private val ink by lazy { getColor(R.color.center_ink) }
+    private val hero by lazy { getColor(R.color.center_hero) }
+    private val surface by lazy { getColor(R.color.center_surface) }
+    private val muted by lazy { getColor(R.color.center_muted) }
+    private val accent by lazy { getColor(R.color.center_accent) }
+    private val pale by lazy { getColor(R.color.center_pale) }
     private val danger get()=if(systemNight) 0xffffaca6.toInt() else Color.rgb(166,56,43)
     private lateinit var history:SettingsHistory
     private val page get()=history.page
@@ -422,7 +422,7 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(58),dp(58)))
                 put(column().apply {
                     put(label("伏羲输入法",26,Color.WHITE,true))
-                    put(label("RIME    /    "+p.chosen(files.modes()).caption(),13,0xff91e0ce.toInt()),3)
+                    put(label("RIME    /    "+p.chosen(files.modes()).caption(),13,getColor(R.color.center_subtitle)),3)
                 },14,1f)
             }
             put(chip("搜索设置…") { findSetting() }.apply {
@@ -2553,7 +2553,7 @@ class ControlCenter : ComponentActivity() {
         }
         body.line(12) {
             for(i in headings.indices) addView(View(this@ControlCenter).apply {
-                background=tile(if(i<=step) accent else if(systemNight) 0xff304643.toInt() else 0xffd6e3e1.toInt(),2)
+                background=tile(if(i<=step) accent else getColor(R.color.center_progress),2)
             },LinearLayout.LayoutParams(0,dp(4),1f).apply {
                 if(i>0) marginStart=dp(5)
             })
@@ -2564,7 +2564,7 @@ class ControlCenter : ComponentActivity() {
                     LinearLayout.LayoutParams(dp(48),dp(48)))
                 put(label(headings[step],22,Color.WHITE,true),12,1f)
             }
-            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "在「主题 → 编辑」切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,0xffbcf2e5.toInt()),14)
+            put(label(listOf("先在系统中开启键盘，再切换到伏羲。","新安装默认启用拼音和英语。勾选一个方案单独使用，勾选多个即可混输。","点词语上面的编码，切换下方候选。",if(simple) "点按即可输入，无需滑动。" else "调节上下滑距离，试试标点全半角。",if(simple) "在「主题 → 编辑」切换模式。" else "字母、数字和编辑页可以一起保存为预设。")[step],14,getColor(R.color.center_guide)),14)
         }
         when(step) {
             0 -> {

@@ -1,0 +1,18 @@
+<resources>
+    <color name="center_guide">@android:color/system_accent1_100</color>
+    <color name="center_ink">@android:color/system_neutral1_900</color>
+    <color name="center_hero">@android:color/system_accent1_900</color>
+    <color name="center_surface">@android:color/system_neutral1_0</color>
+    <color name="center_muted">@android:color/system_neutral2_700</color>
+    <color name="center_accent">@android:color/system_accent1_700</color>
+    <color name="center_pale">@android:color/system_accent1_100</color>
+    <color name="center_subtitle">@android:color/system_accent1_100</color>
+    <color name="center_progress">@android:color/system_neutral2_200</color>
+    <color name="center_window">@android:color/system_neutral1_50</color>
+    <style name="Fuxi.Center" parent="@style/Fuxi">
+        <item name="android:windowBackground">@color/center_window</item>
+        <item name="android:statusBarColor">@color/center_window</item>
+        <item name="android:navigationBarColor">@color/center_hero</item>
+        <item name="android:colorAccent">@color/center_accent</item>
+    </style>
+</resources>
