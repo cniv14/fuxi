@@ -22,7 +22,7 @@ class Studio(unittest.TestCase):
     def test_boundaries(self):
         code=(SOURCE/"ThemeStudio.kt").read_text()
         for text in ("name in original && names.matches(name)",'old?.opt(field)==next?.opt(field)',
-                     'ResourcePacks.read(root,true)','previous=current','StudioFrame(ResourcePacks.read(root,true))',
+                     'ResourcePacks.read(root,true)','history.patch(next','StudioFrame(ResourcePacks.read(root,true))',
                      'changes.opt("skill")=="theme_preview"','original.getValue(name)'):
             self.assertIn(text,code)
         for text in ("MediaProjection","ClipboardManager","InputConnection","WindowManager","WebView",

@@ -9,14 +9,15 @@ import java.util.UUID
 
 /** Session-local drafts. Model output can only replace existing, validated text files. */
 internal class ThemeStudio(private val context:Context,private val source:File?){
-    private val root=File(context.cacheDir,"theme-"+UUID.randomUUID())
+    private val first=File(context.cacheDir,"theme-"+UUID.randomUUID())
     private val id="draft-"+UUID.randomUUID().toString().take(12)
     private val names=Regex("pack[.]json|[a-z0-9][a-z0-9_-]{0,47}[.](html|css|js)")
     private val original=linkedMapOf<String,String>()
-    private var previous:Map<String,String>?=null
-    private var current:Map<String,String> = emptyMap()
+    private lateinit var history:StudioRevision.History
+    private val root get()=if(::history.isInitialized)history.current.root else first
+    private val current get()=history.current.files
     private var api=2
-    val undoable get()=previous!=null
+    val undoable get()=history.undoable
     val files get()=JSONObject(current)
     fun open():StudioFrame {
         require(root.mkdir())
@@ -51,7 +52,7 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
             require(f.length()<=32768)
             original[f.name]=f.readBytes().decodeToString(throwOnInvalidSequence=true)
         }
-        current=original.toMap()
+        history=StudioRevision.History(StudioRevision(first,original.toMap()))
         return StudioFrame(ResourcePacks.read(root,true))
     }
     fun changes():String=buildString {
@@ -64,24 +65,15 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
             appendLine("修改后\n"+format(after))
         }
     }.ifEmpty { "未修改" }
-    private fun applyFiles(files:Map<String,String>):StudioFrame {
-        try{
-            for((name,value) in files){
-                require(name in original && names.matches(name) && value.toByteArray().size in 1..32768)
-                File(root,name).writeText(value)
-            }
-            val manifest=ResourcePacks.parse(File(root,"pack.json"))
-            require(manifest.get("id")==id && manifest.get("version")==1 && manifest.get("api")==api)
-            val old=JSONObject(original.getValue("pack.json")).optJSONObject("background")
-            val next=manifest.optJSONObject("background")
-            for(field in listOf("paletteHost","assetKind","assetPath")){
-                require(old?.opt(field)==next?.opt(field))
-            }
-            return StudioFrame(ResourcePacks.read(root,true))
-        }catch(e:Exception){
-            for((name,value) in current)File(root,name).writeText(value)
-            throw e
+    private fun validate(root:File):StudioFrame {
+        val manifest=ResourcePacks.parse(File(root,"pack.json"))
+        require(manifest.get("id")==id && manifest.get("version")==1 && manifest.get("api")==api)
+        val old=JSONObject(original.getValue("pack.json")).optJSONObject("background")
+        val next=manifest.optJSONObject("background")
+        for(field in listOf("paletteHost","assetKind","assetPath")){
+            require(old?.opt(field)==next?.opt(field))
         }
+        return StudioFrame(ResourcePacks.read(root,true))
     }
     var wantsPreview=false
         private set
@@ -95,20 +87,15 @@ internal class ThemeStudio(private val context:Context,private val source:File?)
             require(name in original && names.matches(name))
             next[name]=changes.get(name) as String
         }
-        val bitmap=applyFiles(next)
-        previous=current
-        current=next
-        return bitmap
+        return history.patch(next,{ file,dest ->
+            // Binary assets are immutable for the entire session.
+            try { android.system.Os.link(file.path,dest.path) }
+            catch(_:android.system.ErrnoException){ file.copyTo(dest) }
+        },::validate)
     }
-    fun undo():StudioFrame {
-        val files=requireNotNull(previous)
-        val bitmap=applyFiles(files)
-        current=files
-        previous=null
-        return bitmap
-    }
+    fun undo()=history.undo(::validate)
     fun save()=ResourcePacks.saveDraft(context,root)
-    fun close(){root.deleteRecursively()}
+    fun close(){if(::history.isInitialized)history.close() else first.deleteRecursively()}
     fun renderOnce(frame:StudioFrame):StudioFrame {
         check(android.os.Build.VERSION.SDK_INT>=29)
         val pack=frame.pack

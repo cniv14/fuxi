@@ -109,10 +109,55 @@ class Mode {
             List.of(new InterfaceTheme(name,colors,colors)),name,List.of(),null,true,
             Map.of(),null,new FeedbackSpec());
     }
+    static void studio(File dir) throws Exception {
+        var parent=new File(dir,"revisions");
+        var first=new File(parent,"theme-first");
+        assert first.mkdirs();
+        var manifest=first.toPath().resolve("pack.json");
+        Files.writeString(manifest,"v1");
+        Files.writeString(first.toPath().resolve("clip.mp4"),"fixture");
+        var history=new StudioRevision.History(new StudioRevision(first,Map.of("pack.json","v1")));
+        kotlin.jvm.functions.Function2<File,File,kotlin.Unit> share=(src,dest)->{
+            try { Files.createLink(dest.toPath(),src.toPath()); }
+            catch(Exception ex){throw new RuntimeException(ex);}
+            return kotlin.Unit.INSTANCE;
+        };
+        kotlin.jvm.functions.Function1<File,String> validate=root->{
+            try {
+                var value=Files.readString(root.toPath().resolve("pack.json"));
+                assert Files.readString(root.toPath().resolve("clip.mp4")).equals("fixture");
+                if(value.equals("invalid"))throw new IllegalArgumentException();
+                return value;
+            }catch(java.io.IOException ex){throw new RuntimeException(ex);}
+        };
+        var next=Map.of("pack.json","v2");
+        assert history.patch(next,share,validate).equals("v2");
+        var active=history.getCurrent();
+        assert history.patch(next,share,validate).equals("v2") && history.getCurrent()==active;
+        for(String text:List.of("invalid","x".repeat(32769),"",String.valueOf((char)0xd800))){
+            try { history.patch(Map.of("pack.json",text),share,validate);throw new AssertionError(); }
+            catch(Exception expected){}
+        }
+        try { history.patch(Map.of("pack.json","v3"),(a,b)->{throw new RuntimeException("disk full");},validate);throw new AssertionError(); }
+        catch(RuntimeException expected){assert expected.getMessage().equals("disk full");}
+        try { history.undo(root->{throw new IllegalArgumentException();});throw new AssertionError(); }
+        catch(IllegalArgumentException expected){}
+        assert history.getUndoable() && parent.list().length==2;
+        assert validate.invoke(active.getRoot()).equals("v2") && Files.readString(manifest).equals("v1");
+        assert history.undo(validate).equals("v1") && !history.getUndoable();
+        assert parent.list().length==1;
+        history.patch(next,share,validate);
+        history.patch(Map.of("pack.json","v3"),share,validate);
+        assert !first.exists() && parent.list().length==2;
+        history.close();
+        assert parent.list().length==0;
+        System.out.println("Studio revision validation, failed writes, identical patches, undo and cleanup OK");
+    }
     public static void main(String[] args) throws Exception{
         var c=new Context();
         var packs=ResourcePacks.INSTANCE;
         archives(packs,c.getNoBackupFilesDir());
+        studio(c.getNoBackupFilesDir());
         var id="demo-1";
         var source=new File(c.getNoBackupFilesDir(),"fxpacks/"+id);
         assert source.mkdirs();
