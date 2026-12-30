@@ -32,6 +32,7 @@ python3 shared_lm.py shared_demo.jsonl v2.bin --eval shared_eval.jsonl --feedbac
 ## 断点与纠错微调
 
 在仓库根目录运行，环境配置见[电脑训练交接](model/TRANSFORMER_ROADMAP.md)。每次选择新输出名，目录须支持硬链接。用个人持久目录保存结果，训练前检查磁盘空间。
+导出的 FXT2 `.bin` 先写入输出目录下的临时文件，关闭后逐字节回读，通过才创建最终文件名。写入失败或同名冲突不会覆盖已有模型。断点 `.npz` 与模型分别保存，若只有断点成功，请保留它，排除存储问题后换新输出名续训。
 
 ```bash
 export OPENBLAS_NUM_THREADS=1

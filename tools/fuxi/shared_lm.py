@@ -139,8 +139,15 @@ class Model:
             data.extend(x.astype('<f4').tobytes())
         if len(data)>5_000_000:
             raise ValueError('超过伏羲 5 MB 导入上限，请降低词表上限')
-        with path.open('xb') as f:
-            f.write(data)
+        # As with checkpoints, expose the final name only for a complete file.
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            stage = Path(tmp)/'model.bin'
+            with stage.open('xb') as f:
+                if f.write(data) != len(data):
+                    raise OSError('FXT2 写入不完整')
+            if stage.read_bytes() != data:
+                raise OSError('FXT2 写后校验失败')
+            os.link(stage, path)
         print(path, len(data), hashlib.sha256(data).hexdigest())
 
 
