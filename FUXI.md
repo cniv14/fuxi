@@ -1,5 +1,7 @@
 # 伏羲输入法使用与开发说明
 
+[共享模型开发路线与训练交接](docs/model/TRANSFORMER_ROADMAP.md)
+
 ## 引擎
 
 常规模式下伏羲的内置方案位于 `app/src/main/assets/builtin`。启动时注册 `fuxi_parallel_translator`，librime 调用伏羲候选图译码器，由同一次查询产生 Rime 候选和带分段信息的整句预览。外部方案也使用这个 librime 实例，按方案切换会话。候选刷新使用输入快照和请求序号，过期请求不能覆盖当前编码。

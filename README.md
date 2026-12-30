@@ -225,3 +225,5 @@ bash tools/fuxi/prepare-rime.sh
 本版仅在安装同签名 MPKG 插件时显示相应入口。
 
 [端侧共享 Transformer 训练、偏好反馈与切分复核](docs/SHARED_LM.md)
+
+[共享模型开发路线与电脑训练交接](docs/model/TRANSFORMER_ROADMAP.md)
