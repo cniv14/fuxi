@@ -80,3 +80,7 @@ sudo systemctl is-active fuxi
 ### 方案 ZIP 回归检查
 
 在仓库根目录执行 `python3 -B tools/fuxi/check_scheme_zip.py` 检查服务端。配置 JDK 17 的 `JAVA_HOME`、Gradle 9.6.1 的 `GRADLE_HOME` 和 Mono 的 `mcs`、`mono` 后，运行 `bash tools/fuxi/check_scheme_zip.sh`。同一组样例会经过服务端校验、Android 文件输出回调和 Windows 临时文件替换，检查成功时字节一致、拒绝时旧文件不变。
+
+### 云端配置写入保护
+
+服务端在替换配置前检查 Android FUXIBK01 的分块长度、数量、结束块和文件末尾。空包、截断、超限或附加尾部数据返回 HTTP 400，原配置和版本号保持不变。更新服务端并重启服务后生效，无需迁移数据库。服务端不解密，无法识别长度不变的密文损坏，恢复时仍由客户端验证。

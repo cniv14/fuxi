@@ -17,6 +17,23 @@ LIMIT = 32 * 1024 * 1024
 NAME = re.compile(r"[a-zA-Z0-9_.-]{1,64}")
 
 
+def valid_config(data):
+    """Mirror BackupArchive.open framing. Only the client can authenticate the payload."""
+    if not data.startswith(b"FUXIBK01"):
+        return False
+    offset = 40  # magic, salt, archive id
+    for index in range(65536):  # includes the mandatory final empty block
+        if len(data) - offset < 32:
+            return False
+        size = struct.unpack_from(">I", data, offset)[0]
+        if size > 256 * 1024:
+            return False
+        offset += 32 + size  # length, IV, encrypted bytes and tag
+        if size == 0:
+            return index > 0 and offset == len(data)
+    return False
+
+
 def valid_scheme(data):
     """Check a bounded, single-volume classic ZIP before starting a write transaction."""
     end = data.rfind(b"PK\x05\x06", max(0, len(data) - 65557))
@@ -275,7 +292,7 @@ def application(env, start):
         stamp=env.get("HTTP_X_FUXI_CLIP","")
         if slot=="clip" and stamp and not re.fullmatch(r"[A-Za-z0-9+/]{1,1022}={0,2}",stamp):
             return reply(400)
-        if slot=="config" and not data.startswith(b"FUXIBK01"):
+        if slot=="config" and not valid_config(data):
             return reply(400)
         # No archive entries are written to disk or executed.
         db.execute("BEGIN IMMEDIATE")

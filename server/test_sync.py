@@ -104,8 +104,22 @@ class SyncTest(unittest.TestCase):
             call("clip",413,b"short")
             packet=bytes.fromhex("00"*12+"cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
             call("config",400,b"PK plain zip")
-            call("config",body=b"FUXIBK01opaque")
-            self.assertEqual(call("config"),b"FUXIBK01opaque")
+            # Synthetic opaque blocks with the same framing as BackupArchive.seal.
+            header = b"FUXIBK01" + bytes(32)
+            def block(size):
+                return size.to_bytes(4,"big") + bytes(28+size)
+            config_packet = header + block(262144) + block(43) + block(0)
+            call("config",body=config_packet)
+            for malformed in (header[:8], header, header+block(0), config_packet[:-32],
+                              config_packet[:-1], config_packet+b"x", header+block(262145)+block(0),
+                              header+b"\xff"*4+bytes(32), header+block(1)*65536+block(0)):
+                call("config",400,malformed)
+            self.assertEqual(call("config"),config_packet)
+            self.assertEqual(self.version,"1")
+            short = header+block(1)+block(5)+block(0)
+            call("config",body=short)
+            self.assertEqual(call("config"),short)
+            self.assertEqual(self.version,"2")
             self.assertFalse(call("config",user="bob"))
             call("clip",400,packet,stamp="bad metadata")
             call("clip",body=packet,stamp="YWJj")
