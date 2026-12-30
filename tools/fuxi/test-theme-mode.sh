@@ -6,6 +6,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp="$tmp:app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes:app/build/intermediates/javac/release/compileReleaseJavaWithJavac/classes:$JSON_JAR:$KOTLIN_STDLIB:$ANDROID_HOME/platforms/android-36/android.jar"
 # Replace only Android services used by the production preferences and selection code.
+cat >"$tmp/Color.java" <<'EOF'
+package android.graphics;
+public class Color {
+    public static int parseColor(String hex){ return 0xff000000 | Integer.parseInt(hex.substring(1),16); }
+}
+EOF
 cat >"$tmp/LruCache.java" <<'EOF'
 package android.util;
 public class LruCache<K,V>{ public LruCache(int size){} public V remove(K key){return null;} }
@@ -88,6 +94,25 @@ class Mode {
         try { packs.expose(c,other.toFile());throw new AssertionError("linked folder accepted"); }
         catch(IllegalArgumentException expected){}
         System.out.println("Reinstall, preserved drafts, resource isolation and linked folder rejection OK");
+        var day=Collections.nCopies(9,0xff123456);
+        var preset=new InterfaceTheme("我的配色",day,day);
+        var edited=new InterfaceTheme("我的配色",day,Collections.nCopies(9,0xfffedcba));
+        var doc=new org.json.JSONObject();
+        packs.applyPalette(doc,preset);
+        packs.applyPalette(doc,edited);
+        packs.applyPalette(doc,edited);
+        assert doc.getString("defaultTheme").equals("我的配色-1");
+        assert doc.getJSONArray("themes").length()==2;
+        assert doc.getJSONArray("themes").getJSONObject(1).getString("name").equals("我的配色");
+        var options=new ArrayList<>(List.of(preset));
+        packs.promotePalette(options,edited);
+        packs.promotePalette(options,edited);
+        assert options.size()==2 && options.get(1).equals(preset);
+        assert options.get(0).getName().equals("我的配色-1") && options.get(0).getNight().equals(edited.getNight());
+        while(options.size()<16)options.add(new InterfaceTheme("p"+options.size(),day,day));
+        try { packs.promotePalette(options,new InterfaceTheme("extra",day,day));throw new AssertionError(); }
+        catch(IllegalArgumentException expected){}
+        assert options.size()==16 && options.contains(preset);
         var s=InterfaceState.INSTANCE;
         var p=c.getSharedPreferences("fuxi",0);
         var a=pack("demo-1");

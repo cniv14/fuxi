@@ -114,12 +114,22 @@ internal object ResourcePacks {
     }
 
     fun applyPalette(doc:JSONObject,current:InterfaceTheme){
-        val rows=JSONArray().put(current.json())
-        doc.optJSONArray("themes")?.let { list ->
-            for(i in 0 until list.length())if(list.getJSONObject(i).getString("name")!=current.name)rows.put(list.get(i))
+        val options=palettes(doc).toMutableList()
+        promotePalette(options,current)
+        doc.put("themes",JSONArray(options.map { it.json() })).put("defaultTheme",options.first().name)
+    }
+
+    // A preset named 我的配色 can coexist with the user's own day/night colors.
+    fun promotePalette(options:MutableList<InterfaceTheme>,current:InterfaceTheme){
+        var chosen=current
+        var index=1
+        while(options.any { it.name==chosen.name && it!=chosen }){
+            val suffix="-"+index++
+            chosen=current.copy(name=current.name.take(24-suffix.length)+suffix)
         }
-        require(rows.length()<=16) { "已有 16 套配色，请先选择主题内已有的配色，避免丢失预设" }
-        doc.put("themes",rows).put("defaultTheme",current.name)
+        require(options.size<16 || chosen in options) { "已有 16 套配色，请先选择主题内已有的配色，避免丢失预设" }
+        options.remove(chosen)
+        options.add(0,chosen)
     }
 
     @Synchronized fun writeSettings(c:Context,source:File){
@@ -779,13 +789,9 @@ internal object ResourcePacks {
                 InterfaceTheme("本机配色",List(9){ prefs.tone(it,false) },List(9){ prefs.tone(it,true) })
             }
             val options=base?.themes.orEmpty().toMutableList()
-            options.removeAll { it.name==current.name }
-            options.add(0,current)
-            require(options.size<=16) { "组合超过 16 套配色，请选择原包预设" }
-            if(options.isNotEmpty()){
-                m.put("themes",JSONArray(options.map { it.json() }))
-                m.put("defaultTheme",options.first().name)
-            }
+            promotePalette(options,current)
+            m.put("themes",JSONArray(options.map { it.json() }))
+            m.put("defaultTheme",options.first().name)
             if(!portable){
                 base?.let { parse(File(it.dir,"pack.json")).optJSONObject("feedback") }?.let { m.put("feedback",it) }
                 ThemeParts.save(c,m)

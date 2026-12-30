@@ -917,7 +917,8 @@ class ControlCenter : ComponentActivity() {
             item("编辑颜色","日夜切换、调色盘、渐变"){go(22)}
         }
         fun render(options:List<InterfaceTheme>){
-            val chosen=InterfaceState.scheme(this)
+            val activePalette=InterfaceState.current(this)
+            val chosen=activePalette?.name
             val dark=if(p.flag("minimal_keyboard",false))p.minimalDark else p.night
             menu.line {
                 for(i in 0..8){
@@ -937,12 +938,12 @@ class ControlCenter : ComponentActivity() {
                 }
                 options.forEach { t ->
                     val colors=if(dark)t.night else t.day
-                    box.put(chip((if(t.name==chosen)"✓  " else "")+t.name+"    Aa"){
+                    box.put(chip((if(t==activePalette)"✓  " else "")+t.name+"    Aa"){
                         InterfaceState.palette(this@ControlCenter,t)
                         popup.dismiss()
                         show()
                     }.apply {
-                        background=tile(colors[1],12).apply { setStroke(dp(if(t.name==chosen)3 else 1),colors[4]) }
+                        background=tile(colors[1],12).apply { setStroke(dp(if(t==activePalette)3 else 1),colors[4]) }
                         setTextColor(colors[2])
                     },8)
                 }
@@ -2137,12 +2138,14 @@ class ControlCenter : ComponentActivity() {
                         put(SeekBar(this@ControlCenter).apply {
                             max=limit-min
                             progress=initial-min
-                            minimumHeight=dp(44)
+                            minimumHeight=dp(48)
+                            contentDescription=name.text
                             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
                                 override fun onStartTrackingTouch(bar:SeekBar) {}
                                 override fun onStopTrackingTouch(bar:SeekBar) {}
                                 override fun onProgressChanged(bar:SeekBar,n:Int,fromUser:Boolean) {
                                     display(n+min)
+                                    bar.contentDescription=name.text
                                     if(fromUser) edits[i]=if(n+min==initial) -1 else n+min
                                 }
                             })

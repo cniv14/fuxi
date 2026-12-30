@@ -61,6 +61,8 @@ python3 -B tools/fuxi/pack.py validate my-theme.zip
 
 ## 键盘与配色
 
+从 0.2.0beta0 开始，写入主题配置、建立工作室副本和导出组合时，若当前配色与原预设同名但日间或夜间颜色不同，会保留原预设并给当前配色追加 -1、-2 等编号。相同配色再次保存会复用已有编号。达到 16 套时，请先选用已有预设或精简配色。
+
 必填 api、id、version。id 以小写字母开始，最长 40 个小写字母、数字、下划线或短横线。version 为 1–999999999，按 id 和版本并存，不覆盖。至少提供一个有效组件。API 1 支持 layout、keys、background。API 2 接受旧 layout 作为 full，禁止同时写 pages.full。仅有 controls 或 media 时请加一套 themes。按用途选择以下组件，不必全部出现。
 
 - pages 每页选 preset 或 rows。full 支持 qwerty/nine，minimal26、minimal9、numbers 预设分别为 qwerty、nine、numbers。每页 1–7 行，每行 1–14 键。行高权重 weight 默认 1，左右 inset 默认 0。键宽 width 默认 1，前距 before 默认 0。字符串键等价于 tap 对象。up、down、hold 默认无动作，wheel 为 2–16 个原生动作。极简模式遵循自身手势设置。
