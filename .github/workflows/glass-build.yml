@@ -30,6 +30,8 @@ jobs:
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep "^package: name='cn.fuxi'" "$RUNNER_TEMP/badging.txt"
           grep "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging.txt"
+          unzip -p "$apk" META-INF/version-control-info.textproto | grep -F "revision: \"$GITHUB_SHA\""
+          stat -c '%s bytes' "$apk"
           sha256sum "$apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

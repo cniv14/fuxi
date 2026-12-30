@@ -414,6 +414,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         applyPackPages(prefs.flag("minimal_nine",false))
         painter=KeyPainter(ime,simple,selected("键帽")?.caps,selected("图案")?.pattern,
             if(privateField || prefs.flag("private",false))null else selected("H5键面")?.keyHtml)
+        keyMotion=KeyMotion.create(ime,prefs,simple,painter.skin.dark)
         packWall=if(privateField) null else selected("背景")?.wall
         canAnimate=!simple && supports(info)&&!prefs.flag("private",false)
         typing=if(direct) TypingMode() else prefs.typingMode
@@ -541,6 +542,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         super.onDetachedFromWindow()
     }
 
+    var keyMotion:KeyMotion?=null
+        private set
     var painter=KeyPainter(ime)
         private set
     var simple=false

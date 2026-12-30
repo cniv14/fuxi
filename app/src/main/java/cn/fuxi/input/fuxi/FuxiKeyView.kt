@@ -111,7 +111,13 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         info.contentDescription=spokenLabel()
     }
 
+    private var pulseStart=0L
     override fun onDraw(canvas:Canvas) {
+        val fx=board.keyMotion
+        if(fx==null || pulseStart==0L)drawFace(canvas)
+        else fx.draw(this,canvas,pulseStart){ drawFace(canvas) }
+    }
+    private fun drawFace(canvas:Canvas) {
         val title=directSwipe.ifEmpty { if(key.main==" " && key.caption=="空格" && board.label(" ")=="EN") "EN" else key.caption.ifEmpty { board.label(key.main) } }
         val moving=punctuation && board.movingWords
         val down=if(!shortcut) board.hint(key.lowerAction) else if(key.main=="。") "." else "中英"
@@ -209,6 +215,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 event.actionMasked==MotionEvent.ACTION_UP) &&
             (event.x < -touchSlop || event.x >= width+touchSlop ||
              event.y < -touchSlop || event.y >= height+touchSlop)) {
+            pulseStart=0L
             flashUntil=0
             cancel()
             return true
@@ -216,6 +223,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 matrix?.close();matrix=null
+                pulseStart=board.keyMotion?.begin(this) ?: 0L
                 board.keyDown(usage)
                 board.effect(this,false)
                 startX = event.x
@@ -277,6 +285,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
+                pulseStart=0L
                 flashUntil=0
                 cancel()
                 board.dismissGroup()
@@ -306,6 +315,7 @@ internal class FuxiKeyView(private val board: FuxiKeyboard, private val key: Key
     }
 
     override fun onDetachedFromWindow() {
+        pulseStart=0L
         cancel()
         super.onDetachedFromWindow()
     }
@@ -355,7 +365,8 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
     private val inverse=prefs.flag("inverse_keys",false)
     private val imageRoot=java.io.File(context.filesDir,"key_icons")
     private val assets=android.util.LruCache<String,Bitmap>(64)
-    private val gradients=mutableMapOf<Pair<Int,Int>,LinearGradient>()
+    private data class Fill(val top:Int,val middle:Int,val bottom:Int,val height:Int,val gap:Float)
+    private val gradients=android.util.LruCache<Fill,LinearGradient>(96)
     private val icons=mapOf("⌫" to R.drawable.ic_baseline_backspace_24,"↵" to R.drawable.ic_baseline_keyboard_return_24,
         "锁定" to R.drawable.ic_fx_lock,"Edit" to R.drawable.ic_clip_edit,"Home" to R.drawable.ic_fx_home,
         "Cut" to R.drawable.ic_fx_cut,"Copy" to R.drawable.ic_fx_squares,"Paste" to R.drawable.ic_fx_paste,
@@ -471,7 +482,10 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
             paint.color=if(liquid)0x16000000 else skin.alpha(if(skin.dark) Color.BLACK else 0xff1f3851.toInt(),minOf(alpha/2,if(skin.dark) 80 else 37))
             if(border && !bare) canvas.drawRoundRect(gap,gap+1.25f*d,w-gap,h-gap+1.25f*d,radius,radius,paint)
             paint.color=Color.WHITE
-            paint.shader=gradients.getOrPut(top to height) { LinearGradient(0f,gap,0f,h-gap,intArrayOf(top,skin.alpha(face,alpha),bottom),floatArrayOf(0f,.65f,1f),Shader.TileMode.CLAMP) }
+            val fill=Fill(top,skin.alpha(face,alpha),bottom,height,gap)
+            paint.shader=gradients.get(fill) ?: LinearGradient(0f,gap,0f,h-gap,
+                intArrayOf(top,fill.middle,bottom),floatArrayOf(0f,.65f,1f),Shader.TileMode.CLAMP)
+                .also { gradients.put(fill,it) }
             canvas.drawRoundRect(gap,gap,w-gap,h-gap,radius,radius,paint)
             paint.shader=null
             paint.style=Paint.Style.STROKE
@@ -534,7 +548,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
                 polar || atlas!=null -> htmlInk(pushed) ?: skin.ink
                 caps!=null -> if(pushed)caps.pressedInk else caps.ink
                 bright || (colored && (!bare || pushed)) -> skin.onPrimary
-                y==cy || key.main in listOf("分词","锁定") -> fg
+                y==cy || (key.main=="分词" || key.main=="锁定") -> fg
                 else -> skin.muted
             }
             paint.typeface=if(y==cy && special) Typeface.create("sans-serif-medium",Typeface.NORMAL) else Typeface.DEFAULT
@@ -548,7 +562,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
         val hint=minOf(10f*d,h*.148f)
         val main=if(special && mainText.length>1) minOf(17f*d,h*.34f) else minOf(24f*d,h*.405f)
         val bitmap=picture(key.image)
-        val arrow=mainText in listOf("←","→") && key.main in listOf("，","。")
+        val arrow=(mainText=="←" || mainText=="→") && (key.main=="，" || key.main=="。")
         val icon=when {
             arrow -> icons[mainText]
             key.caption.isEmpty() || key.caption==Bindings.names[key.main] || key.caption=="向后删" -> icons[key.main]
@@ -586,7 +600,7 @@ internal class KeyPainter(context:android.content.Context,private val simple:Boo
                 icon.setBounds((cx-r).toInt(),(cy-r).toInt(),(cx+r).toInt(),(cy+r).toInt())
                 icon.draw(canvas)
             }
-            key.main in listOf("分词","锁定") && mainText.length==2 && w<32*d -> {
+            (key.main=="分词" || key.main=="锁定") && mainText.length==2 && w<32*d -> {
                 draw(mainText.take(1),cx,h*.36f,main*.63f)
                 draw(mainText.takeLast(1),cx,h*.64f,main*.63f)
             }

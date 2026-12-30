@@ -43,6 +43,12 @@ private fun deferredKeys(){
 }
 
 private fun backgrounds() {
+    for(mode in 0..3){
+        val frames=(0..360).map { keyPulse(mode,it/360f) }
+        check(frames.first()==0f && frames.last()==0f && frames.all { abs(it)<=1.2f })
+        if(mode<=1)check(frames.all { it==0f })
+        else check(frames.max()>0.4f && frames.min()<0f)
+    }
     val feedback=VisualPress()
     check(!feedback.accept(false,0))
     check(feedback.accept(true,0) && feedback.accept(false,1))

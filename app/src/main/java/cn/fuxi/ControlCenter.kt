@@ -747,8 +747,14 @@ class ControlCenter : ComponentActivity() {
             put(label("主题库",18,ink,true),0,1f)
             tool(R.drawable.ic_clip_add,"导入主题"){ pick("pack_in") }
         }
+        val custom=owner==null && InterfaceState.mixed(this)
+        if(custom)body.line {
+            put(label("✓  自定义组合",16,ink,true),0,1f)
+            tool(R.drawable.ic_clip_edit,"编辑当前组合"){go(1)}
+            tool(R.drawable.ic_baseline_settings_24,"配置当前组合"){go(25)}
+        }
         fun row(title:String,dir:File?,minimal:Boolean){
-            val selected=dir?.name==owner && simple==minimal
+            val selected=!custom && dir?.name==owner && simple==minimal
             var colors=InterfaceState.builtins[if(minimal)1 else 0].day
             var keys=listOf(10,9,9,5)
             val thumb=object:View(ctx){
@@ -812,6 +818,39 @@ class ControlCenter : ComponentActivity() {
         val owner=InterfaceState.owner(this)
         val installed=ResourcePacks.installed(this)
         val menu=column()
+        if(owner==null && !InterfaceState.mixed(this))card("键帽动效"){
+            val ctx=this@ControlCenter
+            val simple=p.flag("minimal_keyboard",false)
+            val painter=KeyPainter(ctx,simple)
+            val selected=p.number(KeyMotion.PREF,0)
+            val fx=KeyMotion.create(ctx,p,simple,painter.skin.dark)
+            line {
+                KeyMotion.titles.forEachIndexed { i,title ->
+                    button(title,i==selected){ p.set(KeyMotion.PREF,i);show() }
+                }
+            }
+            val samples=LinearLayout(ctx).apply {
+                setBackgroundColor(painter.skin.base)
+                setPadding(dp(5),dp(5),dp(5),dp(5))
+            }
+            for(text in listOf("A","S","D","F","G")){
+                samples.addView(object:View(ctx){
+                    private val key=Key(text.lowercase())
+                    private var start=0L
+                    init {
+                        contentDescription="试按 "+text
+                        setOnClickListener { start=fx?.begin(this) ?: 0L }
+                    }
+                    private fun face(c:Canvas)=painter.drawKey(c,key,text,"","",width,height,isPressed)
+                    override fun onDraw(canvas:Canvas){
+                        if(fx==null)face(canvas) else fx.draw(this,canvas,start){face(canvas)}
+                    }
+                },LinearLayout.LayoutParams(0,dp(56),1f))
+            }
+            put(samples,8)
+            note(if(selected!=0 && fx==null)"系统已关闭动画或设备内存较低，保留静态键帽。"
+                else "点击上方按键试用。经典与极简共用，下次唤起键盘生效。")
+        }
         card("主题配色"){
             put(menu)
             item("编辑颜色","日夜切换、调色盘、渐变"){go(22)}
