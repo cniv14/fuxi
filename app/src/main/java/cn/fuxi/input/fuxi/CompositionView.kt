@@ -63,13 +63,16 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
             it.text=text
         }
     }
+    private var lastResult:Choices?=null
     private var lastSelected=-1
     private var lastLabels=emptyList<String>()
     var touching=false
         private set
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
         touching=event.actionMasked!=MotionEvent.ACTION_UP && event.actionMasked!=MotionEvent.ACTION_CANCEL
-        return super.dispatchTouchEvent(event)
+        val handled=super.dispatchTouchEvent(event)
+        if(!handled && event.actionMasked==MotionEvent.ACTION_DOWN)touching=false
+        return handled
     }
     private val codeSize=p.number("code_size",11)
     private val textSize=p.number("text_size",18)
@@ -390,6 +393,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         previousCuts=emptySet()
         previousParts=emptyList()
         previousFocus=-1
+        lastResult=null
         lastSelected=-1
         previousPage=-1
         previousTail=""
@@ -467,8 +471,15 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         val selected=rolling.takeIf { it in words.indices } ?: frame?.selected ?: 0
         val labels=frame?.labels.orEmpty()
         val resetMenu=at!=previousFocus || target!=previousTarget || pending!=previousPending
-        if(resetMenu || visible!=previousWords || tip!=previousTip || selected!=lastSelected ||
-            labels!=lastLabels || page!=previousPage) {
+        val menuChanged=resetMenu || visible!=previousWords || tip!=previousTip ||
+            labels!=lastLabels || page!=previousPage
+        if(!menuChanged && result===lastResult && !prediction && wheel==null &&
+            canMoveHighlight(lastSelected,selected,visible.size,reverseEnabled)){
+            // Keep text, listeners and scroll position when only the highlight moved.
+            val cells=lower.line
+            cells.getChildAt(lastSelected)?.background=null
+            cells.getChildAt(selected)?.background=pane("glass_menu",3,p.number("radius",9))
+        } else if(menuChanged || selected!=lastSelected) {
             val cells=lower.line
             wheel?.close()
             wheel=null
@@ -509,6 +520,7 @@ internal class CompositionView(context:Context, private val p:FuxiPrefs,
         else if(frame!=null && (resetMenu || page!=previousPage || selected!=lastSelected))
             lower.reveal(selected,false,selected==0)
         else if(resetMenu || page!=previousPage) lower.reveal(page*max,false,true)
+        lastResult=result
         lastSelected=selected
         lastLabels=labels
         previousPending=pending

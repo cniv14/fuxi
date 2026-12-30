@@ -87,6 +87,12 @@ private fun backgrounds() {
 
 fun main(args: Array<String>) = runBlocking {
     backgrounds()
+    check(cloudMenuAvailable(0,-1,false))
+    check(!cloudMenuAvailable(0,0,false) && !cloudMenuAvailable(0,2,false))
+    check(!cloudMenuAvailable(1,-1,false) && !cloudMenuAvailable(0,-1,true))
+    check(canMoveHighlight(0,2,3,false) && canMoveHighlight(2,0,3,false))
+    check(!canMoveHighlight(0,2,3,true) && !canMoveHighlight(-1,0,3,false))
+    check(!canMoveHighlight(2,3,3,false) && !canMoveHighlight(0,0,3,false))
     check(runCatching { SchemeZip.validate(byteArrayOf(80,75,3,4)) }.isFailure)
     check(CloudProtocol.syncUser(" ｕｓｅｒ\u200b ")=="user")
     check(CloudProtocol.syncRoot("１９２。０。２。４１：８７８８/v1/account/")=="https://192.0.2.41:8788")

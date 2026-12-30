@@ -26,3 +26,10 @@ internal fun candidateWords(single:Boolean,fixed:List<Segment>,result:Choices?):
         words.filterTo(this) { it.scheme!="raw" && (it.text!=sentence.text || it.code!=sentence.code) }
     }
 }
+
+// A roll selects by position. Never insert suggestions under a moving selection.
+internal fun cloudMenuAvailable(page:Int,rolling:Int,browsing:Boolean)=
+    page==0 && rolling<0 && !browsing
+
+internal fun canMoveHighlight(previous:Int,selected:Int,count:Int,reverse:Boolean)=
+    !reverse && previous!=selected && previous in 0 until count && selected in 0 until count

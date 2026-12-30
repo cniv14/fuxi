@@ -169,6 +169,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             deferredInput.add { nativeSend(command,mask,unhandled) }
             return
         }
+        if(::preview.isInitialized)preview.rolling=-1
         val ticket=++serial
         val incognito=!personal
         waiting=true
@@ -590,6 +591,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             upperQuery -> selection.filterNot { it.scheme==Scheme.English }.sumOf { it.scheme?.bit ?: 0 }
             else -> selection.sumOf { it.scheme?.bit ?: 0 }
         }
+        if(::preview.isInitialized)preview.rolling=-1
         val ticket=++serial
         waiting=true
         resolvingGlide=true
@@ -835,6 +837,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun lookup(index:Int?) {
+        if(::preview.isInitialized)preview.rolling=-1
         serial++
         resolvingGlide=false
         lookupJob?.cancel()
@@ -967,22 +970,25 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val code=pending
         if(prefs.pure || !CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)) return
         // Scheme aliases, learned words, editor contents and the fixed prefix stay local.
+        val base=choices ?: return
+        fun current()=ticket==serial && choices===base && pending==code &&
+            cloudMenuAvailable(page,preview.rolling,preview.browsing) && !prefs.pure &&
+            CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin)
         val types=selected.map { it.scheme?.label ?: "Rime" }.distinct()
         cloudJob=ime.serviceScope.launch {
             kotlinx.coroutines.delay(600)
-            if(prefs.pure || ticket!=serial || !personal || !prefs.flag("cloud_on",false)) return@launch
+            if(!current()) return@launch
             val extra=try {
                 CloudService.suggest(prefs,code,types)
             } catch(e:CancellationException) { throw e } catch(_:Exception) { return@launch }
             if(extra.isEmpty()) return@launch
             while(preview.touching && ticket==serial) kotlinx.coroutines.delay(60)
-            if(ticket!=serial || !personal || pending!=code || !prefs.flag("cloud_on",false) || page!=0) return@launch
-            val base=choices ?: return@launch
+            if(!current()) return@launch
             val local=base.words.filterNot { it in base.alternatives }
             val unique=extra.filter { item -> item.text!=base.text && base.words.none { it.text==item.text } }
             if(unique.isEmpty()) return@launch
             val order=withContext(profile.io) { profile.priorities() }
-            if(ticket!=serial || preview.touching || preview.browsing || page!=0 || !personal || !prefs.flag("cloud_on",false)) return@launch
+            if(preview.touching || !current()) return@launch
             choices=base.withSuggestions(order.order(local.take(2)+unique.take(1)+local.drop(2)+unique.drop(1)),base.alternatives.toList())
             render()
         }
@@ -2301,6 +2307,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             return
         }
         if(waiting || words.isEmpty()) return
+        cloudJob?.cancel()
         val start=preview.nativeFrame?.selected ?: 0
         preview.rolling=((start+steps)%words.size+words.size)%words.size
         render()
