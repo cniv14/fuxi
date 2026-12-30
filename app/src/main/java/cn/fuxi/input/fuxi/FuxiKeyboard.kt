@@ -367,6 +367,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
     private var page=0
     private var serial=0L
+    private data class Review(val ticket:Long,val schemes:List<Mode>,val fixed:List<Segment>,
+                              val frame:NextTransformer.Frame)
+    private var review:Review?=null
     private var elapsed=0L
     private var prior=emptyList<Segment>()
     private var previous=0L
@@ -386,6 +389,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun start(info:EditorInfo) {
+        review=null
         finish()
         setPadding(dp(4),dp(prefs.number("keyboard_top",2)),dp(4),dp(prefs.number("keyboard_bottom",3)))
         pure=prefs.pure
@@ -470,6 +474,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun finish() {
+        review=null
         offlinePanel=null;beatGrant=null;portableTap.close();media=null;mediaMask=0
         forgetNext()
         scene.end()
@@ -546,6 +551,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     override fun onDetachedFromWindow() {
+        review=null
         finish()
         super.onDetachedFromWindow()
     }
@@ -798,6 +804,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun switchMode(id:String) {
+        review=null
         val mode=files.modes().firstOrNull { it.key==id }
         if(mode==null) {
             Toast.makeText(ime,"未找到方案，请在主题 → 编辑 → 本机布局编辑器中重新绑定",Toast.LENGTH_SHORT).show()
@@ -845,6 +852,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun lookup(index:Int?) {
+        val priorReview=review
+        review=null
         if(composing)predictionEpoch++
         if(::preview.isInitialized)preview.rolling=-1
         serial++
@@ -885,7 +894,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val english=englishRun
         val refine=personal && prefs.student && prefs.string("rank_mode")=="shared" &&
             prefs.flag("shared_paths",false) && !upperQuery && !english && index==null &&
-            boundaries.isEmpty() && activeJoins.isEmpty() && glided.isEmpty()
+            boundaries.isEmpty() && activeJoins.isEmpty() && glided.isEmpty() &&
+            options.all { it.length==1 }
+        var completed:Review?=null
         val customRanking=personal
         val learn=personal && prefs.flag("learn")
         lookupJob=ime.serviceScope.launch {
@@ -923,14 +934,23 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                             Choices(earlier+blocks.last().sentence,blocks.first().words,blocks.last().paths.map { earlier+it })
                         }
                     }
-                    val base=if(refine && baseline.paths.isNotEmpty()){
+                    val base=if(refine && code.length<=64){
                         val id=prefs.string("next_model","large")
                         val better=try {
                             kotlinx.coroutines.withTimeoutOrNull(45){
                                 val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
-                                predictor(id).refine(baseline,code,prefix.joinToString(""){it.text}){job.isActive}
+                                val model=predictor(id)
+                                val left=prefix.joinToString(""){it.text}.takeLast(10)
+                                val previous=priorReview?.takeIf { it.ticket+1==ticket &&
+                                    it.schemes==selected && it.fixed==prefix }?.frame
+                                val frame=NextTransformer.Frame(code,left,model)
+                                model.refine(baseline,code,left,previous,frame){job.isActive}.also {
+                                    if(job.isActive && frame.branches.isNotEmpty())
+                                        completed=Review(ticket,selected.toList(),prefix,frame)
+                                }
                             }
                         } catch(e:CancellationException){throw e} catch(_:Exception){null}
+                        if(better==null)completed=null
                         if(better==null || better===baseline)baseline else priorities.apply(better)
                     }else baseline
                     val parts=prefix+base.sentence
@@ -971,6 +991,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 old ?: Choices(listOf(Segment(code,code,"raw")),emptyList())
             }
             if(ticket!=serial) return@launch
+            if(refine && personal && pending==code && blockedRank!=ticket)review=completed
             lastDecodeMs=SystemClock.elapsedRealtime()-started
             cancelFallback()
             waiting=false
@@ -1145,6 +1166,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun menuWords()=candidateWords(prefs.flag("candidate_single",false),fixed,choices)
 
     private fun pick(word:Segment) {
+        review=null
         if(waiting) return
         val index=menuWords().indexOf(word)
         if(index<0) return
@@ -1260,6 +1282,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun lock(part:Segment,finish:Boolean) {
+        review=null
         if(part.code.isEmpty() || !pending.startsWith(part.code)) return
         fixed.add(part)
         pending=pending.drop(part.code.length)
@@ -1268,6 +1291,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     fun cursor(direction: Direction) {
+        review=null
         forgetNext()
         if(searchPanel!=null) return
         if(draft!=null) { draftKey(direction.name); return }

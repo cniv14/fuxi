@@ -24,6 +24,31 @@ fun main(args:Array<String>){
     check(revised.sentence==split && base.sentence in revised.paths)
     check(locked.text=="天气" && base.sentence==listOf(before.first()))
     check(model.refine(revised,"xy",locked.text){true}===revised)
+    // Replay x -> xy. The first frame may have no alternative. Only reuse when the
+    // current graph independently supplies the exact previous edge (including scheme).
+    val first=Choices(split.take(1),split.take(1))
+    val history=NextTransformer.Frame("x",left,model)
+    check(model.refine(first,"x",left,output=history){true}===first)
+    fun replay(input:Choices,keys:String,context:String,previous:NextTransformer.Frame,hits:Int):NextTransformer.Frame {
+        val frame=NextTransformer.Frame(keys,context,model)
+        val incremental=model.refine(input,keys,context,previous,frame){true}
+        val cold=NextTransformer.Frame(keys,context,model)
+        check(incremental==model.refine(input,keys,context,output=cold){true})
+        check(frame.branches==cold.branches && frame.reused==hits)
+        return frame
+    }
+    val full=replay(pending.copy(tailScores=mapOf(split to 3.5)),"xy",left,history,1)
+    check(full.branches.single { it.parts==split }.nativeScore==3.5)
+    replay(first,"x",left,full,0) // delete
+    replay(pending,"xy","早餐吃",history,0)
+    replay(pending.copy(paths=listOf(split.map { it.copy(scheme="other") })),"xy",left,history,0)
+    replay(base,"xy",left,history,0) // graph dropped the old branch
+    replay(pending,"xy",left,NextTransformer.Frame("x",left,NextTransformer(File(args.single()).readBytes())).also {
+        it.branches.addAll(history.branches)
+    },0)
+    val sameText=base.copy(paths=listOf(listOf(Segment("苹","x","test"),Segment("果","y","test"))))
+    check(model.refine(sameText,"xy",left){true}===sameText)
+    println("Frame replay: exact reuse 1, cold equivalence 6/6, same-text boundary stable")
     val samples=LongArray(30){
         val start=System.nanoTime()
         model.semantic(left,before){true}

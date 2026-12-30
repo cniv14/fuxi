@@ -17,7 +17,9 @@ internal val defaultMask=Scheme.Pinyin.bit or Scheme.English.bit
 internal data class Segment(val text: String, val code: String, val scheme: String)
 
 internal data class Choices(val sentence:List<Segment>,val words:List<Segment>,
-    val paths:List<List<Segment>> = emptyList(),val alternatives:Set<Segment> = emptySet()) {
+    val paths:List<List<Segment>> = emptyList(),val alternatives:Set<Segment> = emptySet(),
+    // Native scores are relative to the current graph only. Never compare across schemes.
+    val tailScores:Map<List<Segment>,Double> = emptyMap()) {
     val text = sentence.joinToString("") { it.text }
 }
 
@@ -175,7 +177,10 @@ internal object FuxiEngine {
         }
         val tails=json.optJSONArray("tails")
         val varied=if(tails==null) emptyList() else List(tails.length()) { parts(tails.getJSONObject(it)) }
-        return Choices(sentence,(ranked.map { it.first() } + words).distinctBy { it.text to it.code },varied)
+        return Choices(sentence,(ranked.map { it.first() } + words).distinctBy { it.text to it.code },varied,
+            tailScores=varied.indices.mapNotNull { i ->
+                tails!!.getJSONObject(i).optDouble("score").takeIf { it.isFinite() }?.let { varied[i] to it }
+            }.toMap())
     }
 }
 
@@ -191,7 +196,8 @@ internal fun mergeChoices(code:String,groups:List<Choices>):Choices {
         for(i in 0 until ordered.maxOf { it.words.size })
             for(group in ordered) group.words.getOrNull(i)?.let { add(it) }
     }
-    return ordered.first().copy(words=interleaved.distinctBy { it.text to it.code },paths=groups.flatMap { it.paths })
+    return ordered.first().copy(words=interleaved.distinctBy { it.text to it.code },paths=groups.flatMap { it.paths },
+        tailScores=ordered.asReversed().flatMap { it.tailScores.toList() }.toMap())
 }
 
 /** A full replacement keeps the following words. A shorter match re-decodes the remaining code. */

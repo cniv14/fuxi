@@ -147,26 +147,44 @@ internal class NextTransformer(bytes:ByteArray){
     // and leave unsupported words exactly where the original decoder put them.
     // Re-evaluate only decoder-supplied alternatives on the next lookup.
     // The baseline is the incumbent; no editor writes or synthetic splits.
-    fun refine(base:Choices,code:String,left:String,active:()->Boolean):Choices {
+    // One frame is consumed by at most one append. Carry likelihood only, never carry a
+    // candidate or its graph prior into a new query without current decoder evidence.
+    class Frame(val code:String,val left:String,val model:NextTransformer){
+        data class Branch(val parts:List<Segment>,val likelihood:Double,val nativeScore:Double?)
+        val branches=mutableListOf<Branch>()
+        var reused=0
+    }
+
+    fun refine(base:Choices,code:String,left:String,previous:Frame?=null,
+               output:Frame?=null,active:()->Boolean):Choices {
         fun legal(path:List<Segment>)=path.isNotEmpty() && path.joinToString(""){it.code}==code &&
             path.all { it.code.isNotEmpty() && it.scheme !in listOf("raw","english","cloud","path") &&
                 it.text.isNotEmpty() && it.text.all { c -> c in '一'..'鿿' && ids[c.code]!=0 } }
-        if(base.paths.isEmpty() || base.text.length !in 1..8 || !legal(base.sentence))return base
+        if((base.paths.isEmpty() && output==null) || base.text.length !in 1..8 || !legal(base.sentence))return base
         val beam=(listOf(base.sentence)+base.paths.filter { legal(it) && it.sumOf { s->s.text.length }<=8 })
             .distinctBy { it.joinToString("") { s->s.text } }.take(4)
-        if(beam.size<2)return base
+        if(beam.size<2 && output==null)return base
+        val prior=previous?.takeIf { it.model===this && left==it.left &&
+            code.length==it.code.length+1 && code.startsWith(it.code) }
         val cache=mutableMapOf<String,FloatArray>()
         val scores=beam.mapIndexed { rank,path ->
             val text=path.joinToString("") { it.text }
-            var prefix=left.takeLast(10)
-            var sum=0.0
-            for(c in text){
+            val match=prior?.branches?.firstOrNull { old ->
+                path.size>old.parts.size && path.take(old.parts.size)==old.parts
+            }
+            val skip=match?.parts?.sumOf { it.text.length } ?: 0
+            if(match!=null && output!=null)output.reused++
+            var prefix=(left+text.take(skip)).takeLast(10)
+            var sum=match?.likelihood ?: 0.0
+            for(c in text.drop(skip)){
                 if(!active())return base
                 sum+=cache.getOrPut(prefix){distribution(prefix)}[ids[c.code]]
                 prefix=(prefix+c).takeLast(10)
             }
+            output?.branches?.add(Frame.Branch(path.toList(),sum,base.tailScores[path]))
             sum/text.length-0.35*rank
         }
+        if(beam.size<2)return base
         val order=scores.indices.sortedByDescending { scores[it] }
         val best=order.first()
         if(best==0 || scores[best]-scores[order[1]]<0.75 || !active())return base
