@@ -904,6 +904,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             options.all { it.length==1 }
         var completed:Review?=null
         val customRanking=personal
+        var menuPriorities:Priorities?=null
         val learn=personal && prefs.flag("learn")
         lookupJob=ime.serviceScope.launch {
             reloadJob?.join()
@@ -912,6 +913,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val result=try {
                 withContext(Dispatchers.IO) {
                     val priorities=if(customRanking) profile.priorities() else Priorities(emptyMap())
+                    menuPriorities=priorities
                     if(english) {
                         val learned=if(learn) profile.rows("SELECT word FROM words WHERE scheme='english' AND custom!=2 "+
                             "AND word LIKE ? AND length(word)>?+0 GROUP BY word ORDER BY sum(n) DESC LIMIT 24",
@@ -1009,7 +1011,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             focus=index ?: (prefix.size+result.sentence.size-1)
             original=result.words
             render()
-            if(!english && index==null && boundaries.isEmpty() && activeJoins.isEmpty()) scheduleCloud(ticket,selected)
+            if(!english && index==null && boundaries.isEmpty() && activeJoins.isEmpty()) scheduleCloud(ticket,selected,menuPriorities)
             val queued=deferredInput.takeBatch()
             queued.forEach { it() }
         }
@@ -1074,14 +1076,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
     }
 
-    private fun scheduleCloud(ticket:Long,selected:List<Mode>) {
+    private fun scheduleCloud(ticket:Long,selected:List<Mode>,priorities:Priorities?) {
         val code=pending
         fun fieldAllowed()=ime.currentInputEditorInfo?.let {
             permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
         }==true
         val cloud=CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin) && !prefs.pure && fieldAllowed()
         if(!cloud && prefs.string("rank_mode","local")=="local")return
-        val menu=RankedMenu(choices ?: return)
+        val menu=RankedMenu(choices ?: return,priorities)
         scheduleRank(ticket,menu)
         if(!cloud)return
         val grant=CloudService.ticket(prefs) ?: return

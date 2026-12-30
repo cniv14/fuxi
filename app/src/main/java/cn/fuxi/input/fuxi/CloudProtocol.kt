@@ -208,14 +208,16 @@ internal object NextWordLlm {
 
 /** Two independent jobs may finish in either order. Only permute surviving
  * original segments; leave cloud insertions and unrelated slots untouched. */
-internal class RankedMenu(val base:Choices){
+internal class RankedMenu(val base:Choices,priorities:Priorities?=null){
     // Mirror focusWords: never move across a decoder boundary. Keep the
     // original scheme, correction slots and the decoded sentence intact.
     val eligible:List<Segment> by lazy {
         val target=base.sentence.lastOrNull()
-        if(target==null || target.code.isEmpty())emptyList() else {
+        // Short Wubi codes share slots with completions. Keep native shortcut order.
+        if(target==null || target.code.isEmpty() ||
+            (target.scheme=="wubi86" && target.code.length<4))emptyList() else {
             val exact=base.words.filter { it.code==target.code && it.scheme==target.scheme && it !in base.alternatives }
-            CandidateRank.slots(exact).map { exact[it] }
+            CandidateRank.slots(exact).map { exact[it] }.filterNot { priorities?.explicit(it)==true }
         }
     }
     private var augmented=base

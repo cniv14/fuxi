@@ -37,6 +37,20 @@ private fun syntheticCoverage(model:NextTransformer){
         Outcome(true,false,true,true),Outcome(false,true,false,false)))
     report("synthetic",cases)
 
+    fun menu(code:String,scheme:String="wubi86"):Choices {
+        val words=listOf("苹果","晴朗","天气","早餐").map { Segment(it,code,scheme) }
+        return Choices(words.take(1),words)
+    }
+    for(code in listOf("a","bc","def"))check(RankedMenu(menu(code)).eligible.isEmpty())
+    for(graph in listOf(menu("abcd"),menu("ni","pinyin"))){
+        val w=graph.words
+        check(RankedMenu(graph).eligible==w)
+        val pinned=RankedMenu(graph,Priorities(mapOf(w.first() to 1,w.last() to -1)))
+        check(pinned.eligible==w.slice(1..2))
+        val moved=pinned.rank(pinned.eligible.reversed())
+        check(moved.words==listOf(w[0],w[2],w[1],w[3]) && moved.sentence===graph.sentence)
+    }
+
 }
 
 private fun coverage(label:String,model:NextTransformer){
@@ -48,12 +62,39 @@ private fun coverage(label:String,model:NextTransformer){
         Triple(Scheme.Wubi,"wq","你"),Triple(Scheme.Wubi,"wqvb","你好"),
         Triple(Scheme.Mixed,"n","你"),Triple(Scheme.Mixed,"zhongguo","中国"),
         Triple(Scheme.Mixed,"wqvbshurufa","你好输入法"))
-    val results=queries.map { (scheme,code,gold) ->
+    val extra=listOf("g" to "一","f" to "地","w" to "人","wqi" to "你",
+        "vbg" to "好","wqiy" to "你","wq" to "你").flatMap { (code,gold) ->
+        listOf(Scheme.Wubi,Scheme.Mixed).map { Triple(it,code,gold) }
+    }.filterNot { it in queries }
+    val previous=mutableListOf<Outcome>()
+    val results=(queries+extra).map { (scheme,code,gold) ->
         val graph=FuxiEngine.lookup(code,scheme,true,lattice=true)
         val left=when(code){"tianqi"->"今天";"qinglang"->"天气";"pingguo"->"早餐吃";else->""}
         val length=when(code.length){in 1..2->"1-2";in 3..5->"3-5";else->"6+"}
-        "$scheme/$length" to compareMenu(model,graph,left,gold)
+        val result=compareMenu(model,graph,left,gold)
+        val target=graph.sentence.lastOrNull()
+        // Reconstruct pre-guard eligibility only in the replay, on the same native list.
+        previous+=if(target?.scheme=="wubi86" && target.code.length<4){
+            if(graph.sentence.size==1){
+                val focused=FuxiEngine.focusWords(graph.sentence,0,graph.words,true,false)
+                val display=graph.copy(words=graph.menuWithPaths(focused))
+                val protected=RankedMenu(display)
+                check(protected.eligible.isEmpty() && protected.shown===display)
+            }
+            val exact=graph.words.filter { it.code==target.code && it.scheme==target.scheme && it !in graph.alternatives }
+            val slots=CandidateRank.slots(exact).map { exact[it] }
+            val first=graph.words.firstOrNull()
+            val positions=model.semanticPositions(slots)
+            val scored=positions.size>=2 && positions.any { slots[it]===first }
+            val old=if(scored)model.semantic(left,slots){true}.first() else first
+            check(!result.scoreable && result.baseline==result.shared)
+            if(old!==first)println("Shortcut $label $scheme $code: $first -> $old before guard")
+            result.copy(scoreable=scored,shared=old?.text==gold)
+        } else result
+        "$scheme/$length" to result
     }
+    report("$label/original-13",results.take(queries.size).map { it.second })
+    report("$label/unguarded",previous)
     report(label,results.map { it.second })
     results.groupBy({it.first},{it.second}).forEach { (group,rows)->report("$label/$group",rows) }
 }
