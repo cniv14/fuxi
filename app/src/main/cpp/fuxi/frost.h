@@ -62,21 +62,27 @@ public:
     template <typename Add>
     void match(std::string_view raw, size_t begin, size_t &inspected, Add add) const {
         std::string prefix;
-        size_t first = 0;
+        size_t first = 0, upper = count;
         for (size_t i = begin; i < raw.size(); ++i) {
             inspected = std::max(inspected, i + 1);
             const char c = raw[i];
             prefix.push_back(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-            size_t last = count;
+            size_t last = upper;
             while (first < last) {
                 const auto mid = first + (last - first) / 2;
-                if (at(mid).key < prefix) first = mid + 1;
-                else last = mid;
+                // A strictly greater truncated key also exceeds every extension
+                // of this prefix. Keep that bound for the remaining keystrokes.
+                const int cmp = at(mid).key.substr(0, prefix.size()).compare(prefix);
+                if (cmp < 0) first = mid + 1;
+                else {
+                    last = mid;
+                    if (cmp > 0) upper = mid;
+                }
             }
-            if (first == count || at(first).key.substr(0, prefix.size()) != prefix) return;
+            if (first == upper || at(first).key.substr(0, prefix.size()) != prefix) return;
             inspected = std::max(inspected, i + 2);
             if (i + 1 < raw.size() && raw[i + 1] == '`') continue;
-            while (first < count) {
+            while (first < upper) {
                 const auto item = at(first);
                 if (item.key != prefix) break;
                 add(i + 1, item);
