@@ -135,7 +135,7 @@ internal class BackupData(private val app:Context) {
     }
 
     fun restore(stage:File,config:Boolean=false) {
-        if(config) BackupArchive.checkMetadata(stage)
+        BackupArchive.checkMetadata(stage,config)
         fun record(name:String)=File(stage,name).inputStream().use { input ->
             JSONObject(java.io.InputStreamReader(input,Charsets.UTF_8.newDecoder()).readText())
         }

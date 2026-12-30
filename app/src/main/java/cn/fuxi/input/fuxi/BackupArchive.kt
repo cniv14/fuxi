@@ -107,17 +107,19 @@ internal object BackupArchive {
         }
     }
 
-    private val configMetadata=setOf("settings","presets","config.json")
+    // BackupData parses these records as whole JSON objects, unlike streamed database rows.
+    private val fullMetadata=setOf("settings","presets")
+    private val configMetadata=fullMetadata+"config.json"
     private const val MAX_METADATA=16L*1024*1024
-    fun checkMetadata(stage:File) {
-        for(name in configMetadata) require(File(stage,name).length() in 2L..MAX_METADATA) { "配置文件大小异常：$name" }
+    fun checkMetadata(stage:File,config:Boolean=true) {
+        for(name in if(config) configMetadata else fullMetadata) require(File(stage,name).length() in 2L..MAX_METADATA) { "配置文件大小异常：$name" }
     }
 
     private fun recordsFor(config:Boolean)=if(config) listOf("settings","presets","profile","config.json") else records
     fun pack(files:File,stage:File,zip:File,config:Boolean=false) {
         var total=0L
         var count=0
-        if(config) checkMetadata(stage)
+        checkMetadata(stage,config)
         val buffer=ByteArray(65536)
         ZipOutputStream(zip.outputStream().buffered()).use { out ->
             out.setLevel(1)
@@ -170,7 +172,7 @@ internal object BackupArchive {
                 val name=entry.name
                 require(name in allowed || (cloud && config && name=="clipboard") || '/' in name && name.substringBefore('/') in folders)
                 require(name.split('/').none { it.isEmpty() || it=="." || it==".." } && '\\' !in name)
-                val limit=if(config && name in configMetadata) MAX_METADATA else LIMIT
+                val limit=if(name in configMetadata) MAX_METADATA else LIMIT
                 require(entry.size in 0L..minOf(limit,LIMIT-total)) { "备份或配置文件大小异常" }
                 crc.reset()
                 val file=File(stage,name)
