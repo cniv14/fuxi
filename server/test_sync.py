@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 import tempfile
 import unittest
+from unittest.mock import patch as replace_attr
 import zipfile
 import sync
 
@@ -123,10 +124,28 @@ class SyncTest(unittest.TestCase):
             self.assertFalse(call("config",user="bob"))
             call("clip",400,packet,stamp="bad metadata")
             call("clip",body=packet,stamp="YWJj")
+            # Another device replaces both records immediately after the first SELECT.
+            connect = sqlite3.connect
+            class Race(sqlite3.Connection):
+                def execute(self, sql, args=()):
+                    cursor = super().execute(sql,args)
+                    if "FROM objects" not in sql or "clip" not in args:
+                        return cursor
+                    class Once:
+                        def fetchone(self):
+                            row = cursor.fetchone()
+                            with closing(connect(sync.DB)) as writer, writer:
+                                writer.execute("UPDATE objects SET rev=2 WHERE owner='alice' AND slot IN ('clip','clip_info')")
+                                writer.execute("UPDATE objects SET data='ZGVm' WHERE owner='alice' AND slot='clip_info'")
+                            return row
+                    return Once()
+            with replace_attr.object(sqlite3,"connect",lambda *a,**kw: connect(*a,factory=Race,**kw)):
+                self.assertEqual(call("clip"),packet)
+                self.assertEqual((self.version,self.stamp),("1","YWJj"))
             self.assertEqual(call("clip"),packet)
-            self.assertEqual(self.stamp,"YWJj")
+            self.assertEqual(self.stamp,"ZGVm")
             self.assertFalse(call("clip",user="bob"))
-            self.assertFalse(call("clip",rev="1"))
+            self.assertFalse(call("clip",rev="2"))
             call("clip",409,packet,user="alice",rev="0")
             call("clip",body=packet)
             call("clip")
@@ -148,7 +167,15 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(self.version,"2")
             self.assertEqual(call("delta",user="bob",rev=base),b"1\n"+sync.snapshot([second]))
             self.assertEqual(call("delta",user="bob",rev="0"),b"0\n"+two)
+            many = b"english\ta\tA\t65\t0\t0\t0\t0" + b"".join(
+                b"\t%032x:1" % i for i in range(65))
+            for bad in (two[:-1], b"broken", sync.snapshot([many]), sync.snapshot([first,b""]),
+                        sync.snapshot([first,first]), sync.snapshot([]).rstrip()):
+                call("words",422,bad,user="bob",rev="2")
+            self.assertEqual(call("delta",user="bob",rev=base),b"1\n"+sync.snapshot([second]))
             self.assertEqual(call("words",user="bob"),two)
+            self.assertEqual(self.version,"2")
+            call("words",body=sync.snapshot([]),user="bob",rev="2")
             self.assertEqual(call("words"),b"one")
 
 

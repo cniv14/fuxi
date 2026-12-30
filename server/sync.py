@@ -154,7 +154,7 @@ def rows(body):
             continue
         fields = line.split(b"\t")
         key = tuple(fields[:3])
-        if (len(fields) < 8 or len(line) > 4096 or key in result or len(result) >= 200000 or
+        if (not 8 <= len(fields) <= 72 or len(line) > 4096 or key in result or len(result) >= 200000 or
                 fields[0] not in (b"pinyin", b"english", b"wubi86") or
                 not re.fullmatch(rb"[a-zA-Z0-9`]{1,64}", fields[1]) or
                 not 1 <= len(fields[2]) <= 256 or re.search(rb"[\x00-\x1f\x7f]",fields[2])):
@@ -179,6 +179,17 @@ def rows(body):
             raise ValueError
         result[key] = line
     return result
+
+
+def valid_words(data):
+    header, sep, body = data.partition(b"\n")
+    if not sep or header != checksum(body) or body.startswith(b"\n") or b"\n\n" in body:
+        return False
+    try:
+        rows(body)
+        return True
+    except ValueError:
+        return False
 
 
 def snapshot(lines):
@@ -263,14 +274,17 @@ def application(env, start):
             except ValueError:
                 db.rollback()
                 return reply(422)
+        if method == "GET" and slot == "clip":
+            # One SQLite snapshot even if another device replaces the pair mid-read.
+            row = db.execute("""SELECT c.data,c.rev,m.data FROM objects c
+                LEFT JOIN objects m ON m.owner=c.owner AND m.slot='clip_info' AND m.rev=c.rev
+                WHERE c.owner=? AND c.slot=?""", (user, slot)).fetchone()
+            if row and version == str(row[1]):
+                return reply(200,rev=row[1])
+            return reply(200,*row) if row else reply(200)
         if method == "GET":
             row = db.execute("SELECT data,rev FROM objects WHERE owner=? AND slot=?",
                              (user, slot)).fetchone()
-            if row and slot=="clip" and version==str(row[1]):
-                return reply(200,rev=row[1])
-            if row and slot=="clip":
-                origin=db.execute("SELECT data FROM objects WHERE owner=? AND slot='clip_info' AND rev=?",(user,row[1])).fetchone()
-                return reply(200,*row,origin[0] if origin else None)
             return reply(200, *row) if row else reply(200)
         if method != "PUT" or slot == "account":
             return reply(405)
@@ -294,12 +308,22 @@ def application(env, start):
             return reply(400)
         if slot=="config" and not valid_config(data):
             return reply(400)
+        # Validate modern snapshots before taking the SQLite writer lock.
+        modern = slot == "words" and data.startswith(b"FXSYNC1")
+        invalid = modern and not valid_words(data)
         # No archive entries are written to disk or executed.
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT rev FROM objects WHERE owner=? AND slot=?", (user, slot)).fetchone()
         rev = row[0] if row else 0
         if (slot=="words" or slot=="clip" and version is not None) and version!=str(rev):
             return reply(409)
+        if slot == "words":
+            # Keep opaque legacy accounts working, but a broken magic header
+            # must not downgrade a native snapshot to opaque bytes.
+            if invalid or (row and not modern and db.execute(
+                    "SELECT 1 FROM objects WHERE owner=? AND slot='words' AND substr(data,1,8)=?",
+                    (user,b"FXSYNC1 ")).fetchone()):
+                return reply(422)
         db.execute("INSERT OR REPLACE INTO objects VALUES (?,?,?,?)", (user, slot, rev+1, data))
         if slot=="clip":
             db.execute("DELETE FROM objects WHERE owner=? AND slot='clip_info'",(user,))
