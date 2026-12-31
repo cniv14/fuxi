@@ -11,6 +11,9 @@ internal object OfflineLM {
     private external fun openNative(bytes:ByteBuffer):Long
     private external fun closeNative(handle:Long)
     private external fun logitsNative(handle:Long,ids:IntArray):FloatArray
+    private external fun adaptNative(bytes:ByteBuffer,sample:String):Int
+    private var window=32
+    private var english=false
     private var handle=0L
     private var current:File?=null
     private var alphabet=""
@@ -20,7 +23,7 @@ internal object OfflineLM {
         if(handle!=0L)closeNative(handle)
         handle=0;current=null;spellings.clear()
     }
-    private fun open(file:File):Pair<Long,String>{
+    private fun open(file:File):Triple<Long,String,Int>{
         System.loadLibrary("fuxi")
         return file.inputStream().channel.use {
             require(it.size() in 20L..100L*1024*1024)
@@ -28,23 +31,44 @@ internal object OfflineLM {
             val n=bytes.getInt(4)
             require(n in 64..16384 && 20+2*n<=bytes.limit())
             val chars=String(CharArray(n){i->bytes.getChar(20+2*i)})
-            require(chars.startsWith("_^$?") && chars.drop(4).all { c->c in '一'..'鿿' } && chars.toSet().size==n)
+            require(chars.startsWith("_^$?") && chars.drop(4).all { c->c in '一'..'鿿' || c in 'a'..'z' || c in '0'..'9' || c in " ，。？！、；：,.!:'-" } && chars.toSet().size==n)
             val pointer=openNative(bytes)
             require(pointer!=0L){"不兼容的 FuxiLang 模型"}
-            pointer to chars
+            Triple(pointer,chars,bytes.getInt(12))
         }
     }
     fun verify(file:File){closeNative(open(file).first)}
+    fun train(base:File,output:File,rows:List<String>):Int{
+        require(base.canonicalFile!=output.canonicalFile && !output.exists())
+        verify(base)
+        val sample=rows.asSequence().map{it.trim().take(512)}.filter{it.length>=2}
+            .take(2048).joinToString("\n").take(32768)
+        require(sample.isNotBlank()){"请先收集上屏整句"}
+        val tmp=File.createTempFile("personal-", ".part",output.parentFile)
+        try {
+            base.copyTo(tmp,overwrite=true)
+            val steps=java.io.RandomAccessFile(tmp,"rw").use { file ->
+                val map=file.channel.map(FileChannel.MapMode.READ_WRITE,0,file.length())
+                val count=adaptNative(map,sample)
+                require(count>=8){"可训练的文字不足，请继续收集"}
+                map.force()
+                count
+            }
+            verify(tmp)
+            check(!output.exists() && tmp.renameTo(output)){"无法保存个人模型"}
+            return steps
+        }finally{tmp.delete()}
+    }
     private fun load(file:File){
         if(current==file)return
-        val (native,chars)=open(file)
+        val (native,chars,positions)=open(file)
         release()
-        handle=native;current=file;alphabet=chars
+        handle=native;current=file;alphabet=chars;window=positions;english=chars.contains("abcdefghijklmnopqrstuvwxyz")
         ids.fill(3)
         for(i in 4 until alphabet.length)ids[alphabet[i].code]=i
     }
     private fun logp(context:String):FloatArray{
-        val text=context.takeLast(31)
+        val text=context.takeLast(window-1)
         val z=logitsNative(handle,IntArray(1+text.length){if(it==0)1 else ids[text[it-1].code]})
         val high=z.maxOrNull()!!
         var total=0.0
@@ -69,14 +93,34 @@ internal object OfflineLM {
         reverse:(String,String)->String?,active:()->Boolean):List<String>{
         if(!active())return emptyList()
         load(file)
-        val context=left.takeLastWhile { it in '一'..'鿿' }.takeLast(31)
-        val all=4 until alphabet.length
+        val context=if(window==32)left.takeLastWhile { it in '一'..'鿿' }.takeLast(31)
+            else left.takeLast(128).map{if(it in 'A'..'Z')it.lowercaseChar() else if(it.isWhitespace())' ' else it}.joinToString("")
+        val all=(4 until alphabet.length).filter{alphabet[it] in '一'..'鿿'}
         val memo=mutableMapOf<String,FloatArray>()
         fun z(text:String)=memo.getOrPut(text){logp(context+text)}
         val complete=mutableListOf<Beam>()
         if(code.isEmpty()){
             if(context.isEmpty())return emptyList()
             val scores=z("")
+            if(english && context.trimEnd().lastOrNull()?.let{it in 'a'..'z'}==true){
+                val letters=('a'..'z').map{ids[it.code]}
+                val results=linkedSetOf<String>()
+                val space=ids[' '.code]
+                val prefix=if(context.last()!=' ' && scores[space]>scores[letters.maxBy{scores[it]}])" " else ""
+                val first=z(prefix)
+                for(i in first.best(letters,5)){
+                    var word=prefix+alphabet[i]
+                    for(step in 1..10){
+                        if(!active())return emptyList()
+                        val next=z(word)
+                        val id=next.indices.maxBy{next[it]}
+                        if(id !in letters)break
+                        word+=alphabet[id]
+                    }
+                    results.add(word)
+                }
+                return results.toList()
+            }
             for(i in scores.best(all,8))complete.add(Beam(alphabet[i].toString(),0,scores[i]))
         }else{
             if(code.length>40)return emptyList()

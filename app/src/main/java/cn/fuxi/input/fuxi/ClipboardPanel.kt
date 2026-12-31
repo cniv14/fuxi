@@ -38,6 +38,7 @@ internal object ClipRail {
 
 internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,private var personal:Boolean,
     startPhrases:Boolean,private val paste:(String)->Unit,private val systemPaste:()->Unit,
+    private val beginTyping:()->((String)->Boolean)?,
     private val edit:()->Unit,private val manage:()->Unit,private val newPhrase:()->Unit,private val searching:Boolean,private val search:(Boolean,Boolean)->Unit,private val exit:()->Unit):LinearLayout(context) {
     private val mayRecord=personal
     private val manager=context.getSystemService(ClipboardManager::class.java)
@@ -57,6 +58,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     private var showKinds=false
     private val lookup=Runnable { render() }
     fun type(value:String) {
+        if(typing!=null)return
         query=if(value=="⌫") {
             if(query.isEmpty()) "" else query.substring(0,query.offsetByCodePoints(query.length,-1))
         } else (query+value).clipPrefix(80)
@@ -76,13 +78,77 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     }
     private val list=ListView(context)
     private var phrases=personal && startPhrases
+    private val intervals=listOf(30,60,100,200,400)
+    private var interval=prefs.number("clip_type_ms",100).takeIf{it in intervals} ?: 100
+    private var typing:Runnable?=null
+    private fun speedButton(){
+        rail(interval.toString()+"ms"){
+            interval=intervals[(intervals.indexOf(interval)+1)%intervals.size]
+            prefs.set("clip_type_ms",interval)
+            if(typing!=null)typingBar() else render()
+        }
+    }
+    private fun typingBar(){
+        bar.removeAllViews()
+        rail("停止",true){stopTyping(false)}
+        speedButton()
+        (bar.parent as? ScrollView)?.scrollTo(0,0)
+    }
+    private fun stopTyping(done:Boolean){
+        val task=typing ?: return
+        typing=null
+        removeCallbacks(task)
+        list.isEnabled=true
+        list.alpha=1f
+        pager.visibility=GONE
+        if(done)selection.clear()
+        if(done && prefs.flag("clip_return",false))exit() else render()
+    }
+    private fun typeSelection(){
+        if(typing!=null || !isAttachedToWindow)return
+        val text=selection.joined()
+        if(text.isEmpty() || !text.fitsClipboard())return
+        val send=beginTyping() ?: return
+        val units=typingUnits(text)
+        var index=0
+        generation++
+        removeCallbacks(lookup)
+        list.isEnabled=false
+        list.alpha=.65f
+        pager.removeAllViews()
+        val status=label("逐字输入",13,accent)
+        pager.addView(status,LayoutParams(0,-1,1f))
+        pager.addView(label("停止",14,accent).apply {
+            gravity=Gravity.CENTER
+            setOnClickListener {stopTyping(false)}
+        },LayoutParams(dp(68),-1))
+        pager.visibility=VISIBLE
+        val task=object:Runnable {
+            override fun run(){
+                if(typing!==this)return
+                if(!isShown || !send(units[index])){
+                    stopTyping(false)
+                    return
+                }
+                if(typing!==this)return
+                index++
+                status.text="逐字输入  $index / "+units.size
+                if(index==units.size)stopTyping(true) else postDelayed(this,interval.toLong())
+            }
+        }
+        typing=task
+        typingBar()
+        post(task)
+    }
     private fun insertText(value:String) {
+        if(typing!=null)return
         selection.clear()
         paste(value)
         if(prefs.flag("clip_return",false)) exit() else render()
     }
     private val selection=ClipSelection()
     private fun select(value:String) {
+        if(typing!=null)return
         if(!selection.toggle(value)) Toast.makeText(context,"一次最多选 50 条，合计 64 KiB",Toast.LENGTH_SHORT).show()
         confirming=false
         enabling=false
@@ -218,6 +284,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         return super.dispatchTouchEvent(event)
     }
     fun refresh(record:Boolean=true) {
+        if(typing!=null)return
         if(!record && interacting) { pendingRefresh=true; return }
         if(record && mayRecord && (prefs.flag("auto_clips",false) || prefs.flag("remember_clips",false)))
             prefs.capture(manager.incomingTexts())
@@ -228,6 +295,10 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         }
     }
     override fun onDetachedFromWindow() {
+        typing?.let { removeCallbacks(it) }
+        typing=null
+        list.isEnabled=true
+        list.alpha=1f
         selection.clear()
         interacting=false
         pendingRefresh=false
@@ -250,6 +321,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
         if(leavingPhrases) refresh() else render()
     }
     private fun render() {
+        if(typing!=null)return
         removeCallbacks(lookup)
         pendingRead=false
         val ticket=++generation
@@ -291,11 +363,13 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                     if(text.fitsClipboard() && text.isNotEmpty()) insertText(text)
                     else Toast.makeText(context,"请减少选择",Toast.LENGTH_SHORT).show()
                 }
+                rail("逐字"){typeSelection()}
                 rail(selection.label) {
                     if(selection.next()) render()
                     else Toast.makeText(context,"加入分隔符会超过 64 KiB，已保留连写。请先减少选择。",Toast.LENGTH_SHORT).show()
                 }
                 rail("取消") { selection.clear(); render() }
+                speedButton()
             }
             confirming || enabling -> {
                 rail(if(enabling) "开启记录" else "清未置顶",true) {

@@ -475,7 +475,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         else scene.background=painter.skin.backdrop()
     }
 
+    private var typingSession=Any()
     fun finish() {
+        typingSession=Any()
         review=null
         offlinePanel=null;mediaFeedback=null;portableTap.close();media=null;mediaMask=0
         forgetNext()
@@ -1107,7 +1109,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(!current()) return@launch
             val extra=try {
                 if(model!=null){
-                    val prefix=withContext(Dispatchers.IO){connection.getTextBeforeCursor(96,0)?.toString().orEmpty()}
+                    val prefix=withContext(Dispatchers.IO){connection.getTextBeforeCursor(160,0)?.toString().orEmpty()}
                     if(!current())return@launch
                     val left=prefix+fixed.joinToString(""){it.text}
                     if(!useLang(left))return@launch
@@ -1280,6 +1282,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(key=="\"") nextDoubleClose=!nextDoubleClose
             if(key=="'") nextSingleClose=!nextSingleClose
             logOutput(value,if(latin) "latin" else "key")
+            if(latin && value==" " && prefs.localLang && !prefs.pure && !nativeInput)nextAfter(value)
             elapsed=0
             edits=0
         }
@@ -1486,7 +1489,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         keys.forEach { it.invalidate() }
         fun insert() {
             prior=emptyList()
-            if(ime.commitText(value)) logOutput(value,"latin")
+            if(ime.commitText(value)){
+                logOutput(value,"latin")
+                if(prefs.localLang && !prefs.pure && !nativeInput)nextAfter(value)
+            }
             elapsed=0
             edits=0
         }
@@ -2031,7 +2037,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(visible && !composing && !group && isShown)render()
     }
     private fun useLang(left:String)=prefs.localLang && (prefs.string("predict_mode")=="offline" ||
-        left.substringAfterLast('\n').length>=prefs.number("predict_limit",4).coerceIn(1,31))
+        left.substringAfterLast('\n').length>=prefs.number("predict_limit",4).coerceIn(1,128))
 
     private fun nextAfter(value:String){
         val epoch=predictionEpoch
@@ -2039,8 +2045,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val recent=if(now-nextStamp<10000)nextContext else ""
         forgetNext()
         if(!personal || !prefs.flag("next_enabled") || value.isEmpty())return
+        if(prefs.localLang && ime.currentInputEditorInfo?.let {
+                permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
+            }!=true)return
         nextStamp=now
-        val context=(recent+value).takeLast(32)
+        val context=(recent+value).takeLast(128)
         nextContext=context
         val connection=ime.currentInputConnection ?: return
         nextJob=ime.serviceScope.launch {
@@ -2074,7 +2083,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             } ?: return@launch
             if(epoch!=predictionEpoch || !personal || composing || !prefs.flag("next_enabled") || connection!==ime.currentInputConnection)return@launch
             val left=snapshot.first
-            if(!left.endsWith(suffix) || left.takeLast(32).none{it in '一'..'鿿'})return@launch
+            if(!left.endsWith(suffix) || left.takeLast(128).none{it in '一'..'鿿' || (prefs.localLang && it in 'a'..'z') || (prefs.localLang && it in 'A'..'Z')})return@launch
             val predictorRevision=ModelFiles.predictors.revision
             val id=prefs.string("next_model","large")
             val mode=prefs.string("predict_mode")
@@ -2328,6 +2337,17 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 RecentClip.clear()
             },
             { if(searchPanel!=null) leaveSearch(); ime.currentInputConnection?.performContextMenuAction(android.R.id.paste) },
+            begin@{
+                val connection=ime.currentInputConnection ?: return@begin null
+                val editor=ime.currentInputEditorInfo ?: return@begin null
+                val session=typingSession
+                RecentClip.clear()
+                val send:(String)->Boolean={ unit ->
+                    session===typingSession && isShown && connection===ime.currentInputConnection &&
+                        editor===ime.currentInputEditorInfo && runCatching { connection.commitText(unit,1) }.getOrDefault(false)
+                }
+                send
+            },
             { openPanel("Edit") },{ ime.settings(15) },{ ime.settings(15,true) },searching,
             { enter,tab ->
                 if(enter) {

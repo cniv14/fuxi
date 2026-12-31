@@ -3430,7 +3430,7 @@ class ControlCenter : ComponentActivity() {
                 button("本地",local){select(if(auto)"offline_auto" else "offline")}
                 button("云端",!local){select(if(auto)"auto" else "llm")}
             }
-            if(auto)slider("自动切换阈值（光标前字数）",limitKey,1,if(local)31 else 128,if(local)4 else 48)
+            if(auto)slider("自动切换阈值（光标前字数）",limitKey,1,128,if(local)4 else 48)
             if(local){
                 val active=files.language(p.string("lang_file"))
                 note("本地 FuxiLang · "+(active?.nameWithoutExtension ?: "请先导入模型"))
@@ -3448,6 +3448,23 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
                 button("导入 FuxiLang · .fxlm"){pick("fxlm")}
+                if(active!=null){
+                    note("本机自训练 · 仅使用已收集的上屏整句，微调输出层。训练后手动选择个人模型。")
+                    toggle("收集上屏整句","collect_sentences",false,true)
+                    button("训练个人模型"){
+                        confirm("读取最近的上屏整句，在本机训练最多 2048 个位置。个人模型可能记住原文，请勿分享。保留当前模型并另存。"){
+                            work("正在本机微调 FuxiLang…"){
+                                val lines=db.rows("SELECT line FROM samples WHERE kind='sentences' ORDER BY rowid DESC LIMIT 2048")
+                                    .mapNotNull { row->runCatching{org.json.JSONObject(row.first()).optString("committed")}.getOrNull() }
+                                val stamp=java.text.SimpleDateFormat("yyMMdd-HHmmss",java.util.Locale.US).format(java.util.Date())
+                                val name="个人-$stamp-"+active.name.removePrefix("个人-").takeLast(44)
+                                withContext(Dispatchers.Default){
+                                    OfflineLM.train(active,File(files.langDir,name),lines)
+                                }
+                            }
+                        }
+                    }
+                }
                 return
             }
             note(if(allowed)"已授权联网" else "需单独授权联网")
