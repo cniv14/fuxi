@@ -50,8 +50,8 @@ if __name__ == '__main__':
     cli.add_argument('--seed',type=int,default=17)
     cli.add_argument('--limit',type=int,default=6000)
     args = cli.parse_args()
-    if not 1<=args.valid_percent<=99 or not 6<=args.limit<=8192:
-        cli.error('expected valid-percent 1..99 and limit 6..8192')
+    if not 1<=args.valid_percent<=99 or not 6<=args.limit<=201600:
+        cli.error('expected valid-percent 1..99 and limit 6..201600')
     try:
         prepare(args.source,args.output,args.valid_percent,args.seed,args.limit)
     except (OSError,ValueError) as error:

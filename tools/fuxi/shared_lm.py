@@ -137,8 +137,8 @@ class Model:
             if not np.isfinite(x).all():
                 raise ValueError('non-finite checkpoint')
             data.extend(x.astype('<f4').tobytes())
-        if len(data)>5_000_000:
-            raise ValueError('超过伏羲 5 MB 导入上限，请降低词表上限')
+        if len(data)>100*1024*1024:
+            raise ValueError('超过伏羲 100 MiB 导入上限，请降低词表上限')
         # As with checkpoints, expose the final name only for a complete file.
         with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
             stage = Path(tmp)/'model.bin'
@@ -352,7 +352,7 @@ def main():
         cli.error('finetune needs --feedback and --eval; save interval must be nonnegative')
     config = dict(version=1,pair_weight=args.pair_weight,corpus=fingerprint(args.corpus),feedback=fingerprint(args.feedback),
                   depth=args.depth,batch=args.batch,lr=args.lr,limit=args.limit,seed=args.seed)
-    if not (1<=args.batch<=512 and 6<=args.limit<=8192 and args.steps>0 and 0<args.lr<=.1):
+    if not (1<=args.batch<=512 and 6<=args.limit<=201600 and args.steps>0 and 0<args.lr<=.1):
         cli.error('invalid training options')
     checkpoint = args.output.with_suffix('.npz')
     if args.feedback and args.batch<4:

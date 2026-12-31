@@ -276,7 +276,7 @@ internal class FuxiFiles(private val context: Context) {
 
     val predictors get() = File(context.filesDir,"predictors")
     fun predictor(id:String):File? = if(id.endsWith(".bin") && File(id).name==id)
-        File(predictors,id).takeIf { it.isFile && it.length() in 1L..5_000_000L } else null
+        File(predictors,id).takeIf { it.isFile && it.length() in 1L..NextTransformer.MAX_BYTES.toLong() } else null
     val models get() = File(context.filesDir,"models")
     fun loadModel(id: String) = FuxiEngine.model(id) {
         if (id=="builtin") BundledData.raw(context,R.raw.fuxi_student).use { it.readBytes() } +

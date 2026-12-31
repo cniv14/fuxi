@@ -1964,7 +1964,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         nextModel?.takeIf { nextModelId==id && nextRevision===revision }?.let { return it }
         val loaded=runCatching {
             if(id=="large")NextTransformer(BundledData.raw(ime,R.raw.fuxi_next_large).use { it.readBytes() })
-            else files.predictor(id)?.let { NextTransformer(it.readBytes()) }
+            else files.predictor(id)?.let { NextTransformer.fromFile(it) }
         }.getOrNull() ?: NextTransformer(BundledData.raw(ime,R.raw.fuxi_next).use { it.readBytes() })
         nextRevision=revision
         nextModelId=id

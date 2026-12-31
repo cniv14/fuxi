@@ -5,11 +5,40 @@ import java.nio.ByteOrder
 import kotlin.math.*
 
 /** Causal attention blocks, four heads each. CPU-only, no editor access. */
-internal class NextTransformer(bytes:ByteArray){
-    private companion object {const val D=64}
-    private class Reader(bytes:ByteArray){
-        val buf=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        fun floats(n:Int)=FloatArray(n){buf.float.also { require(it.isFinite()) }}
+internal class NextTransformer private constructor(bytes:ByteBuffer){
+    constructor(bytes:ByteArray):this(ByteBuffer.wrap(bytes))
+    companion object {
+        private const val D=64
+        const val MAX_BYTES=100*1024*1024
+        fun fromFile(file:java.io.File):NextTransformer =
+            file.inputStream().channel.use { channel ->
+                val size=channel.size()
+                require(size in 1L..MAX_BYTES.toLong()) { "预测模型须在 100 MiB 以内" }
+                NextTransformer(channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY,0,size))
+            }
+        fun stage(input:java.io.InputStream,file:java.io.File){
+            file.outputStream().buffered().use { out ->
+                val buffer=ByteArray(65536)
+                var total=0
+                while(true){
+                    val n=input.read(buffer)
+                    if(n<0)break
+                    total+=n
+                    require(total<=MAX_BYTES) { "预测模型不能超过 100 MiB" }
+                    out.write(buffer,0,n)
+                }
+            }
+            try { fromFile(file) } catch(e:Exception) {
+                throw IllegalArgumentException("需要有效的 FXT1 或 FXT2 预测模型",e)
+            }
+        }
+    }
+    private class Reader(bytes:ByteBuffer){
+        val buf=bytes.order(ByteOrder.LITTLE_ENDIAN)
+        fun floats(n:Int):FloatArray{
+            require(n<=buf.remaining()/4)
+            return FloatArray(n){buf.float.also { require(it.isFinite()) }}
+        }
     }
     private class Linear(reader:Reader,val dim:Int,val out:Int){
         val w=reader.floats(dim*out)
@@ -87,11 +116,12 @@ internal class NextTransformer(bytes:ByteArray){
     private val priorIndex=HashMap<String,Int>()
     private val priorData:ByteArray
     init {
+        require(bytes.remaining() in 1..MAX_BYTES)
         val r=Reader(bytes)
         val version=r.buf.int
         require(version==0x31545846 || version==0x32545846)
         val legacy=version==0x31545846
-        val size=r.buf.int.also { require(it in 6..8192) }
+        val size=r.buf.int.also { require(it in 6..(if(legacy)8192 else MAX_BYTES/(129*4))) }
         window=if(legacy)10 else 16
         val depth=if(legacy)2 else r.buf.int.also {require(it in 2..4)}
         vocab=Array(size){i->
@@ -108,6 +138,7 @@ internal class NextTransformer(bytes:ByteArray){
         position=r.floats(window*D)
         layers=Array(depth){Block(r)}
         output=Linear(r,D,size)
+        require(r.buf.remaining()<=1_500_000)
         priorData=ByteArray(r.buf.remaining()).also { r.buf.get(it) }
         if(priorData.isNotEmpty()){
             require(!legacy && priorData.size<=1_500_000)

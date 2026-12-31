@@ -629,33 +629,37 @@ class ControlCenter : ComponentActivity() {
             }
             "model","predictor" -> {
                 val predict=kind=="predictor"
-                val bytes=contentResolver.openInputStream(uri)!!.buffered().use { input ->
-                    input.mark(4)
-                    val binary=input.read()==70 && input.read()==88
-                    input.reset()
-                    if(!binary && !predict)Checkpoint.convert(input) else {
-                        val out=java.io.ByteArrayOutputStream()
-                        val buffer=ByteArray(65536)
-                        while(true){
-                            val count=input.read(buffer)
-                            if(count<0)break
-                            require(out.size()+count <= (if(predict) 5_000_000 else 64*1024*1024))
-                            out.write(buffer,0,count)
-                        }
-                        out.toByteArray()
-                    }
-                }
                 val folder=if(predict) files.predictors else files.models
-                if(predict) {
-                    try { NextTransformer(bytes) } catch(e:Exception) {
-                        error("需要 FXT1 或 FXT2 预测模型，请勿选择排序模型")
-                    }
-                } else Student(bytes)
                 folder.mkdirs()
                 val name=files.name(uri).substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_.-" }.take(48)
                 val stem=name.trim('.').ifBlank { "Fuxi" }
                 val file=File(folder,"$stem.bin").takeUnless{it.exists()} ?: File(folder,stem+"-"+UUID.randomUUID().toString().take(6)+".bin")
-                try { file.writeBytes(bytes) } catch(e:Exception){ file.delete(); throw e }
+                val tmp=File.createTempFile("model-", ".part",folder)
+                try {
+                    if(predict){
+                        contentResolver.openInputStream(uri)!!.buffered().use { NextTransformer.stage(it,tmp) }
+                    } else {
+                        val bytes=contentResolver.openInputStream(uri)!!.buffered().use { input ->
+                            input.mark(4)
+                            val binary=input.read()==70 && input.read()==88
+                            input.reset()
+                            if(!binary)Checkpoint.convert(input) else {
+                                val out=java.io.ByteArrayOutputStream()
+                                val buffer=ByteArray(65536)
+                                while(true){
+                                    val count=input.read(buffer)
+                                    if(count<0)break
+                                    require(out.size()+count <= 64*1024*1024)
+                                    out.write(buffer,0,count)
+                                }
+                                out.toByteArray()
+                            }
+                        }
+                        Student(bytes)
+                        tmp.writeBytes(bytes)
+                    }
+                    check(!file.exists() && tmp.renameTo(file)) { "模型保存失败" }
+                } finally { tmp.delete() }
                 (if(predict) ModelFiles.predictors else ModelFiles.ranking).changed()
                 p.set(if(predict) "next_model" else "model",file.name)
                 p.set(if(predict) "next_enabled" else "model_enabled",true)
