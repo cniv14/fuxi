@@ -31,8 +31,7 @@ internal object BundledData {
         return List(8){ "基础 152934 192f3b eff7fa 254955 60e1c7 efc486 72e4ce 9abdff a9bfca".split(" ") }
     }
     private val ids=listOf(R.raw.fuxi_wubi86,R.raw.fuxi_english,R.raw.fuxi_pinyin,R.raw.fuxi_natural,
-        R.raw.extra_wubi,R.raw.extra_natural,R.raw.extra_pinyin,R.raw.fuxi_student,R.raw.fuxi_rank,
-        R.raw.fuxi_next,R.raw.fuxi_next_large)
+        R.raw.extra_wubi,R.raw.extra_natural,R.raw.extra_pinyin)
     private fun base(c:Context)=File(c.noBackupFilesDir,"fuxi-data-v1")
     private fun root(c:Context):File? {
         val home=base(c)

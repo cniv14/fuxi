@@ -96,7 +96,7 @@ internal object CloudService {
         }
     }
 
-    suspend fun predict(p:FuxiPrefs,grant:String,left:String,modelWords:NextTransformer):List<String> = withContext(requests){
+    suspend fun predict(p:FuxiPrefs,grant:String,left:String,modelWords:NextTransformer?):List<String> = withContext(requests){
         val ai=AiProfiles(p.context)
         val slot=ai.predictSlot
         val url=CloudProtocol.endpoint(ai.url(slot))
@@ -106,7 +106,7 @@ internal object CloudService {
             ai.predictGrant==grant && ai.predictSlot==slot && ai.url(slot)==url && ai.model(slot)==model &&
                 p.flag("next_enabled") && !p.flag("private",false) &&
                 CandidateRank.enabled(p.string("predict_mode"),true,true,left.codePointCount(0,left.length),p.number("predict_limit",48))
-        },modelWords::knownWord)
+        },{ word -> modelWords?.knownWord(word) ?: false })
     }
 
     private suspend fun post(url:String,key:String,payload:String,ranking:Boolean,allowed:()->Boolean):String {

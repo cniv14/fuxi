@@ -12,8 +12,8 @@ android {
         applicationId = "cn.fuxi"
         minSdk = 23
         targetSdk = 36
-        versionCode = 156
-        versionName = "0.2.0beta1"
+        versionCode = 157
+        versionName = "0.2.0beta2"
         ndk { abiFilters += providers.gradleProperty("buildABI").orElse("arm64-v8a").get().split(",") }
         externalNativeBuild.cmake { arguments += "-DANDROID_STL=c++_shared" }
     }
@@ -42,6 +42,17 @@ configurations.configureEach { exclude(group = "androidx.profileinstaller", modu
 val updateOnly = providers.gradleProperty("lite").isPresent
 android.buildFeatures.buildConfig = true
 android.defaultConfig.buildConfigField("boolean", "UPDATE_ONLY", updateOnly.toString())
+if (!updateOnly) {
+    // Keep the original training fixtures in source control, outside the APK.
+    val noWeights = layout.buildDirectory.dir("dictionary-resources")
+    val prepareDictionaries by tasks.registering(Sync::class) {
+        from(layout.projectDirectory.dir("src/main/res"))
+        exclude("raw/fuxi_student.bin","raw/fuxi_rank.bin","raw/fuxi_next.bin","raw/fuxi_next_large.bin")
+        into(noWeights)
+    }
+    android.sourceSets["main"].res.setSrcDirs(listOf(noWeights))
+    tasks.named("preBuild").configure { dependsOn(prepareDictionaries) }
+}
 if (updateOnly) {
     val base = layout.projectDirectory.dir("src/main")
     val tree = layout.buildDirectory.dir("lite-resources")
@@ -53,7 +64,7 @@ if (updateOnly) {
         }
         from(base.dir("assets/palette")) { into("assets/palette") }
         from(base.dir("assets/defaultpack")) { into("assets/defaultpack") }
-        val ids = base.dir("res/raw").asFile.listFiles()!!.filter { it.extension in listOf("bin","tsv","fxd") }.map { it.name }
+        val ids = base.dir("res/raw").asFile.listFiles()!!.filter { it.extension in listOf("tsv","fxd") }.map { it.name }
         inputs.property("rawNames",ids.sorted())
         doLast {
             // Preserve R.raw symbols, but never duplicate a model or dictionary.

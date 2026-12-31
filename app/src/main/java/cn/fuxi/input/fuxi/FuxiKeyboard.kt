@@ -898,7 +898,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val glided=glideMatches
         glideMatches=emptyList()
         val english=englishRun
-        val refine=personal && prefs.student && prefs.string("rank_mode")=="shared" &&
+        val refine=personal && prefs.student && !prefs.localLang && files.predictor(prefs.string("next_model"))!=null && prefs.string("rank_mode")=="shared" &&
             prefs.flag("shared_paths",false) && !upperQuery && !english && index==null &&
             boundaries.isEmpty() && activeJoins.isEmpty() && glided.isEmpty() &&
             options.all { it.length==1 }
@@ -971,7 +971,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     val onward=allCode.substring(offset,limit.coerceIn(offset,allCode.length))
                     val targetKeys=allKeys.drop(offset).take(target.code.length)
                     val menu=if(target.code.length==code.length && index==null) base.words else decode(target.code,targetKeys).words
-                    val local=FuxiEngine.focusWords(parts,at,menu,prefs.student,prefs.flag("gpu",false),targetKeys)
+                    val local=FuxiEngine.focusWords(parts,at,menu,prefs.legacyRank,prefs.flag("gpu",false),targetKeys)
                     val expanded=if(index!=null && onward.length>target.code.length) {
                         val restKeys=allKeys.drop(offset).take(onward.length)
                         val longer=decode(onward,restKeys).words.filter {
@@ -987,10 +987,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     val pool=fixes.distinctBy { it.text }.filter { word ->
                         word.text!=base.text && exact.none { it.text==word.text } && glided.none { it.text==word.text }
                     }
-                    val ranked=if(prefs.student)FuxiEngine.rankCorrections(prefix,base,pool,prefs.flag("gpu",false)) else pool
+                    val ranked=if(prefs.legacyRank)FuxiEngine.rankCorrections(prefix,base,pool,prefs.flag("gpu",false)) else pool
                     val candidates=priorities.order(ranked).take(prefs.number("adjacent_limit",4).coerceIn(1,8))
                     val menuResult=base.withSuggestions(exact,priorities.order(glided).take(6)+candidates)
-                    if(prefs.student && customRanking && index==null && boundaries.isEmpty() && activeJoins.isEmpty())
+                    if(prefs.legacyRank && customRanking && index==null && boundaries.isEmpty() && activeJoins.isEmpty())
                         FuxiEngine.personalize(code,menuResult,priorities) else menuResult
                 }
             } catch(e:CancellationException) { throw e }
@@ -1019,7 +1019,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun scheduleRank(ticket:Long,menu:RankedMenu){
         val mode=prefs.string("rank_mode")
-        val shared=mode=="shared"
+        val shared=mode=="shared" && files.predictor(prefs.string("next_model"))!=null
         if((!shared && mode !in listOf("llm","auto")) || !personal || !prefs.student || latin || upperQuery)return
         val profiles=AiProfiles(ime)
         val grant=if(shared)"" else profiles.rankGrant ?: return
@@ -1081,30 +1081,59 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         fun fieldAllowed()=ime.currentInputEditorInfo?.let {
             permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
         }==true
-        val cloud=CloudProtocol.eligible(code,prefs.flag("cloud_on",false),personal,latin) && !prefs.pure && fieldAllowed()
-        if(!cloud && prefs.string("rank_mode","local")=="local")return
+        val offline=prefs.localLang
+        val model=if(offline && prefs.student)files.language(prefs.string("lang_file")) else null
+        val cloud=CloudProtocol.eligible(code,if(offline)model!=null else prefs.flag("cloud_on",false),personal,latin) && !prefs.pure && fieldAllowed()
+        val localAllowed=model!=null && code.matches(Regex("[a-z]{1,40}")) && personal && !latin && !upperQuery && !prefs.pure && fieldAllowed()
+        if(offline && !localAllowed)return
+        if(!offline && !cloud && prefs.string("rank_mode","local")=="local")return
         val menu=RankedMenu(choices ?: return,priorities)
-        scheduleRank(ticket,menu)
-        if(!cloud)return
-        val grant=CloudService.ticket(prefs) ?: return
+        if(!offline)scheduleRank(ticket,menu)
+        if(!offline && !cloud)return
+        val grant=if(offline)null else CloudService.ticket(prefs) ?: return
         val connection=ime.currentInputConnection ?: return
         // Scheme aliases, learned words, editor contents and the fixed prefix stay local.
         val base=menu.base
         fun current()=ticket==serial && blockedRank!=ticket && choices===menu.shown && pending==code &&
             cloudMenuAvailable(page,preview.rolling,preview.browsing) && !prefs.pure &&
             connection===ime.currentInputConnection && fieldAllowed() &&
-            CloudProtocol.eligible(code,grant.valid(),personal,latin)
+            prefs.localLang==offline && (if(offline) personal && !latin && !upperQuery && prefs.student &&
+                model==files.language(prefs.string("lang_file")) && !waiting && composing && isShown && screen==null &&
+                selection==selected && pressed.isEmpty()
+            else CloudProtocol.eligible(code,grant?.valid()==true,personal,latin))
         val types=selected.map { it.scheme?.label ?: "Rime" }.distinct()
         cloudJob=ime.serviceScope.launch {
-            kotlinx.coroutines.delay(600)
+            kotlinx.coroutines.delay(if(offline)100L else 600L)
             if(!current()) return@launch
             val extra=try {
-                CloudService.suggest(prefs,code,types,grant)
+                if(model!=null){
+                    val prefix=withContext(Dispatchers.IO){connection.getTextBeforeCursor(96,0)?.toString().orEmpty()}
+                    if(!current())return@launch
+                    val left=prefix+fixed.joinToString(""){it.text}
+                    if(!useLang(left))return@launch
+                    val schemes=selected.mapNotNull { it.scheme }.flatMap {
+                        if(it==Scheme.Mixed)listOf(Scheme.Pinyin,Scheme.Wubi) else listOf(it)
+                    }.filter{it!=Scheme.English}.distinct().map{it.name}
+                    withContext(Dispatchers.Default){
+                        val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
+                        OfflineLM.generate(model,left,code,schemes,{c,key->files.reverse(c,Scheme.valueOf(key))}){job.isActive}
+                            .map{Segment(it,code,"fuxilang")}
+                    }
+                }else CloudService.suggest(prefs,code,types,grant!!)
             } catch(e:CancellationException) { throw e } catch(_:Exception) { return@launch }
             if(extra.isEmpty()) return@launch
             while(preview.touching && ticket==serial) kotlinx.coroutines.delay(60)
             if(!current()) return@launch
             val local=base.words.filterNot { it in base.alternatives }
+            if(offline){
+                val order=withContext(profile.io){profile.priorities()}
+                if(preview.touching || !current())return@launch
+                val lead=extra.take(3).map { g -> local.firstOrNull { it.text==g.text && it.code==code } ?: g }
+                val merged=(lead+local.take(4)+extra.drop(3)+local.drop(4)).distinctBy { it.text to it.code }
+                choices=menu.cloud(base.withSuggestions(order.order(merged),base.alternatives.toList()))
+                render()
+                return@launch
+            }
             val unique=extra.filter { item -> item.text!=base.text && base.words.none { it.text==item.text } }
             if(unique.isEmpty()) return@launch
             val order=withContext(profile.io) { profile.priorities() }
@@ -1210,7 +1239,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             lookup(fixed.size+path.lastIndex)
             return
         }
-        if(word.scheme=="cloud") {
+        if(word.scheme=="cloud" || word.scheme=="fuxilang") {
             if(word.code!=pending) return
             choices=Choices(listOf(word),emptyList())
             original=emptyList()
@@ -1962,10 +1991,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     @Synchronized private fun predictor(id:String):NextTransformer {
         val revision=ModelFiles.predictors.revision
         nextModel?.takeIf { nextModelId==id && nextRevision===revision }?.let { return it }
-        val loaded=runCatching {
-            if(id=="large")NextTransformer(BundledData.raw(ime,R.raw.fuxi_next_large).use { it.readBytes() })
-            else files.predictor(id)?.let { NextTransformer.fromFile(it) }
-        }.getOrNull() ?: NextTransformer(BundledData.raw(ime,R.raw.fuxi_next).use { it.readBytes() })
+        val loaded=NextTransformer.fromFile(requireNotNull(files.predictor(id)))
         nextRevision=revision
         nextModelId=id
         nextModel=loaded
@@ -2004,6 +2030,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         forgetNext()
         if(visible && !composing && !group && isShown)render()
     }
+    private fun useLang(left:String)=prefs.localLang && (prefs.string("predict_mode")=="offline" ||
+        left.substringAfterLast('\n').length>=prefs.number("predict_limit",4).coerceIn(1,31))
+
     private fun nextAfter(value:String){
         val epoch=predictionEpoch
         val now=SystemClock.elapsedRealtime()
@@ -2049,11 +2078,23 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val predictorRevision=ModelFiles.predictors.revision
             val id=prefs.string("next_model","large")
             val mode=prefs.string("predict_mode")
+            val useOffline=useLang(left)
+            val langId=prefs.string("lang_file")
             val result=withContext(Dispatchers.Default){
-                val loaded=predictor(id)
                 val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
-                loaded to loaded.localPrediction(left,snapshot.second,mode=="shared"){job.isActive}
+                val model=if(useOffline)files.language(langId) else null
+                val loaded=if(model==null && files.predictor(id)!=null)
+                    runCatching{predictor(id)}.getOrNull() else null
+                val words=try {
+                    when {
+                        model!=null -> OfflineLM.generate(model,left,"",emptyList(),{c,_->files.reverse(c,Scheme.Pinyin)}){job.isActive}
+                        loaded!=null -> loaded.localPrediction(left,snapshot.second,mode=="shared"){job.isActive}
+                        else -> files.dictionaryNext(left)
+                    }
+                }catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+                loaded to words
             }
+            if(langId!=prefs.string("lang_file") || !nextSnapshotActive || preview.touching || preview.browsing)return@launch
             if(epoch!=predictionEpoch || !prefs.flag("next_enabled"))return@launch
             if(predictorRevision!==ModelFiles.predictors.revision || id!=prefs.string("next_model","large") || mode!=prefs.string("predict_mode"))return@launch
             if(!personal || composing || context!=nextContext || connection!==ime.currentInputConnection || !isShown)return@launch

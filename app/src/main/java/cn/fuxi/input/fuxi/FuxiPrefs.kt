@@ -121,6 +121,9 @@ internal class FuxiPrefs(internal val context: Context) {
             .putBoolean("chinese_punct",value.chinese).apply() }
     val pure get()=flag("pure_rime",false)
     val student get() = !pure && flag("model_enabled")
+    val legacyRank get()=student && !localLang && modelId.endsWith(".bin") &&
+        java.io.File(modelId).name==modelId && java.io.File(context.filesDir,"models/$modelId").isFile
+    val localLang get()=string("predict_mode") in listOf("offline","offline_auto")
     val modelId get() = string("model", "builtin")
 
     fun chosen(modes:List<Mode>):List<Mode> {

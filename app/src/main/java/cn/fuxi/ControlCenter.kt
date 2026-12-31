@@ -551,7 +551,7 @@ class ControlCenter : ComponentActivity() {
         "skin_in","wall_in","wall_folder","wall_pano" -> "正在校验动态资源…"
         "config_in" -> "正在校验并恢复配置…"
         "import" -> "正在识别 ZIP 中的方案…"
-        "model","predictor" -> "正在验证模型…"
+        "model","predictor","fxlm" -> "正在验证模型…"
         "theme_in" -> "正在检查配色…"
         "sync_in","sync_dir" -> "正在合并个人词库…"
         else -> "正在导出…"
@@ -626,6 +626,33 @@ class ControlCenter : ComponentActivity() {
                     if(ids.size==1) wanted.addAll(ids.keys)
                     chooseImport()
                 }
+            }
+            "fxlm" -> {
+                val folder=files.langDir.apply{mkdirs()}
+                val tmp=File.createTempFile("lang-",".part",folder)
+                try {
+                    contentResolver.openInputStream(uri)!!.use { input ->
+                        tmp.outputStream().buffered().use { out ->
+                            val buf=ByteArray(65536)
+                            var total=0
+                            while(true){
+                                val n=input.read(buf)
+                                if(n<0)break
+                                total+=n
+                                require(total<=100*1024*1024){"超过 100 MiB"}
+                                out.write(buf,0,n)
+                            }
+                        }
+                    }
+                    OfflineLM.verify(tmp)
+                    val stem=files.name(uri).substringBeforeLast('.').filter{it.isLetterOrDigit() || it in "-_."}.take(60).trim('.').ifEmpty{"FuxiLang"}
+                    val file=File(folder,"$stem.fxlm").takeUnless{it.exists()} ?: File(folder,stem+"-"+UUID.randomUUID().toString().take(6)+".fxlm")
+                    check(tmp.renameTo(file))
+                    p.set("lang_file",file.name)
+                    if(!p.localLang)p.set("predict_mode","offline")
+                    p.set("next_enabled",true)
+                    p.set("model_enabled",true)
+                } finally { tmp.delete() }
             }
             "model","predictor" -> {
                 val predict=kind=="predictor"
@@ -3376,41 +3403,54 @@ class ControlCenter : ComponentActivity() {
             val model=ai.model(slot)
             val allowed=(if(predict)ai.predictGrant else ai.rankGrant)!=null
             val limit=p.number(limitKey,48)
-            val status=when {
-                !(if(predict)p.flag("next_enabled") else p.student) -> if(predict)"预测已关闭" else "排序关闭或纯 Rime 模式"
-                mode=="local" -> "本地"
-                mode=="shared" -> "端侧共享 · "+p.string("next_model","large")
-                !allowed || endpoint.isEmpty() || p.flag("private",false) -> "本地回退 · 请检查联网授权、服务和无痕状态"
-                mode=="auto" -> "自动 · 满 ${limit} 字时请求 LLM"
-                else -> "LLM · 不限上下文长度"
-            }
-            note("当前 · $status")
-            val last=if(predict)CloudService.predictStatus else CloudService.rankStatus
-            if(mode!="local" && last!=null && last.first==(if(predict)ai.predictGrant else ai.rankGrant))
-                note(if(last.second)"上次请求 · 已取得 token 概率" else "上次请求 · 服务不兼容、超时或不可用，已回退本地")
-            line {
-                for((id,title) in listOf("local" to "本地","llm" to "LLM","auto" to "自动")){
-                    button(title,mode==id){
-                        p.set(modeKey,id)
-                        p.set(if(predict)"next_enabled" else "model_enabled",true)
-                        show()
-                    }
-                }
-            }
-            button("端侧共享 Transformer",mode=="shared"){
-                p.set(modeKey,"shared")
-                p.set(if(predict)"next_enabled" else "model_enabled",true)
-                show()
-            }
-            if(mode=="shared"){
-                note("共用「上屏后预测」中选择的一份 FXT 模型，仅在本机推理。默认保留原切分。")
-                if(!predict){
-                    toggle("增量复核未确认的切分","shared_paths",false)
-                    note("只比较译码器给出的合法路径。置信不足保留原顺序，继续输入时再判断。已锁定或上屏内容不变。")
-                }
+            val local=if(predict)mode in listOf("offline","offline_auto") else p.localLang
+            if(!predict && local){
+                note("候选生成和排序与上屏后预测共用 FuxiLang。关闭模型排序可只保留预测。")
                 return
             }
-            if(mode=="auto")slider("自动切换阈值（光标前当前行字符数）",limitKey,8,128,48)
+            val auto=mode=="offline_auto" || mode=="auto"
+            val traditional=mode in listOf("local","shared","")
+            fun select(value:String){
+                p.set(modeKey,value)
+                p.set(if(predict)"next_enabled" else "model_enabled",true)
+                if(predict && value.startsWith("offline")){ p.set("model_enabled",true); if(!local)p.set("predict_limit",4) }
+                show()
+            }
+            line {
+                button("传统",traditional){select("local")}
+                button("LLM",!traditional && !auto){select(if(local || traditional && predict)"offline" else "llm")}
+                button("自动",auto){select(if(local || traditional && predict)"offline_auto" else "auto")}
+            }
+            if(traditional){
+                if(files.predictor(p.string("next_model"))!=null)
+                    button("使用已导入的 FXT 共享模型",mode=="shared"){select(if(mode=="shared")"local" else "shared")}
+                return
+            }
+            if(predict)line {
+                button("本地",local){select(if(auto)"offline_auto" else "offline")}
+                button("云端",!local){select(if(auto)"auto" else "llm")}
+            }
+            if(auto)slider("自动切换阈值（光标前字数）",limitKey,1,if(local)31 else 128,if(local)4 else 48)
+            if(local){
+                val active=files.language(p.string("lang_file"))
+                note("本地 FuxiLang · "+(active?.nameWithoutExtension ?: "请先导入模型"))
+                note("编码约束生成与无编码续写共用一份权重。不会调用云服务。")
+                for(file in files.langDir.listFiles().orEmpty().filter{it.extension=="fxlm"}.sortedBy{it.name}){
+                    line {
+                        button(file.nameWithoutExtension,file==active){p.set("lang_file",file.name);show()}
+                        button("删除",red=true){ confirm("删除 "+file.name+"？"){
+                            if(file.delete()){
+                                if(active==file)p.set("lang_file","")
+                                lifecycleScope.launch(Dispatchers.IO){OfflineLM.release()}
+                            }else toast("删除失败")
+                            show()
+                        } }
+                    }
+                }
+                button("导入 FuxiLang · .fxlm"){pick("fxlm")}
+                return
+            }
+            note(if(allowed)"已授权联网" else "需单独授权联网")
             item("LLM · "+model.ifEmpty { "配置 AI 服务" },endpoint.ifEmpty { "配置默认服务或单项独立服务" }){go(18)}
             note(if(predict)"需支持原始 Completions 的 top_logprobs，最多推理 4 个 token。仅支持聊天的服务不兼容，回退本地。"
                 else "需支持原始 Completions 批量 echo 和 token_logprobs。仅支持聊天的服务不兼容，回退本地。")
@@ -3429,9 +3469,10 @@ class ControlCenter : ComponentActivity() {
         card("上屏后预测"){
             toggle("启用下一词预测","next_enabled",true,true)
             llmBackend(true)
-            note("本地 Transformer · 也用于 LLM 等待和回退")
+            if(p.localLang || p.string("predict_mode")=="llm")return@card
+            note("传统预测 · 可选导入 FXT，未导入时使用词库联想")
             val selected=if(p.string("next_model","large")=="large")"large" else files.predictor(p.string("next_model"))?.name ?: "builtin"
-            val ids=listOf("builtin","large")+files.predictors.listFiles().orEmpty().filter { it.isFile && it.extension=="bin" }.map { it.name }.sorted()
+            val ids=files.predictors.listFiles().orEmpty().filter { it.isFile && it.extension=="bin" }.map { it.name }.sorted()
             for(id in ids){
                 val title=when(id){
                     "builtin" -> "两层 · fxp-261226.1-516k"
@@ -3461,6 +3502,7 @@ class ControlCenter : ComponentActivity() {
         }
         card("模型排序") {
             toggle("启用模型排序","model_enabled",true,true)
+            if(p.localLang)return@card
             toggle("尝试使用 GPU 加速","gpu",false,true)
             val device=if(!p.flag("gpu",false)) "CPU" else when(Student.lastGpu) {
                 true -> "GPU · OpenGL ES 3.1"
@@ -3472,9 +3514,10 @@ class ControlCenter : ComponentActivity() {
         }
         card("选择排序模型") {
             llmBackend(false)
+            if(p.localLang)return@card
             note("本地模型 · 也用于 LLM 等待和回退")
 
-            val ids=listOf("builtin")+files.models.listFiles().orEmpty().filter { it.extension=="bin" }.map { it.name }
+            val ids=files.models.listFiles().orEmpty().filter { it.extension=="bin" }.map { it.name }
             for(id in ids) {
                 val title=if(id=="builtin") "内置 · fxr-261226.1-2.4k" else id.removeSuffix(".bin")
                 button(title+if(id==p.modelId) "  ✓" else "",id==p.modelId) {
@@ -3490,7 +3533,7 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
-            note("支持伏羲 Student 与 FuxiLang 四元、五元 NPZ 和个人排序 BIN。内置版本来自 20261214-133100-943615。")
+            note("支持伏羲 Student 与 FuxiLang 四元、五元 NPZ 和个人排序 BIN。")
             button("导入 BIN 或 NPZ 模型") { pick("model") }
         }
         card("自动释放") {

@@ -243,14 +243,14 @@ internal class FuxiFiles(private val context: Context) {
         val builtins=selected.mapNotNull { it.scheme }
         val mask=builtins.sumOf { it.bit }
         val groups=mutableListOf<Choices>()
-        if(p.student) {
+        if(p.legacyRank) {
             System.loadLibrary("fuxi")
             loadModel(p.modelId)
         }
         if(mask!=0) {
             prepare()
             groups.add(FuxiEngine.lookup(code,builtins.singleOrNull() ?: Scheme.Mixed,
-                p.student,mask,p.number("english_case",4),p.flag("gpu",false),keys,
+                p.legacyRank,mask,p.number("english_case",4),p.flag("gpu",false),keys,
                 lattice=p.string("rank_mode")=="shared" && p.flag("shared_paths",false)))
         }
         if(selected.none { it.root!=null }) return mergeChoices(code,groups)
@@ -271,17 +271,44 @@ internal class FuxiFiles(private val context: Context) {
             }
             if(matches.isNotEmpty()) groups.add(mergeChoices(code,matches))
         }
-        return FuxiEngine.rankSources(code,groups,p.student,p.flag("gpu",false),keys)
+        return FuxiEngine.rankSources(code,groups,p.legacyRank,p.flag("gpu",false),keys)
     }
 
+    private val continuations by lazy {
+        val table=mutableMapOf<String,MutableList<Pair<String,Float>>>()
+        val data=mapped().duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        val count=data.getInt(4)
+        val pool=8+12*count
+        // Only common short dictionary words, never editor data.
+        val best=java.util.PriorityQueue<Pair<String,Float>>(compareBy{it.second})
+        for(i in 0 until count){
+            val at=8+12*i
+            if(data.get(at+9).toInt()!=0)continue
+            val size=data.getShort(at+10).toInt() and 65535
+            if(size !in 6..12)continue
+            val score=data.getFloat(at+4)
+            if(best.size>=24000 && score<=best.peek()!!.second)continue
+            val start=pool+data.getInt(at)+(data.get(at+8).toInt() and 255)
+            val word=String(ByteArray(size){data.get(start+it)},Charsets.UTF_8)
+            if(word.length<2 || !word.all{it in '一'..'鿿'})continue
+            best.add(word to score)
+            if(best.size>24000)best.poll()
+        }
+        for((w,score) in best)for(i in 1 until w.length)
+            table.getOrPut(w.take(i)){mutableListOf()}.add(w.drop(i) to score)
+        table.mapValues{(_,rows)->rows.sortedByDescending{it.second}.map{it.first}.distinct().take(8)}
+    }
+    fun dictionaryNext(left:String)=(3 downTo 1).flatMap{continuations[left.takeLast(it)].orEmpty()}.distinct().take(8)
+    val langDir get()=File(context.filesDir,"fuxilang")
+    fun language(id:String):File? = if(id.endsWith(".fxlm") && File(id).name==id)
+        File(langDir,id).takeIf { it.isFile && it.length() in 1L..100L*1024*1024 } else null
     val predictors get() = File(context.filesDir,"predictors")
     fun predictor(id:String):File? = if(id.endsWith(".bin") && File(id).name==id)
         File(predictors,id).takeIf { it.isFile && it.length() in 1L..NextTransformer.MAX_BYTES.toLong() } else null
     val models get() = File(context.filesDir,"models")
     fun loadModel(id: String) = FuxiEngine.model(id) {
-        if (id=="builtin") BundledData.raw(context,R.raw.fuxi_student).use { it.readBytes() } +
-            BundledData.raw(context,R.raw.fuxi_rank).use { it.readBytes() }
-        else File(models,id).readBytes()
+        require(File(id).name==id && id.endsWith(".bin"))
+        File(models,id).readBytes()
     }
 }
 

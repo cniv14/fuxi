@@ -33,6 +33,7 @@ internal object FuxiEngine {
     @Volatile private var modelId = ""
     private external fun releaseGpu()
     @Synchronized fun release() {
+        OfflineLM.release()
         if(student!=null) releaseGpu()
         student = null
         modelId = ""
