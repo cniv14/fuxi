@@ -417,7 +417,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     fun start(info:EditorInfo) {
         review=null
         finish()
-        history.reset(info.initialSelStart)
+        history.reset(info.initialSelStart,info.initialSelEnd)
         setPadding(dp(4),dp(prefs.number("keyboard_top",2)),dp(4),dp(prefs.number("keyboard_bottom",3)))
         pure=prefs.pure
         direct=!supports(info)
@@ -516,8 +516,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         ime.serviceScope.launch(Dispatchers.Default){ OfflineLM.resetEditor() }
     }
     fun editorCommitted(value:String){
-        if(personal && prefs.localLang && ime.currentInputEditorInfo?.let{permitsHistory(it)}==true)
-            history.committed(value)
+        if(personal && ime.currentInputEditorInfo?.let{permitsHistory(it)}==true)
+            history.committed(value,remember=prefs.localLang)
         else history.reset()
     }
     private suspend fun editorPrefix(connection:android.view.inputmethod.InputConnection):String {

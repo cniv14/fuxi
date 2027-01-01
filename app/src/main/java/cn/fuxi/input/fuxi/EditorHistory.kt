@@ -4,18 +4,34 @@ package cn.fuxi.input.fuxi
 internal class EditorHistory {
     private var recent=""
     private var expected=-1
-    fun reset(cursor:Int=-1){
+    private val pendingCursors=ArrayDeque<Int>()
+    fun reset(cursor:Int=-1,end:Int=cursor){
         recent=""
-        expected=cursor
+        pendingCursors.clear()
+        // commitText replaces the selection starting at the lower UTF-16 offset.
+        expected=minOf(cursor,end)
     }
-    fun committed(value:String){
-        recent=tail(recent+tail(value))
-        if(expected>=0)expected+=value.length
+    fun committed(value:String,remember:Boolean=true){
+        recent=if(remember)tail(recent+tail(value)) else ""
+        if(expected>=0 && value.isNotEmpty()){
+            expected+=value.length
+            if(pendingCursors.size==LIMIT)pendingCursors.removeFirst()
+            pendingCursors.addLast(expected)
+        }
     }
     // A delayed acknowledgement of commitText is not a user navigation.
     fun moved(cursor:Int, end:Int):Boolean{
-        if(cursor>=0 && cursor==end && cursor==expected)return false
-        reset(if(cursor==end)cursor else -1)
+        if(cursor>=0 && cursor==end){
+            // Android can acknowledge multiple commits separately or coalesce them.
+            // Once acknowledged, an earlier position is a real backtrack again.
+            val index=pendingCursors.indexOf(cursor)
+            if(index>=0){
+                repeat(index+1){pendingCursors.removeFirst()}
+                return false
+            }
+            if(cursor==expected)return false
+        }
+        reset(cursor,end)
         return true
     }
     fun snapshot(before:CharSequence?):String =
