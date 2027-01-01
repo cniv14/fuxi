@@ -21,8 +21,25 @@ internal class EditorHistory {
     fun snapshot(before:CharSequence?):String =
         if(before==null)recent else tail(before.toString())
 
+    // Keep a confirmed longer prefix if a subsequent read is empty or truncated.
+    fun localPrefix(before:String?,commit:String):String {
+        recent=predictionPrefix(before,recent,commit)
+        return recent
+    }
+    fun localSnapshot(before:String?):String =
+        if(before.isNullOrEmpty() || recent.endsWith(before))recent else tail(before)
+
     companion object {
         const val LIMIT=128
+
+        // Only local inference may fall back to text from this same editor session.
+        fun predictionPrefix(before:String?,recent:String,commit:String):String {
+            val end=tail(commit)
+            val local=if(recent.endsWith(end))tail(recent) else end
+            if(before==null || !before.endsWith(end))return local
+            return if(local.endsWith(before))local else tail(before)
+        }
+
         // An Android cursor offset counts UTF-16 units. Count pairs as one character.
         fun tail(value:String):String {
             var start=value.length

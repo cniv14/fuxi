@@ -17,6 +17,7 @@ import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cn.fuxi.R
@@ -515,16 +516,24 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         ime.serviceScope.launch(Dispatchers.Default){ OfflineLM.resetEditor() }
     }
     fun editorCommitted(value:String){
-        if(personal && prefs.localLang && !prefs.pure && ime.currentInputEditorInfo?.let {
-            permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
-        }==true)history.committed(value) else history.reset()
+        if(personal && prefs.localLang && ime.currentInputEditorInfo?.let{permitsHistory(it)}==true)
+            history.committed(value)
+        else history.reset()
     }
     private suspend fun editorPrefix(connection:android.view.inputmethod.InputConnection):String {
+        val local=prefs.localLang
+        val session=typingSession
+        if(local){
+            val info=ime.currentInputEditorInfo ?: return ""
+            if(!personal || !permitsHistory(info))return ""
+            if(info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS!=0)return history.snapshot(null)
+        }
         val before=withContext(Dispatchers.IO){
             try { connection.getTextBeforeCursor(2*EditorHistory.LIMIT,0)?.toString() }
             catch(_:Exception){null}
         }
-        return history.snapshot(before)
+        if(session!==typingSession || connection!==ime.currentInputConnection)return ""
+        return if(local)history.localSnapshot(before) else before?.let{EditorHistory.tail(it)}.orEmpty()
     }
     fun finish() {
         resetEditor()
@@ -961,8 +970,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             personal && !upperQuery && !english && index==null && !latin &&
             code.length in 2..MAX_SENTENCE_KEYS && code.all{it in 'a'..'z'} && selection.all{it.scheme!=null} &&
             boundaries.isEmpty() && activeJoins.isEmpty() && glided.isEmpty() && options.all{it.length==1} &&
-            ime.currentInputEditorInfo?.let{permitsHistory(it) &&
-                it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0}==true)System.nanoTime() else 0L
+            ime.currentInputEditorInfo?.let{permitsHistory(it)}==true)System.nanoTime() else 0L
         var completed:Review?=null
         val customRanking=personal
         var menuPriorities:Priorities?=null
@@ -1163,8 +1171,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             cloudMenuAvailable(page,preview.rolling,preview.browsing) && connection===ime.currentInputConnection &&
             selected==selection && fixed==prefix && prefs.student && prefs.localLang && prefs.flag("lang_search",false) &&
             prefs.flag("learn")==learn && prefs.string("lang_file")==modelId &&
-            ime.currentInputEditorInfo?.let{permitsHistory(it) &&
-                it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0}==true
+            ime.currentInputEditorInfo?.let{permitsHistory(it)}==true
         rankJob=ime.serviceScope.launch {
             kotlinx.coroutines.delay(65)
             if(!current())return@launch
@@ -1212,10 +1219,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun scheduleCloud(ticket:Long,selected:List<Mode>,priorities:Priorities?) {
         val code=pending
-        fun fieldAllowed()=ime.currentInputEditorInfo?.let {
-            permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
-        }==true
         val offline=prefs.localLang
+        fun fieldAllowed()=ime.currentInputEditorInfo?.let {
+            permitsHistory(it) && (offline || it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0)
+        }==true
         val model=if(offline && prefs.student)files.language(prefs.string("lang_file")) else null
         val cloud=CloudProtocol.eligible(code,if(offline)model!=null else prefs.flag("cloud_on",false),personal,latin) && !prefs.pure && fieldAllowed()
         val localAllowed=model!=null && code.isNotEmpty() && code.length<=MAX_SENTENCE_KEYS && code.all{it in 'a'..'z'} && personal && !latin && !upperQuery && !prefs.pure && fieldAllowed()
@@ -2195,7 +2202,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     fun editorCaretMoved(start:Int,end:Int){
         if(!history.moved(start,end))return
         freezeRank()
-        if(!nextSnapshotActive)return
+        if(!nextSnapshotActive && nextJob==null)return
         val visible=nextWords.isNotEmpty()
         forgetNext()
         if(visible && !composing && !group && isShown)render()
@@ -2203,14 +2210,67 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun useLang(left:String)=prefs.localLang && (prefs.string("predict_mode")=="offline" ||
         left.substringAfterLast('\n').length>=prefs.number("predict_limit",4).coerceIn(1,128))
 
+    private fun predictLocal(value:String,epoch:Long){
+        val info=ime.currentInputEditorInfo ?: return
+        if(!permitsHistory(info))return
+        val connection=ime.currentInputConnection ?: return
+        val mode=prefs.string("predict_mode")
+        val langId=prefs.string("lang_file")
+        // Restricted editors: use this session’s own commits without reading surrounding text.
+        val readEditor=info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
+        val committed=EditorHistory.predictionPrefix(null,history.snapshot(null),value)
+        nextContext=committed
+        nextJob=ime.serviceScope.launch {
+            // Allow commit() to clear the composition before publishing.
+            kotlinx.coroutines.delay(16)
+            fun current()=epoch==predictionEpoch && personal && !composing &&
+                connection===ime.currentInputConnection && prefs.flag("next_enabled") &&
+                mode==prefs.string("predict_mode") && langId==prefs.string("lang_file") &&
+                nextContext==committed
+            if(!current())return@launch
+            nextSnapshotActive=true
+            val before=if(readEditor){
+                // Binder reads can block well past the first prediction frame.
+                val read=ime.serviceScope.async(Dispatchers.IO){
+                    try{connection.getTextBeforeCursor(2*EditorHistory.LIMIT,0)?.toString()}
+                    catch(_:Exception){null}
+                }
+                try{kotlinx.coroutines.withTimeoutOrNull(65){read.await()}}finally{read.cancel()}
+            }else null
+            if(!current() || !nextSnapshotActive)return@launch
+            val left=history.localPrefix(before,value)
+            if(left.isBlank())return@launch
+            fun display(words:List<String>){
+                if(words.isEmpty() || !current() || !nextSnapshotActive || words==nextWords)return
+                nextWords=words.take(8)
+                removeCallbacks(expireNext)
+                postDelayed(expireNext,8000)
+                render()
+            }
+            val request=coroutineContext[Job]
+            val words=withContext(Dispatchers.Default){
+                val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
+                val model=files.language(langId) ?: return@withContext emptyList<String>()
+                try {
+                    OfflineLM.predict(model,left,firstPass={batch->
+                        if(job.isActive)post { if(nextWords.isEmpty() && nextJob===request)display(batch) }
+                    }){job.isActive}
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){
+                    android.util.Log.w("FuxiPredict","Local prediction failed: "+e.javaClass.simpleName)
+                    emptyList()
+                }
+            }
+            display(words)
+        }
+    }
+
     private fun nextAfter(value:String){
         val epoch=predictionEpoch
         forgetNext()
         if(!personal || !prefs.flag("next_enabled") || value.isEmpty())return
-        if(prefs.localLang && ime.currentInputEditorInfo?.let {
-                permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
-            }!=true)return
-        val context=if(prefs.localLang)history.snapshot(null) else EditorHistory.tail(value)
+        if(prefs.localLang)return predictLocal(value,epoch)
+        val context=EditorHistory.tail(value)
         nextContext=context
         val connection=ime.currentInputConnection ?: return
         nextJob=ime.serviceScope.launch {
@@ -2232,27 +2292,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val predictorRevision=ModelFiles.predictors.revision
             val id=prefs.string("next_model","large")
             val mode=prefs.string("predict_mode")
-            val useOffline=useLang(left)
-            val langId=prefs.string("lang_file")
             val result=withContext(Dispatchers.Default){
                 val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
-                val model=if(useOffline)files.language(langId) else null
-                val loaded=if(mode=="shared" && model==null && files.predictor(id)!=null)
+                val loaded=if(mode=="shared" && files.predictor(id)!=null)
                     runCatching{predictor(id)}.getOrNull() else null
                 val words=try {
-                    when {
-                        model!=null -> OfflineLM.generate(model,left,"",emptyList(),{c,_->
-                            runCatching { files.reverse(c,Scheme.Pinyin) }.getOrNull()
-                        }){job.isActive}
-                        loaded!=null -> loaded.localPrediction(left,"",mode=="shared"){job.isActive}
-                        else -> files.dictionaryNext(left)
-                    }
+                    loaded?.localPrediction(left,"",true){job.isActive} ?: files.dictionaryNext(left)
                 }catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
-                val fallback=if(words.isEmpty() && useOffline && job.isActive)
-                    runCatching { files.dictionaryNext(left) }.getOrDefault(emptyList()) else words
-                loaded to fallback
+                loaded to words
             }
-            if(langId!=prefs.string("lang_file") || !nextSnapshotActive)return@launch
+            if(!nextSnapshotActive)return@launch
             if(epoch!=predictionEpoch || !prefs.flag("next_enabled"))return@launch
             if(predictorRevision!==ModelFiles.predictors.revision || id!=prefs.string("next_model","large") || mode!=prefs.string("predict_mode"))return@launch
             if(!personal || composing || context!=nextContext || connection!==ime.currentInputConnection || !isShown)return@launch

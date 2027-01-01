@@ -114,9 +114,50 @@ internal object OfflineLM {
         return result
     }
     private data class Beam(val text:String,val pos:Int,val score:Float)
+    // No code graph, reverse lookup or dictionary backoff after a commit.
+    @Synchronized fun predict(file:File,left:String,firstPass:(List<String>)->Unit,active:()->Boolean):List<String>{
+        if(!active() || left.isEmpty())return emptyList()
+        load(file)
+        val context=EditorHistory.modelText(left)
+        if(!active())return emptyList()
+        val scores=logp(context)
+        if(!active())return emptyList()
+        val latin=english && context.trimEnd().lastOrNull()?.let{it in 'a'..'z'}==true
+        val pool=(4 until alphabet.length).filter{
+            val c=alphabet[it]
+            if(latin)c in 'a'..'z' else c in '一'..'鿿' || c in "，。？！、；："
+        }
+        if(pool.isEmpty())return emptyList()
+        val prefix=if(latin && context.last()!=' ' && scores[ids[' '.code]]>pool.maxOf{scores[it]})" " else ""
+        val first=if(prefix.isEmpty())scores else logp(context+prefix)
+        val roots=first.best(pool,8)
+        firstPass(roots.map{prefix+alphabet[it]})
+        val candidates=roots.map{prefix+alphabet[it] to first[it]}.toMutableList()
+        for(i in roots.take(if(latin)8 else 3)){
+            if(!latin && alphabet[i] !in '一'..'鿿')continue
+            var text=prefix+alphabet[i]
+            var score=first[i]
+            for(step in 1..(if(latin)10 else 4)){
+                if(!active())return emptyList()
+                val next=logp(context+text)
+                val id=next.indices.maxBy{next[it]}
+                if(if(latin)alphabet[id] !in 'a'..'z' else alphabet[id] !in '一'..'鿿')break
+                if(!latin && next[id]<(if(step==1)-3.5f else -1.6f))break
+                text+=alphabet[id]
+                score+=next[id]
+            }
+            if(text.length>prefix.length+1){
+                val normalized=score/(text.length-prefix.length).toFloat().pow(.65f)
+                if(latin)candidates[roots.indexOf(i)]=text to normalized
+                else candidates.add(text to normalized)
+            }
+        }
+        return candidates.sortedByDescending{it.second}.take(8).map{it.first}
+    }
+
     @Synchronized fun generate(file:File,left:String,code:String,schemes:List<String>,
         reverse:(String,String)->String?,active:()->Boolean):List<String>{
-        if(!active())return emptyList()
+        if(code.isEmpty() || !active())return emptyList()
         load(file)
         val context=if(window==32)left.takeLastWhile { it in '一'..'鿿' }.takeLast(31)
             else EditorHistory.modelText(left)
@@ -124,83 +165,37 @@ internal object OfflineLM {
         val memo=mutableMapOf<String,FloatArray>()
         fun z(text:String)=memo.getOrPut(text){logp(context+text)}
         val complete=mutableListOf<Beam>()
-        if(code.isEmpty()){
-            if(context.isEmpty())return emptyList()
-            val scores=z("")
-            if(english && context.trimEnd().lastOrNull()?.let{it in 'a'..'z'}==true){
-                val letters=('a'..'z').map{ids[it.code]}
-                val results=linkedSetOf<String>()
-                val space=ids[' '.code]
-                val prefix=if(context.last()!=' ' && scores[space]>scores[letters.maxBy{scores[it]}])" " else ""
-                val first=z(prefix)
-                for(i in first.best(letters,5)){
-                    var word=prefix+alphabet[i]
-                    for(step in 1..10){
-                        if(!active())return emptyList()
-                        val next=z(word)
-                        val id=next.indices.maxBy{next[it]}
-                        if(id !in letters)break
-                        word+=alphabet[id]
-                    }
-                    results.add(word)
+        if(code.length>MAX_SENTENCE_KEYS)return emptyList()
+        for(scheme in schemes){
+            val index=spellings[scheme] ?: run {
+                val map=mutableMapOf<String,MutableList<Int>>()
+                for(i in all){
+                    if(i%64==0 && !active())return emptyList()
+                    val key=reverse(alphabet[i].toString(),scheme) ?: continue
+                    if(key.isNotEmpty() && key.all { it in 'a'..'z' })map.getOrPut(key){mutableListOf()}.add(i)
                 }
-                return results.toList()
+                spellings[scheme]=map
+                map
             }
-            for(i in scores.best(all,8))complete.add(Beam(alphabet[i].toString(),0,scores[i]))
-        }else{
-            if(code.length>MAX_SENTENCE_KEYS)return emptyList()
-            for(scheme in schemes){
-                val index=spellings[scheme] ?: run {
-                    val map=mutableMapOf<String,MutableList<Int>>()
-                    for(i in all){
-                        if(i%64==0 && !active())return emptyList()
-                        val key=reverse(alphabet[i].toString(),scheme) ?: continue
-                        if(key.isNotEmpty() && key.all { it in 'a'..'z' })map.getOrPut(key){mutableListOf()}.add(i)
-                    }
-                    spellings[scheme]=map
-                    map
-                }
-                var beam=listOf(Beam("",0,0f))
-                for(depth in 0 until 128){
-                    val next=mutableListOf<Beam>()
-                    for(b in beam){
-                        if(!active())return emptyList()
-                        val scores=z(b.text)
-                        for(end in b.pos+1..min(code.length,b.pos+7)){
-                            val pool=index[code.substring(b.pos,end)] ?: continue
-                            for(i in scores.best(pool,if(end==code.length)8 else 3)){
-                                val item=Beam(b.text+alphabet[i],end,b.score+scores[i])
-                                if(end==code.length)complete.add(item) else next.add(item)
-                            }
+            var beam=listOf(Beam("",0,0f))
+            for(depth in 0 until 128){
+                val next=mutableListOf<Beam>()
+                for(b in beam){
+                    if(!active())return emptyList()
+                    val scores=z(b.text)
+                    for(end in b.pos+1..min(code.length,b.pos+7)){
+                        val pool=index[code.substring(b.pos,end)] ?: continue
+                        for(i in scores.best(pool,if(end==code.length)8 else 3)){
+                            val item=Beam(b.text+alphabet[i],end,b.score+scores[i])
+                            if(end==code.length)complete.add(item) else next.add(item)
                         }
                     }
-                    if(next.isEmpty())break
-                    beam=next.sortedByDescending{it.score}.take(3)
                 }
+                if(next.isEmpty())break
+                beam=next.sortedByDescending{it.score}.take(3)
             }
         }
-        val ranked=complete.sortedByDescending{it.score/it.text.length.toFloat().pow(.65f)}.distinctBy{it.text}
-        val out=linkedSetOf<String>()
-        for((i,b) in ranked.take(8).withIndex()){
-            if(!active())return emptyList()
-            out.add(b.text)
-            if(code.isEmpty() && i<3){
-                var text=b.text
-                var word=""
-                for(j in 1..4){
-                    if(!active())return emptyList()
-                    val scores=z(text)
-                    val id=scores.best(all,1).first()
-                    if(scores[id]<scores[2] || scores[id]<(if(j==1)-3.5f else -1.6f))break
-                    text+=alphabet[id]
-                    val match=reverse(text,"Pinyin")
-                    if(match!=null && !match.contains(" · ") && (word.isEmpty() || text.length>=4 && text.last() !in "的了在是可我你他一"))word=text
-                }
-                if(word.isNotEmpty())out.add(word)
-                else if(text!=b.text && text[b.text.length] !in "的了在是可我你他一")out.add(text.take(b.text.length+1))
-            }
-        }
-        return out.take(8)
+        return complete.sortedByDescending{it.score/it.text.length.toFloat().pow(.65f)}
+            .distinctBy{it.text}.take(8).map{it.text}
     }
 }
-

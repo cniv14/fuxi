@@ -3512,7 +3512,7 @@ class ControlCenter : ComponentActivity() {
                 }
                 if(local)return
             }
-            if(auto)slider("自动切换阈值（光标前字数）",limitKey,1,128,if(local)4 else 48)
+            if(auto)slider(if(local && predict)"输入中启用模型的字数（上屏后始终预测）" else "自动切换阈值（光标前字数）",limitKey,1,128,if(local)4 else 48)
             if(local){
                 val active=files.language(p.string("lang_file"))
                 line {
