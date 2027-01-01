@@ -69,7 +69,7 @@ internal object FuxiEngine {
             Segment(text,row.getString(1),scheme)
         }
     }
-    private external fun decode(input: String, mode: Int, mask: Int, englishCase: Int,alternatives:String?): ByteArray?
+    private external fun decode(input: String, mode: Int, mask: Int, englishCase: Int,alternatives:String?,capture:Long): ByteArray?
 
     data class Tables(val wubi: ByteArray, val pinyin: ByteBuffer, val natural: ByteBuffer, val english: ByteArray, val root: String, val extraPinyin:ByteArray,val extraNatural:ByteArray,val model: ByteArray? = null)
 
@@ -87,12 +87,12 @@ internal object FuxiEngine {
         }
     }
 
-    fun lookup(code: String, scheme: Scheme, rerank: Boolean, mask: Int = 7, englishCase: Int = 4, gpu:Boolean=false,keys:List<String> = emptyList(),lattice:Boolean=false): Choices {
+    fun lookup(code: String, scheme: Scheme, rerank: Boolean, mask: Int = 7, englishCase: Int = 4, gpu:Boolean=false,keys:List<String> = emptyList(),lattice:Boolean=false,capture:Long=0): Choices {
         val literal = Segment(code, code, "raw")
         val fallback = Choices(listOf(literal), listOf(literal))
         if (!ready || code.isEmpty()) return fallback
         val alternatives=keys.takeIf { it.size==code.length && it.any { group -> group.length>1 } }?.joinToString(" ")
-        val result = decode(code, scheme.ordinal, mask, englishCase,alternatives) ?: return fallback
+        val result = decode(code, scheme.ordinal, mask, englishCase,alternatives,capture) ?: return fallback
         return parse(code, result, if (rerank) student else null,gpu,lattice)
     }
 

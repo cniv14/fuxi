@@ -20,18 +20,19 @@ class FuxiInputMethodService : InputMethodService() {
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
     private var syncPoll:Job?=null
     private val clipChanged=ClipboardManager.OnPrimaryClipChangedListener {
+        prefs.history.forgetLocal()
         val allowTip=prefs.flag("clip_suggest") && !prefs.flag("private",false)
-        if(allowTip || prefs.flag("auto_clips",false) || PrivateSync(this).enabled) {
+        if(allowTip || prefs.flag("auto_clips",true) || PrivateSync(this).enabled) {
             val info=currentInputEditorInfo
             val safe=info==null || FuxiKeyboard.clipAllowed(info)
             if(allowTip && (info==null || FuxiKeyboard.clipAllowed(info))) {
                 RecentClip.local(clipboard,true)
                 board?.clipboardChanged()
             }
-            if(prefs.clipboardAvailable(safe) && (prefs.flag("auto_clips",false) || PrivateSync(this).enabled)) {
+            if(prefs.clipboardAvailable(safe) && (prefs.flag("auto_clips",true) || PrivateSync(this).enabled)) {
                 val texts=clipboard.incomingTexts()
                 if(texts.isEmpty()) return@OnPrimaryClipChangedListener
-                if(prefs.flag("auto_clips",false)) {
+                if(prefs.flag("auto_clips",true)) {
                     prefs.capture(texts)
                     board?.clipboardChanged()
                 }
@@ -90,7 +91,15 @@ class FuxiInputMethodService : InputMethodService() {
     }
     override fun onUpdateSelection(oldSelStart:Int,oldSelEnd:Int,newSelStart:Int,newSelEnd:Int,candidatesStart:Int,candidatesEnd:Int){
         super.onUpdateSelection(oldSelStart,oldSelEnd,newSelStart,newSelEnd,candidatesStart,candidatesEnd)
-        if(oldSelStart!=newSelStart || oldSelEnd!=newSelEnd)board?.editorCaretMoved()
+        if(oldSelStart!=newSelStart || oldSelEnd!=newSelEnd)board?.editorCaretMoved(newSelStart,newSelEnd)
+    }
+    override fun onStartInput(info:EditorInfo,restarting:Boolean){
+        board?.resetEditor()
+        super.onStartInput(info,restarting)
+    }
+    override fun onFinishInput(){
+        board?.resetEditor()
+        super.onFinishInput()
     }
     override fun onStartInputView(info: EditorInfo, restarting:Boolean) {
         super.onStartInputView(info,restarting)
@@ -146,7 +155,12 @@ class FuxiInputMethodService : InputMethodService() {
         startActivity(Intent(this,ControlCenter::class.java).putExtra("page",page).putExtra("new_phrase",newPhrase)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
     }
-    fun commitText(value:String) = board?.searchInput(value) == true || currentInputConnection?.commitText(value,1)==true
+    fun commitText(value:String):Boolean {
+        if(board?.searchInput(value)==true)return true
+        if(currentInputConnection?.commitText(value,1)!=true)return false
+        board?.editorCommitted(value)
+        return true
+    }
     fun handleBackspaceDirectly() = sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
     fun handleReturnKey() {
         val info=currentInputEditorInfo ?: return

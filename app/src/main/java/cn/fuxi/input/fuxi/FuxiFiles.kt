@@ -239,19 +239,19 @@ internal class FuxiFiles(private val context: Context) {
         }
     }
 
-    suspend fun lookup(code:String,selected:List<Mode>,p:FuxiPrefs,keys:List<String> = emptyList()):Choices {
+    suspend fun lookup(code:String,selected:List<Mode>,p:FuxiPrefs,keys:List<String> = emptyList(),capture:Long=0,rankModel:Boolean=p.legacyRank):Choices {
         val builtins=selected.mapNotNull { it.scheme }
         val mask=builtins.sumOf { it.bit }
         val groups=mutableListOf<Choices>()
-        if(p.legacyRank) {
+        if(rankModel) {
             System.loadLibrary("fuxi")
             loadModel(p.modelId)
         }
         if(mask!=0) {
             prepare()
             groups.add(FuxiEngine.lookup(code,builtins.singleOrNull() ?: Scheme.Mixed,
-                p.legacyRank,mask,p.number("english_case",4),p.flag("gpu",false),keys,
-                lattice=p.string("rank_mode")=="shared" && p.flag("shared_paths",false)))
+                rankModel,mask,p.number("english_case",4),p.flag("gpu",false),keys,
+                lattice=p.string("rank_mode")=="shared" && p.flag("shared_paths",false),capture=capture))
         }
         if(selected.none { it.root!=null }) return mergeChoices(code,groups)
         val spellings=keys.spellings(code,groups.firstOrNull())
@@ -271,7 +271,7 @@ internal class FuxiFiles(private val context: Context) {
             }
             if(matches.isNotEmpty()) groups.add(mergeChoices(code,matches))
         }
-        return FuxiEngine.rankSources(code,groups,p.legacyRank,p.flag("gpu",false),keys)
+        return FuxiEngine.rankSources(code,groups,rankModel,p.flag("gpu",false),keys)
     }
 
     private val continuations by lazy {

@@ -366,6 +366,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
     private var page=0
     private var serial=0L
+    private var fusionSession=System.nanoTime()
     private data class Review(val ticket:Long,val schemes:List<Mode>,val fixed:List<Segment>,
                               val frame:NextTransformer.Frame)
     private var review:Review?=null
@@ -390,6 +391,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     fun start(info:EditorInfo) {
         review=null
         finish()
+        history.reset(info.initialSelStart)
         setPadding(dp(4),dp(prefs.number("keyboard_top",2)),dp(4),dp(prefs.number("keyboard_bottom",3)))
         pure=prefs.pure
         direct=!supports(info)
@@ -476,11 +478,33 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private var typingSession=Any()
-    fun finish() {
+    private val history=EditorHistory()
+    fun resetEditor(){
         typingSession=Any()
+        fusionSession=System.nanoTime()
+        predictionEpoch++
+        history.reset()
+        forgetNext()
+        rankJob?.cancel()
+        cloudJob?.cancel()
+        ime.serviceScope.launch(Dispatchers.Default){ OfflineLM.resetEditor() }
+    }
+    fun editorCommitted(value:String){
+        if(personal && prefs.localLang && !prefs.pure && ime.currentInputEditorInfo?.let {
+            permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
+        }==true)history.committed(value) else history.reset()
+    }
+    private suspend fun editorPrefix(connection:android.view.inputmethod.InputConnection):String {
+        val before=withContext(Dispatchers.IO){
+            try { connection.getTextBeforeCursor(2*EditorHistory.LIMIT,0)?.toString() }
+            catch(_:Exception){null}
+        }
+        return history.snapshot(before)
+    }
+    fun finish() {
+        resetEditor()
         review=null
         offlinePanel=null;mediaFeedback=null;portableTap.close();media=null;mediaMask=0
-        forgetNext()
         scene.end()
         canAnimate=false
         upperQuery=false
@@ -900,10 +924,19 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val glided=glideMatches
         glideMatches=emptyList()
         val english=englishRun
+        val protectSingle=prefs.flag("traditional_single",true)
+        val legacyModel=prefs.legacyRank
+        var traditionalOnly=false
         val refine=personal && prefs.student && !prefs.localLang && files.predictor(prefs.string("next_model"))!=null && prefs.string("rank_mode")=="shared" &&
             prefs.flag("shared_paths",false) && !upperQuery && !english && index==null &&
             boundaries.isEmpty() && activeJoins.isEmpty() && glided.isEmpty() &&
             options.all { it.length==1 }
+        val fusion=if(prefs.localLang && prefs.flag("lang_search",false) && prefs.student &&
+            personal && !upperQuery && !english && index==null && !latin &&
+            code.length in 2..48 && code.all{it in 'a'..'z'} && selection.all{it.scheme!=null} &&
+            boundaries.isEmpty() && activeJoins.isEmpty() && glided.isEmpty() && options.all{it.length==1} &&
+            ime.currentInputEditorInfo?.let{permitsHistory(it) &&
+                it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0}==true)System.nanoTime() else 0L
         var completed:Review?=null
         val customRanking=personal
         var menuPriorities:Priorities?=null
@@ -922,13 +955,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                             code+"%",code.length.toString()).map { it.first() } else emptyList()
                         return@withContext englishChoices(code,learned,englishDictionary.candidates(code),priorities)
                     }
+                    var rankModel=legacyModel && !protectSingle
                     suspend fun decode(value:String,options:List<String>):Choices {
-                        val raw=files.lookup(value,selected,prefs,options)
+                        val raw=files.lookup(value,selected,prefs,options,if(value==code)fusion else 0L,rankModel)
                         val resolved=raw.sentence.joinToString("") { it.code }
                         val query=if(resolved.length==value.length) resolved else value
                         return priorities.apply(if(learn) profile.rank(encoders,query,raw) else raw)
                     }
-                    val baseline=if(index!=null) old ?: Choices(emptyList(),emptyList()) else {
+                    suspend fun initialChoices():Choices=if(index!=null) old ?: Choices(emptyList(),emptyList()) else {
                         val blocks=splitRanges(code.length,boundaries).map { range ->
                             val typed=code.substring(range)
                             val found=decode(typed,options.drop(range.first).take(typed.length))
@@ -944,7 +978,14 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                             Choices(earlier+blocks.last().sentence,blocks.first().words,blocks.last().paths.map { earlier+it })
                         }
                     }
-                    val base=if(refine && code.length<=64){
+                    val first=initialChoices()
+                    traditionalOnly=useTraditionalOnly(protectSingle,prefix,first.sentence)
+                    // Only legacy BIN ranking is embedded in lookup. FuxiLang reuses the first pass.
+                    val baseline=if(legacyModel && protectSingle && !traditionalOnly){
+                        rankModel=true
+                        if(index==null)initialChoices() else first
+                    }else first
+                    val base=if(!traditionalOnly && refine && code.length<=64){
                         val id=prefs.string("next_model","large")
                         val better=try {
                             kotlinx.coroutines.withTimeoutOrNull(45){
@@ -973,7 +1014,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     val onward=allCode.substring(offset,limit.coerceIn(offset,allCode.length))
                     val targetKeys=allKeys.drop(offset).take(target.code.length)
                     val menu=if(target.code.length==code.length && index==null) base.words else decode(target.code,targetKeys).words
-                    val local=FuxiEngine.focusWords(parts,at,menu,prefs.legacyRank,prefs.flag("gpu",false),targetKeys)
+                    val local=FuxiEngine.focusWords(parts,at,menu,rankModel,prefs.flag("gpu",false),targetKeys)
                     val expanded=if(index!=null && onward.length>target.code.length) {
                         val restKeys=allKeys.drop(offset).take(onward.length)
                         val longer=decode(onward,restKeys).words.filter {
@@ -989,10 +1030,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     val pool=fixes.distinctBy { it.text }.filter { word ->
                         word.text!=base.text && exact.none { it.text==word.text } && glided.none { it.text==word.text }
                     }
-                    val ranked=if(prefs.legacyRank)FuxiEngine.rankCorrections(prefix,base,pool,prefs.flag("gpu",false)) else pool
+                    val ranked=if(rankModel)FuxiEngine.rankCorrections(prefix,base,pool,prefs.flag("gpu",false)) else pool
                     val candidates=priorities.order(ranked).take(prefs.number("adjacent_limit",4).coerceIn(1,8))
                     val menuResult=base.withSuggestions(exact,priorities.order(glided).take(6)+candidates)
-                    if(prefs.legacyRank && customRanking && index==null && boundaries.isEmpty() && activeJoins.isEmpty())
+                    if(rankModel && customRanking && index==null && boundaries.isEmpty() && activeJoins.isEmpty())
                         FuxiEngine.personalize(code,menuResult,priorities) else menuResult
                 }
             } catch(e:CancellationException) { throw e }
@@ -1013,7 +1054,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             focus=index ?: (prefix.size+result.sentence.size-1)
             original=result.words
             render()
-            if(!english && index==null && boundaries.isEmpty() && activeJoins.isEmpty()) scheduleCloud(ticket,selected,menuPriorities)
+            if(!traditionalOnly && prefs.localLang && prefs.flag("lang_search",false)){
+                if(fusion!=0L)scheduleFusion(ticket,fusion,selected,menuPriorities ?: Priorities(emptyMap()))
+            }else if(!traditionalOnly && !english && index==null && boundaries.isEmpty() && activeJoins.isEmpty()) scheduleCloud(ticket,selected,menuPriorities)
             val queued=deferredInput.takeBatch()
             queued.forEach { it() }
         }
@@ -1078,6 +1121,69 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
     }
 
+    private fun scheduleFusion(ticket:Long,capture:Long,selected:List<Mode>,priorities:Priorities){
+        val code=pending
+        val initial=choices ?: return
+        val modelId=prefs.string("lang_file")
+        val model=files.language(modelId) ?: return
+        val connection=ime.currentInputConnection ?: return
+        val prefix=fixed.toList()
+        val session=fusionSession
+        val learn=prefs.flag("learn")
+        val encoders=selected.map { it.encoder(prefs.number("english_case",4)) }
+        fun current()=ticket==serial && session==fusionSession && blockedRank!=ticket && choices===initial &&
+            pending==code && personal && isShown && composing && !waiting && !group && draft==null &&
+            screen==null && !latin && !upperQuery && !englishRun && !preview.touching && pressed.isEmpty() &&
+            cloudMenuAvailable(page,preview.rolling,preview.browsing) && connection===ime.currentInputConnection &&
+            selected==selection && fixed==prefix && prefs.student && prefs.localLang && prefs.flag("lang_search",false) &&
+            prefs.flag("learn")==learn && prefs.string("lang_file")==modelId &&
+            ime.currentInputEditorInfo?.let{permitsHistory(it) &&
+                it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0}==true
+        rankJob=ime.serviceScope.launch {
+            kotlinx.coroutines.delay(65)
+            if(!current())return@launch
+            try {
+                val context=editorPrefix(connection)
+                val left=EditorHistory.tail(context+prefix.joinToString(""){it.text})
+                if(!current() || !useLang(left))return@launch
+                val learned=if(learn)withContext(profile.io){profile.searchPreferences(encoders,code)} else emptyArray()
+                if(!current())return@launch
+                val paths=withContext(Dispatchers.Default){
+                    val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
+                    OfflineLM.search(model,capture,code,left,learned,session){job.isActive}
+                }
+                if(paths.isEmpty() || !current())return@launch
+                // Keep manual priorities above model scores. Rebuild the last
+                // segment menu when the winning segmentation changes.
+                val exact=paths.filter{it.isNotEmpty() && it.joinToString(""){seg->seg.code}==code}
+                if(exact.isEmpty())return@launch
+                val options=(exact+listOf(initial.sentence)+initial.paths).distinct()
+                    .filter{it.isNotEmpty() && it.joinToString(""){s->s.code}==code && it.none{s->s.scheme=="raw"}}
+                val winner=if(priorities.raised(initial.sentence.pathWord()) ||
+                    initial.sentence.any{priorities.raised(it)})initial.sentence else exact.first()
+                val last=winner.last()
+                val menu=if(last.code==initial.sentence.lastOrNull()?.code)
+                    initial.words.filterNot{it in initial.alternatives || it.scheme=="path"}
+                else withContext(Dispatchers.IO){files.lookup(last.code,selected,prefs).words}
+                val full=winner.pathWord()
+                // Preserve segmentation alternatives for editing, but give each visible
+                // whole sentence at most one slot. A suffix may have the same text as
+                // a whole candidate and must still consume its own code span.
+                val variants=options.map{it.pathWord()}.filter{it.text!=full.text}.distinctBy{it.text}
+                val words=(listOf(last)+variants.take(2)+menu+variants.drop(2))
+                    .filterNot{it.scheme=="path" && it.text==full.text}
+                    .distinctBy{it.text to it.code}
+                val updated=Choices(winner,emptyList(),options).withSuggestions(priorities.order(words),initial.alternatives.toList())
+                if(editorPrefix(connection)!=context || !current())return@launch
+                choices=updated
+                focus=prefix.size+winner.lastIndex
+                original=updated.words
+                render()
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){ /* The immediate dictionary result stays usable. */ }
+        }
+    }
+
     private fun scheduleCloud(ticket:Long,selected:List<Mode>,priorities:Priorities?) {
         val code=pending
         fun fieldAllowed()=ime.currentInputEditorInfo?.let {
@@ -1104,14 +1210,17 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 selection==selected && pressed.isEmpty()
             else CloudProtocol.eligible(code,grant?.valid()==true,personal,latin))
         val types=selected.map { it.scheme?.label ?: "Rime" }.distinct()
+        val fieldSession=fusionSession
         cloudJob=ime.serviceScope.launch {
             kotlinx.coroutines.delay(if(offline)100L else 600L)
             if(!current()) return@launch
+            var originalPrefix:String?=null
             val extra=try {
                 if(model!=null){
-                    val prefix=withContext(Dispatchers.IO){connection.getTextBeforeCursor(160,0)?.toString().orEmpty()}
+                    val prefix=editorPrefix(connection)
+                    originalPrefix=prefix
                     if(!current())return@launch
-                    val left=prefix+fixed.joinToString(""){it.text}
+                    val left=EditorHistory.tail(prefix+fixed.joinToString(""){it.text})
                     if(!useLang(left))return@launch
                     val schemes=selected.mapNotNull { it.scheme }.flatMap {
                         if(it==Scheme.Mixed)listOf(Scheme.Pinyin,Scheme.Wubi) else listOf(it)
@@ -1123,7 +1232,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     }
                 }else CloudService.suggest(prefs,code,types,grant!!)
             } catch(e:CancellationException) { throw e } catch(_:Exception) { return@launch }
-            if(extra.isEmpty()) return@launch
+            if(extra.isEmpty() || fieldSession!=fusionSession) return@launch
+            if(offline && editorPrefix(connection)!=originalPrefix)return@launch
             while(preview.touching && ticket==serial) kotlinx.coroutines.delay(60)
             if(!current()) return@launch
             val local=base.words.filterNot { it in base.alternatives }
@@ -1927,9 +2037,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     "Undo", "Redo" -> ime.sendCombinationKeyEvents(KeyEvent.KEYCODE_Z,
                         ctrl = true, shift = key == "Redo")
                     "Sel" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
-                    "Cut" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.cut)
-                    "Copy" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.copy)
-                    "Paste" -> ime.currentInputConnection?.performContextMenuAction(android.R.id.paste)
+                    "Cut","Copy" -> copyInFuxi(key=="Cut")
+                    "Paste" -> {
+                        val value=if(personal)prefs.history.localPaste else null
+                        if(value!=null)ime.commitText(value)
+                        else ime.currentInputConnection?.performContextMenuAction(android.R.id.paste)
+                    }
                     "Edit","Clipboard","Phrases","Layouts","Emoji","符号","Unicode" -> openPanel(key)
                     else -> insertKey(key)
                 }
@@ -2012,7 +2125,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var nextSnapshotActive=false
     private var nextContext=""
     private var nextWords=emptyList<String>()
-    private var nextStamp=0L
     private var predictionEpoch=0L
     private var lastPredictionAt=-1000L
     private var predictionPermission:String?=null
@@ -2029,7 +2141,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         nextWords=emptyList()
         if(!keepContext)nextContext=""
     }
-    fun editorCaretMoved(){
+    fun editorCaretMoved(start:Int,end:Int){
+        history.moved(start,end)
         freezeRank()
         if(!nextSnapshotActive)return
         val visible=nextWords.isNotEmpty()
@@ -2041,15 +2154,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun nextAfter(value:String){
         val epoch=predictionEpoch
-        val now=SystemClock.elapsedRealtime()
-        val recent=if(now-nextStamp<10000)nextContext else ""
         forgetNext()
         if(!personal || !prefs.flag("next_enabled") || value.isEmpty())return
         if(prefs.localLang && ime.currentInputEditorInfo?.let {
                 permitsHistory(it) && it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0
             }!=true)return
-        nextStamp=now
-        val context=(recent+value).takeLast(128)
+        val context=if(prefs.localLang)history.snapshot(null) else EditorHistory.tail(value)
         nextContext=context
         val connection=ime.currentInputConnection ?: return
         nextJob=ime.serviceScope.launch {
@@ -2058,31 +2168,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(epoch!=predictionEpoch || !personal || composing || !prefs.flag("next_enabled") || connection!==ime.currentInputConnection)return@launch
             nextSnapshotActive=true
             val suffix=value.takeLast(10)
-            val snapshot=withContext(Dispatchers.IO){
-                try {
-                    val e=connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest().apply {
-                        hintMaxChars=65536
-                        hintMaxLines=2048
-                    },0)
-                    if(e!=null && e.selectionStart!=e.selectionEnd)return@withContext null
-                    val t=e?.text
-                    val cursor=e?.selectionStart ?: -1
-                    if(t!=null && cursor in suffix.length..t.length &&
-                        t.regionMatches(cursor-suffix.length,suffix,0,suffix.length)){
-                        // Some editors ignore hintMaxChars. Copy only the window used by the model.
-                        t.subSequence(maxOf(0,cursor-32768),cursor).toString() to
-                            t.subSequence(cursor,cursor+minOf(32768,t.length-cursor)).toString()
-                    }else{
-                        val before=connection.getTextBeforeCursor(8192,0)
-                        // An empty prefix is a real position, unlike an unavailable editor API.
-                        if(before!=null && before.isEmpty())return@withContext null
-                        (before?.takeLast(8192)?.toString() ?: context) to
-                            connection.getTextAfterCursor(8192,0)?.take(8192)?.toString().orEmpty()
-                    }
-                }catch(_:Exception){context to ""}
-            } ?: return@launch
+            val left=editorPrefix(connection)
             if(epoch!=predictionEpoch || !personal || composing || !prefs.flag("next_enabled") || connection!==ime.currentInputConnection)return@launch
-            val left=snapshot.first
             if(!left.endsWith(suffix) || left.takeLast(128).none{it in '一'..'鿿' || (prefs.localLang && it in 'a'..'z') || (prefs.localLang && it in 'A'..'Z')})return@launch
             val predictorRevision=ModelFiles.predictors.revision
             val id=prefs.string("next_model","large")
@@ -2092,12 +2179,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             val result=withContext(Dispatchers.Default){
                 val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
                 val model=if(useOffline)files.language(langId) else null
-                val loaded=if(model==null && files.predictor(id)!=null)
+                val loaded=if(mode=="shared" && model==null && files.predictor(id)!=null)
                     runCatching{predictor(id)}.getOrNull() else null
                 val words=try {
                     when {
                         model!=null -> OfflineLM.generate(model,left,"",emptyList(),{c,_->files.reverse(c,Scheme.Pinyin)}){job.isActive}
-                        loaded!=null -> loaded.localPrediction(left,snapshot.second,mode=="shared"){job.isActive}
+                        loaded!=null -> loaded.localPrediction(left,"",mode=="shared"){job.isActive}
                         else -> files.dictionaryNext(left)
                     }
                 }catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
@@ -2107,6 +2194,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(epoch!=predictionEpoch || !prefs.flag("next_enabled"))return@launch
             if(predictorRevision!==ModelFiles.predictors.revision || id!=prefs.string("next_model","large") || mode!=prefs.string("predict_mode"))return@launch
             if(!personal || composing || context!=nextContext || connection!==ime.currentInputConnection || !isShown)return@launch
+            if(editorPrefix(connection)!=left || epoch!=predictionEpoch || !nextSnapshotActive)return@launch
             nextWords=result.second
             postDelayed(expireNext,8000)
             render()
@@ -2320,6 +2408,29 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             }
         }
         return returning || super.dispatchTouchEvent(e)
+    }
+
+    private fun copyInFuxi(cut:Boolean){
+        val connection=ime.currentInputConnection ?: return
+        val editor=ime.currentInputEditorInfo ?: return
+        if(!personal || !clipAllowed(editor)){ toast("隐私输入时不保存选区");return }
+        val text=runCatching{connection.getSelectedText(0)?.toString()}.getOrNull()
+        if(text.isNullOrBlank()){ toast("请先选择要复制的文本");return }
+        if(!text.fitsClipboard()){ toast("选区超过 64 KiB");return }
+        val session=typingSession
+        prefs.history.put(listOf(text),onLocalCopy={ saved ->
+            if(!saved)toast("历史已满，请先取消一条置顶")
+            else if(session===typingSession && editor===ime.currentInputEditorInfo &&
+                connection===ime.currentInputConnection && personal){
+                // Never issue Android's Cut action: it also writes the system clipboard.
+                val removed=cut && runCatching {
+                    connection.getSelectedText(0)?.toString()==text && connection.commitText("",1)
+                }.getOrDefault(false)
+                RecentClip.clear()
+                clipboardChanged()
+                toast(if(removed)"已剪切到伏羲" else "已复制到伏羲")
+            }
+        })
     }
 
     fun clipboardChanged() {

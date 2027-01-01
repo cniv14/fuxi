@@ -226,6 +226,11 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 lines.addView(label(item.device+" · "+date+" · "+ClipKinds.names[ClipKinds.kind(value)],11,accent).apply { maxLines=1 })
                 row.layoutParams=AbsListView.LayoutParams(-1,dp(if(compact) maxOf(48,font*2+12) else maxOf(66,font*3+16)))
             } else row.layoutParams=AbsListView.LayoutParams(-1,dp(if(compact) maxOf(42,font*2) else maxOf(56,font*3)))
+            // Bind the actual value, including row zero, independently of ListView focus.
+            lines.setOnClickListener {
+                if(selection.size>0)select(value) else insertText(value)
+            }
+            lines.setOnLongClickListener { select(value);true }
             row.addView(lines,LayoutParams(0,-1,1f))
             if(selection.size>0) {
                 row.icon(if(selected) R.drawable.ic_clip_check else R.drawable.ic_clip_add,
@@ -286,7 +291,7 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
     fun refresh(record:Boolean=true) {
         if(typing!=null)return
         if(!record && interacting) { pendingRefresh=true; return }
-        if(record && mayRecord && (prefs.flag("auto_clips",false) || prefs.flag("remember_clips",false)))
+        if(record && mayRecord && prefs.history.localPaste==null && (prefs.flag("auto_clips",true) || prefs.flag("remember_clips",false)))
             prefs.capture(manager.incomingTexts())
         confirming=false
         if(!phrases) {
@@ -364,6 +369,20 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                     else Toast.makeText(context,"请减少选择",Toast.LENGTH_SHORT).show()
                 }
                 rail("逐字"){typeSelection()}
+                rail("复制到系统") {
+                    val text=selection.joined()
+                    if(text.isNotEmpty() && text.fitsClipboard()){
+                        try {
+                            manager.setPrimaryClip(android.content.ClipData.newPlainText(MIRROR_LABEL,text))
+                            prefs.history.forgetLocal()
+                            selection.clear()
+                            Toast.makeText(context,"已复制到系统剪贴板",Toast.LENGTH_SHORT).show()
+                            render()
+                        }catch(_:SecurityException){
+                            Toast.makeText(context,"系统拒绝写入剪贴板",Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
                 rail(selection.label) {
                     if(selection.next()) render()
                     else Toast.makeText(context,"加入分隔符会超过 64 KiB，已保留连写。请先减少选择。",Toast.LENGTH_SHORT).show()
@@ -399,14 +418,14 @@ internal class ClipboardPanel(context:Context,private val prefs:FuxiPrefs,privat
                 } else {
                     bar.icon(R.drawable.ic_fx_shelf,"分类",category!=0,3) { showKinds=true; render() }
                     bar.icon(R.drawable.ic_fx_paste,"系统粘贴",tone=1,click=systemPaste)
-                    val enabled=prefs.flag("auto_clips",false)
+                    val enabled=prefs.flag("auto_clips",true)
                     if(mayRecord) bar.icon(R.drawable.ic_fx_book,"记录",enabled,2) {
                         if(enabled) prefs.set("auto_clips",false) else enabling=true
                         render()
                     }
                     if(!enabled) bar.icon(R.drawable.ic_clip_add,"收录") {
                         val incoming=manager.incomingTexts().filter { it.fitsClipboard() }
-                        if(incoming.isNotEmpty()) { prefs.history.put(incoming,fromSystem=true); switchTab() }
+                        if(incoming.isNotEmpty()) { prefs.history.put(incoming); switchTab() }
                     }
                     if(!pinnedOnly) bar.icon(R.drawable.ic_clip_trash,"清理未置顶历史",tone=5) { confirming=true; render() }
                 }

@@ -29,7 +29,7 @@ internal class FuxiPrefs(internal val context: Context) {
         (allowedField && !flag("private",false))
     fun capture(texts:List<String>) {
         if(texts.isEmpty() || !clipboardAvailable(true)) return
-        history.put(texts,fromSystem=true)
+        history.put(texts)
     }
     // Resolve missing settings at read time. Never persist inherited preferences over user edits.
     private fun fallback(key:String):Any?=if(ThemeParts.hasDefault(key))ResourcePacks.defaults(context).styles[key] else null

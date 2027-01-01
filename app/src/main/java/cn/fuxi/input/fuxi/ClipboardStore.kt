@@ -1,8 +1,6 @@
 package cn.fuxi.input.fuxi
 
 import android.content.Context
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.os.Build
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
@@ -56,43 +54,25 @@ internal class ClipboardStore private constructor(private val app:Context):
         db.execSQL("DELETE FROM clips WHERE id IN (SELECT id FROM clips ORDER BY pin DESC,id DESC LIMIT -1 OFFSET ?)",
             arrayOf(limit.coerceIn(1,9999)))
     }
-    // Mutations run in FIFO order. Only the first row crosses the process boundary.
-    // An incoming copy may be superseded while the database write is pending.
-    private fun mutate(incoming:List<String>?=null,task:(SQLiteDatabase)->Unit)=runDb { db ->
+    // History changes, backup restores and incoming sync never publish to Android.
+    @Volatile var localPaste:String?=null
+        private set
+    fun forgetLocal(){ localPaste=null }
+    private fun contains(db:SQLiteDatabase,value:String)=
+        DatabaseUtils.longForQuery(db,"SELECT count(*) FROM clips WHERE value=?",arrayOf(value))>0
+    private fun mutate(task:(SQLiteDatabase)->Unit)=runDb { db ->
         task(db)
+        val previous=localPaste
+        if(previous!=null && !contains(db,previous) && localPaste===previous)forgetLocal()
         ExternalData.schedule(app)
-        val top=db.rawQuery("SELECT value FROM clips ORDER BY pin DESC,id DESC LIMIT 1",null).use {
-            if(it.moveToFirst()) it.getString(0) else null
-        }
-        scope.launch(Dispatchers.Main) {
-            val manager=app.getSystemService(ClipboardManager::class.java)
-            try {
-                val current=manager.primaryClip
-                // Pin changes and remote sync have no incoming snapshot to compare.
-                // Leave sensitive system clips untouched even for these updates.
-                if(current?.markedSensitive()==true) return@launch
-                val ours=current?.description?.label?.toString()==MIRROR_LABEL
-                val text=current?.takeIf { it.itemCount==1 }?.getItemAt(0)?.text?.toString()
-                val stale=incoming!=null && !ours && current.textItems()!=incoming
-                when(clipUpdate(top,ours,text,stale)) {
-                    ClipUpdate.Keep -> Unit
-                    ClipUpdate.Publish -> manager.setPrimaryClip(ClipData.newPlainText(MIRROR_LABEL,top!!))
-                    ClipUpdate.Clear -> if(Build.VERSION.SDK_INT>=28) manager.clearPrimaryClip()
-                        else manager.setPrimaryClip(ClipData.newPlainText(MIRROR_LABEL,""))
-                }
-            } catch(_:SecurityException) {
-                Toast.makeText(app,"系统未允许更新剪贴板，历史已保存在伏羲",Toast.LENGTH_SHORT).show()
-            }
-        }
     }
-    fun refreshMirror()=mutate { }
     fun limit(n:Int)=mutate { trim(it,n) }
     fun clearUnpinned()=mutate { it.delete("clips","pin=0",null) }
     fun clear()=mutate { it.delete("clips",null,null) }
     fun delete(text:String)=mutate { it.delete("clips","value=?",arrayOf(text)) }
-    fun put(values:List<String>,pin:Boolean?=null,fromSystem:Boolean=false,origin:ClipOrigin=ClipOrigin(Build.MODEL,System.currentTimeMillis())) {
+    fun put(values:List<String>,pin:Boolean?=null,origin:ClipOrigin=ClipOrigin(Build.MODEL,System.currentTimeMillis()),onLocalCopy:((Boolean)->Unit)?=null) {
         if(values.none { it.isNotBlank() && it.fitsClipboard() }) return
-        mutate(if(fromSystem) values else null) { db ->
+        mutate { db ->
             val max=settings.getInt("clip_limit",30).coerceIn(1,9999)
             db.beginTransaction()
             try {
@@ -115,6 +95,12 @@ internal class ClipboardStore private constructor(private val app:Context):
                 trim(db,max)
                 db.setTransactionSuccessful()
             } finally { db.endTransaction() }
+            if(onLocalCopy!=null){
+                val value=values.single()
+                val saved=contains(db,value)
+                if(saved)localPaste=value
+                scope.launch(Dispatchers.Main){onLocalCopy(saved)}
+            }
         }
     }
 

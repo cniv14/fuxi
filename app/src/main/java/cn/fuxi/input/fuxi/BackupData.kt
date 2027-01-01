@@ -198,6 +198,6 @@ internal class BackupData(private val app:Context) {
             }
         } finally { db.endTransaction(); profile.invalidatePriorities() }
         old.deleteRecursively()
-        if(!config) ClipboardStore.get(app).refreshMirror()
+        if(!config) ClipboardStore.get(app).forgetLocal()
     }
 }

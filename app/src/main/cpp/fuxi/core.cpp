@@ -296,6 +296,11 @@ struct CachedEdges {
 };
 
 struct Engine {
+#ifdef FX_CAPTURE_GRAPH
+    // The mobile search consumes the original graph, never the pruned JSON menu.
+    bool capture=false;
+    std::vector<std::vector<Edge>> captured;
+#endif
     int english_case=0;
     int mixed_mask=7;
     bool match_natural=false;
@@ -1027,6 +1032,9 @@ struct Engine {
         }
         out << "]}";
         result = out.str();
+#ifdef FX_CAPTURE_GRAPH
+        if(capture && !start && !phrases && !grouped)captured=std::move(graph);
+#endif
     }
 };
 }

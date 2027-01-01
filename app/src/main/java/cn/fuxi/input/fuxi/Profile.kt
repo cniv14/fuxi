@@ -177,6 +177,21 @@ internal class Profile private constructor(context: Context) : SQLiteOpenHelper(
     fun rows(sql:String, vararg args:String) = readableDatabase.rawQuery(sql,args).use { cursor ->
         buildList { while (cursor.moveToNext()) add(List(cursor.columnCount) { cursor.getString(it) ?: "" }) }
     }
+    fun searchPreferences(encoders:List<String>,code:String):Array<String>{
+        if(encoders.isEmpty() || code.length !in 2..48)return emptyArray()
+        // Bounded IN lists use the (mode,code,word) key. Include internal spans,
+        // not just the segment boundaries of the first dictionary hypothesis.
+        val spans=linkedSetOf(code)
+        for(i in code.indices)for(j in i+1..minOf(code.length,i+16))spans+=code.substring(i,j)
+        val modes=encoders.distinct()
+        val allowed=modes.map{it.substringBefore('-')}.toSet()
+        fun marks(n:Int)=List(n){"?"}.joinToString(",")
+        return rows("SELECT scheme,code,word,n,custom FROM words WHERE mode IN ("+marks(modes.size)+
+            ") AND code IN ("+marks(spans.size)+") AND custom!=2 AND n>0 ORDER BY n DESC,code,word LIMIT 120",
+            *(modes+spans).toTypedArray()).filter { it[0] in allowed && it[1] in spans &&
+                it[2].length in 1..32 && it[2].all{c->c in '一'..'鿿' || c in 'A'..'Z' || c in 'a'..'z'} }
+            .map { it.joinToString(" ") }.toTypedArray()
+    }
     fun rank(encoders:List<String>,code:String,choices:Choices):Choices {
         val spans=phraseSpans(choices.sentence)
         val codes=(listOf(code)+spans.map { it.segment.code }).distinct()

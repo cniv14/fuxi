@@ -41,16 +41,6 @@ internal class ClipSelection {
     fun joined()=values.keys.joinToString(separators[separator])
 }
 
-internal enum class ClipUpdate { Keep, Publish, Clear }
-
-// Never clear a newer clip from another app. A matching mirror must not trigger another copy.
-internal fun clipUpdate(top:String?,ours:Boolean,current:String?,stale:Boolean):ClipUpdate = when {
-    stale && !ours -> ClipUpdate.Keep
-    top==null -> if(ours) ClipUpdate.Clear else ClipUpdate.Keep
-    ours && current==top -> ClipUpdate.Keep
-    else -> ClipUpdate.Publish
-}
-
 internal data class ClipEntry(val text:String,val pinned:Boolean,val device:String="",val at:Long=0)
 internal data class ClipOrigin(val device:String,val at:Long)
 // Keep the existing UTF-16 budget without leaving an unpaired high surrogate.

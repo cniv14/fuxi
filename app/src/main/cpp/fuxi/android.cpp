@@ -2,7 +2,9 @@
 #include <mutex>
 
 // The upstream Engine has internal linkage. Keep it private to this library.
+#define FX_CAPTURE_GRAPH
 #include "core.cpp"
+#include "guided.h"
 #include "../translator.h"
 
 namespace {
@@ -10,6 +12,8 @@ std::unique_ptr<Engine> decoder;
 std::string builtin;
 const char *exclusive = "";
 bool queried = false;
+jlong graphTicket=0;
+std::string graphCode;
 
 // Port of the Windows fork's ParallelTranslator. The same query produces
 // both native Rime candidates and the richer segmented Android preview.
@@ -71,12 +75,18 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_initialize(
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_cn_fuxi_input_fuxi_FuxiEngine_decode(
-    JNIEnv *env, jobject, jstring input, jint mode, jint mask, jint englishCase, jstring alternatives) {
+    JNIEnv *env, jobject, jstring input, jint mode, jint mask, jint englishCase, jstring alternatives, jlong capture) {
     static const char *const schemes[] = {"", "wubi86", "pinyin", "english", "natural"};
     std::lock_guard<std::mutex> guard(fx::gate);
     if (!decoder || mode < 0 || mode >= 5) return nullptr;
     const char *raw = env->GetStringUTFChars(input, nullptr);
     if (!raw) return nullptr;
+    decoder->capture=capture!=0;
+    if(capture){
+        decoder->captured.clear();
+        graphTicket=capture;
+        graphCode=raw;
+    }
     decoder->mixed_mask = mask;
     decoder->english_case = englishCase;
     try {
@@ -169,4 +179,40 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_probe(JNIEnv *env,jobject,jstring spellings,j
         if(bytes) env->SetByteArrayRegion(bytes,0,data.size(),reinterpret_cast<const jbyte*>(data.data()));
         return bytes;
     } catch(const std::exception&) { return nullptr; }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_cn_fuxi_input_fuxi_OfflineLM_searchNative(JNIEnv* env,jobject,jlong handle,jlong ticket,
+        jstring input,jbyteArray context,jobjectArray personal,jlong session){
+    try {
+        if(!handle || !ticket)return nullptr;
+        const std::string raw=fx::utf(env,input);
+        Lattice graph;
+        {
+            std::lock_guard<std::mutex> guard(fx::gate);
+            if(!decoder || ticket!=graphTicket || raw!=graphCode)return nullptr;
+            graph.swap(decoder->captured);
+            graphTicket=0;
+        }
+        if(graph.empty())return nullptr;
+        static jlong lastSession=0;
+        if(session!=lastSession){fxlang::clearSearch(handle);lastSession=session;}
+        std::string left(env->GetArrayLength(context),'\0');
+        env->GetByteArrayRegion(context,0,left.size(),reinterpret_cast<jbyte*>(left.data()));
+        std::vector<Preference> prefs;
+        for(int i=0;i<env->GetArrayLength(personal)&&i<120;++i){
+            auto line=static_cast<jstring>(env->GetObjectArrayElement(personal,i));
+            std::istringstream in(fx::utf(env,line));
+            env->DeleteLocalRef(line);
+            Preference item;
+            if(in>>item.scheme>>item.code>>item.text>>item.frequency>>item.custom)prefs.push_back(item);
+        }
+        SearchStats stats;
+        auto paths=guidedSearch(graph,raw,handle,left,prefs,stats);
+        if(paths.empty())return nullptr;
+        auto json=guidedJson(paths);
+        auto bytes=env->NewByteArray(json.size());
+        if(bytes)env->SetByteArrayRegion(bytes,0,json.size(),reinterpret_cast<const jbyte*>(json.data()));
+        return bytes;
+    }catch(...){return nullptr;}
 }

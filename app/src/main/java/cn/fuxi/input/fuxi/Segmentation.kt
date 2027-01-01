@@ -50,6 +50,7 @@ internal fun nextPriority(current:Int,action:WordAction)=when(action) {
 }
 
 internal class Priorities(private val scores:Map<Segment,Int>) {
+    fun raised(word:Segment)=(scores[word] ?: 0)>0
     fun explicit(word:Segment)=(scores[word] ?: 0)!=0
     fun order(words:List<Segment>)=if(scores.isEmpty()) words else words.sortedByDescending { scores[it] ?: 0 }
     fun apply(base:Choices):Choices {

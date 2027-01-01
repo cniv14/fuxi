@@ -9,9 +9,34 @@ import kotlin.math.*
 /** FXL1. One shared decoder and a prefix KV cache, no text or prompt serialization. */
 internal object OfflineLM {
     private external fun openNative(bytes:ByteBuffer):Long
+    private external fun resetNative(handle:Long)
+    @Synchronized fun resetEditor(){
+        if(handle!=0L)resetNative(handle)
+    }
     private external fun closeNative(handle:Long)
     private external fun logitsNative(handle:Long,ids:IntArray):FloatArray
     private external fun adaptNative(bytes:ByteBuffer,sample:String):Int
+    private external fun searchNative(handle:Long,ticket:Long,input:String,left:ByteArray,personal:Array<String>,session:Long):ByteArray?
+    @Synchronized fun search(file:File,ticket:Long,code:String,left:String,personal:Array<String>,session:Long,
+                              active:()->Boolean):List<List<Segment>>{
+        if(!active())return emptyList()
+        load(file)
+        if(!active())return emptyList()
+        val data=searchNative(handle,ticket,code,EditorHistory.modelText(left).toByteArray(),personal,session) ?: return emptyList()
+        val rows=org.json.JSONArray(data.decodeToString())
+        return List(rows.length()){i->
+            val segments=rows.getJSONObject(i).getJSONArray("segments")
+            var at=0
+            val path=List(segments.length()){j->
+                val edge=segments.getJSONObject(j)
+                val end=edge.getInt("end")
+                require(edge.getInt("begin")==at && end in at+1..code.length)
+                Segment(edge.getString("text"),code.substring(at,end),edge.getString("scheme")).also{at=end}
+            }
+            require(at==code.length)
+            path
+        }.distinct()
+    }
     private var window=32
     private var english=false
     private var handle=0L
@@ -94,7 +119,7 @@ internal object OfflineLM {
         if(!active())return emptyList()
         load(file)
         val context=if(window==32)left.takeLastWhile { it in '一'..'鿿' }.takeLast(31)
-            else left.takeLast(128).map{if(it in 'A'..'Z')it.lowercaseChar() else if(it.isWhitespace())' ' else it}.joinToString("")
+            else EditorHistory.modelText(left)
         val all=(4 until alphabet.length).filter{alphabet[it] in '一'..'鿿'}
         val memo=mutableMapOf<String,FloatArray>()
         fun z(text:String)=memo.getOrPut(text){logp(context+text)}
