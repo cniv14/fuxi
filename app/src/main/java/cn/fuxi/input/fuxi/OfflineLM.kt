@@ -41,12 +41,17 @@ internal object OfflineLM {
     private var english=false
     private var handle=0L
     private var current:File?=null
+    private var generation=Any()
     private var alphabet=""
+    private var hanPool=emptyList<Int>()
+    private var latinPool=emptyList<Int>()
     private val ids=IntArray(65536)
     private val spellings=mutableMapOf<String,Map<String,List<Int>>>()
     @Synchronized fun release(){
         if(handle!=0L)closeNative(handle)
         handle=0;current=null;spellings.clear()
+        generation=Any()
+        hanPool=emptyList();latinPool=emptyList()
     }
     private fun open(file:File):Triple<Long,String,Int>{
         System.loadLibrary("fuxi")
@@ -91,6 +96,8 @@ internal object OfflineLM {
         handle=native;current=file;alphabet=chars;window=positions;english=chars.contains("abcdefghijklmnopqrstuvwxyz")
         ids.fill(3)
         for(i in 4 until alphabet.length)ids[alphabet[i].code]=i
+        hanPool=(4 until alphabet.length).filter{alphabet[it] in '一'..'鿿' || alphabet[it] in "，。？！、；："}
+        latinPool=(4 until alphabet.length).filter{alphabet[it] in 'a'..'z'}
     }
     private fun logp(context:String):FloatArray{
         val text=context.takeLast(window-1)
@@ -115,34 +122,41 @@ internal object OfflineLM {
     }
     private data class Beam(val text:String,val pos:Int,val score:Float)
     // No code graph, reverse lookup or dictionary backoff after a commit.
-    @Synchronized fun predict(file:File,left:String,firstPass:(List<String>)->Unit,active:()->Boolean):List<String>{
+    @Synchronized fun predict(file:File,left:String,cache:PredictionCache,firstPass:(List<String>)->Unit,active:()->Boolean):List<String>{
         if(!active() || left.isEmpty())return emptyList()
         load(file)
         val context=EditorHistory.modelText(left)
         if(!active())return emptyList()
-        val scores=logp(context)
+        cache.begin(generation,context)
+        val scores=cache.scores(context,::logp)
         if(!active())return emptyList()
         val latin=english && context.trimEnd().lastOrNull()?.let{it in 'a'..'z'}==true
-        val pool=(4 until alphabet.length).filter{
-            val c=alphabet[it]
-            if(latin)c in 'a'..'z' else c in '一'..'鿿' || c in "，。？！、；："
-        }
+        val pool=if(latin)latinPool else hanPool
         if(pool.isEmpty())return emptyList()
         val prefix=if(latin && context.last()!=' ' && scores[ids[' '.code]]>pool.maxOf{scores[it]})" " else ""
-        val first=if(prefix.isEmpty())scores else logp(context+prefix)
+        val first=if(prefix.isEmpty())scores else cache.scores(context+prefix,::logp)
         val roots=first.best(pool,8)
         firstPass(roots.map{prefix+alphabet[it]})
         val candidates=roots.map{prefix+alphabet[it] to first[it]}.toMutableList()
         for(i in roots.take(if(latin)8 else 3)){
             if(!latin && alphabet[i] !in '一'..'鿿')continue
+            // Keep unlikely roots as single characters without spending more passes on them.
+            if(!latin && first[i]<first[roots.first()]-ln(20f))continue
             var text=prefix+alphabet[i]
             var score=first[i]
             for(step in 1..(if(latin)10 else 4)){
                 if(!active())return emptyList()
-                val next=logp(context+text)
+                val next=cache.scores(context+text,::logp)
+                if(!active())return emptyList()
                 val id=next.indices.maxBy{next[it]}
                 if(if(latin)alphabet[id] !in 'a'..'z' else alphabet[id] !in '一'..'鿿')break
-                if(!latin && next[id]<(if(step==1)-3.5f else -1.6f))break
+                if(!latin){
+                    // Extend only on a confident next token. Further steps need clearer evidence.
+                    if(next[id]<ln(if(step==1).15f else .35f))break
+                    var runner=Float.NEGATIVE_INFINITY
+                    for(j in next.indices)if(j!=id && next[j]>runner)runner=next[j]
+                    if(next[id]-runner<ln(1.5f))break
+                }
                 text+=alphabet[id]
                 score+=next[id]
             }

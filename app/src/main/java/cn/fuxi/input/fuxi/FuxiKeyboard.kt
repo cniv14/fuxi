@@ -505,11 +505,13 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private var typingSession=Any()
     private val history=EditorHistory()
+    private var predictionCache=PredictionCache()
     fun resetEditor(){
         typingSession=Any()
         fusionSession=System.nanoTime()
         predictionEpoch++
         history.reset()
+        predictionCache=PredictionCache()
         forgetNext()
         rankJob?.cancel()
         cloudJob?.cancel()
@@ -2201,6 +2203,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
     fun editorCaretMoved(start:Int,end:Int){
         if(!history.moved(start,end))return
+        predictionCache=PredictionCache()
         freezeRank()
         if(!nextSnapshotActive && nextJob==null)return
         val visible=nextWords.isNotEmpty()
@@ -2242,18 +2245,25 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             if(left.isBlank())return@launch
             fun display(words:List<String>){
                 if(words.isEmpty() || !current() || !nextSnapshotActive || words==nextWords)return
-                nextWords=words.take(8)
+                val ordered=predictionOrder(nextWords,words)
+                if(ordered==nextWords)return
+                nextWords=ordered
                 removeCallbacks(expireNext)
                 postDelayed(expireNext,8000)
                 render()
             }
             val request=coroutineContext[Job]
+            val cache=predictionCache
             val words=withContext(Dispatchers.Default){
                 val job=kotlinx.coroutines.currentCoroutineContext()[Job]!!
                 val model=files.language(langId) ?: return@withContext emptyList<String>()
                 try {
-                    OfflineLM.predict(model,left,firstPass={batch->
-                        if(job.isActive)post { if(nextWords.isEmpty() && nextJob===request)display(batch) }
+                    OfflineLM.predict(model,left,cache,firstPass={batch->
+                        // Coalesce the two frames on fast devices. Slow inference still
+                        // gets tappable predictions before the longer phrases finish.
+                        if(job.isActive)postDelayed({
+                            if(nextWords.isEmpty() && nextJob===request && request?.isActive==true)display(batch)
+                        },32L)
                     }){job.isActive}
                 }catch(e:CancellationException){throw e}
                 catch(e:Exception){
