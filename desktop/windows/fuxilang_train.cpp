@@ -36,7 +36,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         if(sample.empty())return 0;
         fs::path out=cli?fs::path(argv[3]):base.parent_path()/(base.stem().wstring()+L"-personal-"+std::to_wstring(GetTickCount64())+L".fxlm");
         if(!cli && MessageBoxW(nullptr,(L"用所选文本微调输出层，最多 8192 次更新。个人模型可能记住文本，请勿公开。原模型不变。\n\n保存到 "+out.wstring()).c_str(),L"FuxiLang 本机训练",MB_OKCANCEL)!=IDOK)return 0;
-        auto data=readLocal(base,100*1024*1024);
+        auto data=readLocal(base,512*1024*1024);
         auto txt=readLocal(sample,16*1024*1024);
         int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(char*)txt.data(),(int)txt.size(),nullptr,0);
         if(!count)throw std::runtime_error("UTF-8");

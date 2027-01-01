@@ -20,11 +20,11 @@ struct Guided {
 };
 static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,intptr_t model,
         const std::string& left,const std::vector<Preference>& preferences,SearchStats& stats,
-        int milliseconds=95,int maxEvaluations=48){
+        int milliseconds=95,int maxEvaluations=384){
     using Clock=std::chrono::steady_clock;
     const auto until=Clock::now()+std::chrono::milliseconds(milliseconds);
     const size_t n=code.size();
-    if(!model || n<2 || n>48 || graph.size()!=n)return {};
+    if(!model || n<2 || n>1024 || graph.size()!=n)return {};
     // D is the original edge score. U is a bounded prior local to this request.
     std::unordered_map<std::string,double> bonus;
     for(const auto& p:preferences){
@@ -80,7 +80,7 @@ static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,i
     };
     // Token-synchronous expansion. Each prefix distribution scores every outgoing
     // edge before pruning. An unfinished word must emit all its remaining tokens.
-    for(int depth=0;depth<64 && !beam.empty();++depth){
+    for(int depth=0;depth<128 && !beam.empty();++depth){
         if(Clock::now()>=until){stats.expired=true;return {};}
         std::vector<fxlang::Tokens> batch;
         for(const auto& b:beam){

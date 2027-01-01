@@ -12,8 +12,11 @@ internal class EditorHistory {
         recent=tail(recent+tail(value))
         if(expected>=0)expected+=value.length
     }
-    fun moved(cursor:Int, end:Int){
-        if(cursor!=end || cursor!=expected)reset(if(cursor==end)cursor else -1)
+    // A delayed acknowledgement of commitText is not a user navigation.
+    fun moved(cursor:Int, end:Int):Boolean{
+        if(cursor>=0 && cursor==end && cursor==expected)return false
+        reset(if(cursor==end)cursor else -1)
+        return true
     }
     fun snapshot(before:CharSequence?):String =
         if(before==null)recent else tail(before.toString())

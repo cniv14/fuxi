@@ -20,7 +20,7 @@ internal object LanguageDownload {
                 val hash=a.optString("digest")
                 val name=a.optString("name")
                 val size=a.optLong("size")
-                if(name.matches(Regex("FuxiLang[a-zA-Z0-9._-]{1,50}[.]fxlm")) && size in 20L..104857600L &&
+                if(name.matches(Regex("FuxiLang[a-zA-Z0-9._-]{1,50}[.]fxlm")) && size in 20L..536870912L &&
                     hash.matches(Regex("sha256:[0-9a-f]{64}")) && a.optString("state")=="uploaded")
                     Entry(name,size,hash.substringAfter(':')) else null
             }.sortedByDescending{it.name}

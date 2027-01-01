@@ -301,7 +301,7 @@ internal class FuxiFiles(private val context: Context) {
     fun dictionaryNext(left:String)=(3 downTo 1).flatMap{continuations[left.takeLast(it)].orEmpty()}.distinct().take(8)
     val langDir get()=File(context.filesDir,"fuxilang")
     fun language(id:String):File? = if(id.endsWith(".fxlm") && File(id).name==id)
-        File(langDir,id).takeIf { it.isFile && it.length() in 1L..100L*1024*1024 } else null
+        File(langDir,id).takeIf { it.isFile && it.length() in 1L..512L*1024*1024 } else null
     val predictors get() = File(context.filesDir,"predictors")
     fun predictor(id:String):File? = if(id.endsWith(".bin") && File(id).name==id)
         File(predictors,id).takeIf { it.isFile && it.length() in 1L..NextTransformer.MAX_BYTES.toLong() } else null

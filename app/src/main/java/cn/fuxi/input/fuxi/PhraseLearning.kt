@@ -86,9 +86,11 @@ internal fun englishChoices(code:String, learned:List<String>, dictionary:List<S
     return Choices(listOf(typed),listOf(typed)+priorities.order(matches))
 }
 
+// Leave room for full Pinyin syllables, including while editing a long sentence.
+internal const val MAX_SENTENCE_KEYS=128*8
 internal data class CodeDraft(val value:String,val caret:Int) {
     fun move(delta:Int)=copy(caret=(caret+delta).coerceIn(0,value.length))
-    fun insert(text:String)=if(value.length+text.length>48) this else
+    fun insert(text:String)=if(value.length+text.length>MAX_SENTENCE_KEYS) this else
         CodeDraft(value.substring(0,caret)+text+value.substring(caret),caret+text.length)
     fun erase()=if(caret==0) this else CodeDraft(value.removeRange(caret-1,caret),caret-1)
 }

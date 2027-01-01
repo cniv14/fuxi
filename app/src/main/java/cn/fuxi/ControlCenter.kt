@@ -639,7 +639,7 @@ class ControlCenter : ComponentActivity() {
                                 val n=input.read(buf)
                                 if(n<0)break
                                 total+=n
-                                require(total<=100*1024*1024){"超过 100 MiB"}
+                                require(total<=512*1024*1024){"超过 512 MiB"}
                                 out.write(buf,0,n)
                             }
                         }
@@ -1486,13 +1486,18 @@ class ControlCenter : ComponentActivity() {
             }
             when(candidateTab) {
                 0 -> {
+                    card("上屏方式") {
+                        toggle("仅空格上屏","space_only_commit",false,true)
+                        if(p.flag("space_only_commit",false))
+                            note("伏羲混输中，点选候选、Shift、英文和符号先保留在整句里，按空格一起输入。")
+                    }
                     card("候选栏布局") {
                         val single=p.flag("candidate_single",false)
                         line {
                             button("单列",single) { p.set("candidate_single",true); show() }
                             button("双列",!single) { p.set("candidate_single",false); show() }
                         }
-                        note(if(single) "一行横排候选，首选项可提交整句。点上方的蓝色编码切换选词位置。"
+                        note(if(single) "一行横排候选。点上方的蓝色编码切换选词位置。"
                             else "整句悬浮在候选上方，空闲时只保留一行工具栏。")
                         toggle("显示整句编码","show_code",true,true)
                         if(!single) {

@@ -16,7 +16,7 @@
 #include <arm_neon.h>
 #endif
 namespace {
-constexpr int D=192,T=144,L=10;
+constexpr int D=192,T=144,L=10,MaxDim=768;
 float dot(const float* a,const float* b,int n){
 #ifdef __aarch64__
     float32x4_t x=vdupq_n_f32(0),y=x;
@@ -66,17 +66,25 @@ static_assert(sizeof(QBlock)==D+4);
 
 struct Decoder {
     int vocab,window,layers,headOffset;
+    const int D;
+    const float* mapped=nullptr;
+    std::vector<float> scratch;
+#ifndef FXL_DESKTOP
+    jobject owner=nullptr;
+#endif
     int widths[L]{};
     std::array<int,65536> tokenId;
-    struct Branch { bool pending=false; float k[L][D],v[L][D];std::vector<float> probs; };
+    struct Branch { bool pending=false; float k[L][MaxDim],v[L][MaxDim];std::vector<float> probs; };
     std::map<fxlang::Tokens,Branch> branches;
-    float hidden[D];
+    float hidden[MaxDim];
     std::vector<float> w;
     std::vector<QBlock> quant;
     std::map<std::string,fxlang::Tokens> edges;
     int prev[T]{},cached=0;
-    float k[L][T][D],v[L][T][D];
-    Decoder(const uint8_t* data,size_t len){
+    float k[L][T][MaxDim],v[L][T][MaxDim];
+    Decoder(const uint8_t* data,size_t len,bool borrow=false)
+         :D(len<4?192:!memcmp(data,"FXE1",4)?384:!memcmp(data,"FXF1",4)?576:
+            (!memcmp(data,"FXD1",4)||!memcmp(data,"FXG1",4))?768:192){
         int header[5]; if(len<20)throw std::runtime_error("header");
         memcpy(header,data,20);vocab=header[1];window=header[3];
         const bool packed=data[3]=='8';
@@ -90,12 +98,16 @@ struct Decoder {
             case 'A':layers=8;ratio=6;break;
             case 'B':layers=10;ratio=7;break;
             case 'C':layers=10;ratio=8;break;
+            case 'D':case 'E':case 'F':case 'G':
+                if(packed)throw std::runtime_error("precision");
+                layers=10;ratio=kind=='D'?5:kind=='G'?3:4;break;
             default:throw std::runtime_error("architecture");
         }
         if(vocab<64||vocab>16384||header[2]!=D||(window!=32 && window!=T)||header[4]!=layers)throw std::runtime_error("format");
         headOffset=(vocab+window)*D+2*D;
         for(int l=0;l<layers;l++){
-            widths[l]=(ratio+(kind=='C' && l%2))*D;
+            widths[l]=(ratio+(kind=='C' && l%2)+(kind=='D' && l>=3)+
+                       (kind=='E' && l>0)+(kind=='F' && l%2)+(kind=='G' && l>=4))*D;
             headOffset+=4*D*D+2*widths[l]*D+4*D;
         }
         size_t count=headOffset+vocab*D;
@@ -109,12 +121,19 @@ struct Decoder {
             memcpy(quant.data(),data+20+vocab*2,quant.size()*sizeof(QBlock));
             for(auto& block:quant)if(!std::isfinite(block.scale)||block.scale<0||block.scale>1.01f)
                 throw std::runtime_error("invalid quantized weight");
+        }else if(borrow && D>192 && (20+vocab*2)%alignof(float)==0){
+            // The JNI handle holds the read-only mapping alive until closeNative.
+            scratch.resize(32*D*8);
+            mapped=reinterpret_cast<const float*>(data+20+vocab*2);
+            for(size_t i=0;i<count;i++)if(!std::isfinite(mapped[i])||std::abs(mapped[i])>128)
+                throw std::runtime_error("weights");
         }else{
             w.resize(count);memcpy(w.data(),data+20+vocab*2,count*4);
             for(float x:w)if(!std::isfinite(x)||std::abs(x)>128)throw std::runtime_error("weights");
         }
     }
     float weight(int index) const{
+        if(mapped)return mapped[index];
         if(quant.empty())return w[index];
         const auto& block=quant[index/D];
         return block.values[index%D]*block.scale;
@@ -123,7 +142,7 @@ struct Decoder {
     void project(int offset,const float* const* inputs,float* const* outputs,int batch,int width,int rows) const{
         if(quant.empty()){
             for(int j=0;j<rows;++j){
-                auto row=w.data()+offset+j*width;
+                auto row=(mapped?mapped:w.data())+offset+j*width;
                 for(int b=0;b<batch;b++)outputs[b][j]=dot(inputs[b],row,width);
             }
         }else{
@@ -141,18 +160,99 @@ struct Decoder {
         }
     }
 
+    // Read each FP32 weight row once for the entire uncached block. Keep the
+    // causal attention loop ordered so no token can attend to a later token.
+    void prefillRows(const int* ids,int begin,int count,float* logits){
+        constexpr int Batch=32;
+        float* x=scratch.data();
+        float* h=x+Batch*D;
+        float* u=h+Batch*D;
+        int offset=(vocab+window)*D;
+        for(int i=0;i<count;i++){
+            for(int j=0;j<D;j++)
+                x[i*D+j]=mapped[ids[begin+i]*D+j]+mapped[(vocab+begin+i)*D+j];
+        }
+        auto normalize=[&](){
+            for(int i=0;i<count;i++){
+                auto row=x+i*D;
+                float mean=0,var=0;
+                for(int j=0;j<D;j++)mean+=row[j];
+                mean/=D;
+                for(int j=0;j<D;j++)var+=(row[j]-mean)*(row[j]-mean);
+                float inv=1/std::sqrt(var/D+1e-5f);
+                for(int j=0;j<D;j++)h[i*D+j]=(row[j]-mean)*inv*mapped[offset+j]+mapped[offset+D+j];
+            }
+            offset+=2*D;
+        };
+        auto linear=[&](const float* src,int width,float* dst,int rows){
+            const float* inputs[Batch];float* outputs[Batch];
+            for(int i=0;i<count;i++){
+                inputs[i]=src+i*width;
+                outputs[i]=dst+i*rows;
+            }
+            project(offset,inputs,outputs,count,width,rows);
+            offset+=width*rows;
+        };
+        for(int l=0;l<layers;l++){
+            normalize();
+            linear(h,D,u,3*D);
+            for(int i=0;i<count;i++){
+                const int t=begin+i;
+                auto q=u+i*3*D;
+                std::copy_n(q+D,D,k[l][t]);
+                std::copy_n(q+2*D,D,v[l][t]);
+                for(int r=0;r<D;r+=32){
+                    float scores[T],peak=-INFINITY,z=0;
+                    for(int j=0;j<=t;j++){
+                        scores[j]=dot(q+r,k[l][j]+r,32)*0.1767766953f;
+                        peak=std::max(peak,scores[j]);
+                    }
+                    for(int j=0;j<=t;j++)z+=(scores[j]=std::exp(scores[j]-peak));
+                    auto a=h+i*D+r;
+                    std::fill_n(a,32,0.f);
+                    for(int j=0;j<=t;j++)for(int c=0;c<32;c++)a[c]+=scores[j]/z*v[l][j][r+c];
+                }
+            }
+            linear(h,D,u,D);
+            for(int i=0;i<count*D;i++)x[i]+=u[i];
+            normalize();
+            linear(h,D,u,widths[l]);
+            for(int i=0;i<count*widths[l];i++)u[i]=std::max(0.f,u[i]);
+            linear(u,widths[l],h,D);
+            for(int i=0;i<count*D;i++)x[i]+=h[i];
+        }
+        {
+            normalize();
+            std::copy_n(h+(count-1)*D,D,hidden);
+            if(logits){
+                const float* input=hidden;
+                project(headOffset,&input,&logits,1,D,vocab);
+            }
+        }
+    }
+
+
     void eval(const int* ids,int n,float* logits){
         int start=0;
         while(start<cached && start<n-1 && prev[start]==ids[start])++start;
-        float x[D],h[D],q[D*3],a[D],u[D*9],b[D];
+        if(mapped && n-start>1){
+            for(int at=start;at<n;at+=32){
+                int count=std::min(32,n-at);
+                prefillRows(ids,at,count,at+count==n?logits:nullptr);
+            }
+            cached=n;
+            memcpy(prev,ids,n*sizeof(int));
+            return;
+        }
+        float x[MaxDim],h[MaxDim],q[MaxDim*3],a[MaxDim],u[MaxDim*6],b[MaxDim];
         int p=0;
         auto linear=[&](const float* input,int width,float* out,int rows){
             project(p,&input,&out,1,width,rows);p+=width*rows;
         };
         auto norm=[&](){
             float mean=0,var=0;
-            for(float f:x)mean+=f;mean/=D;
-            for(float f:x)var+=(f-mean)*(f-mean);
+            for(int i=0;i<D;i++)mean+=x[i];mean/=D;
+            for(int i=0;i<D;i++)var+=(x[i]-mean)*(x[i]-mean);
             float inv=1/std::sqrt(var/D+1e-5f);
             for(int i=0;i<D;i++)h[i]=(x[i]-mean)*inv*weight(p+i)+weight(p+i+D);
             p+=2*D;
@@ -162,7 +262,7 @@ struct Decoder {
             p=(vocab+window)*D;
             for(int l=0;l<layers;l++){
                 norm();linear(h,D,q,D*3);
-                memcpy(k[l][t],q+D,sizeof(x));memcpy(v[l][t],q+2*D,sizeof(x));
+                memcpy(k[l][t],q+D,D*sizeof(float));memcpy(v[l][t],q+2*D,D*sizeof(float));
                 for(int r=0;r<D;r+=32){
                     float scores[T],peak=-INFINITY,z=0;
                     for(int j=0;j<=t;j++){
@@ -182,7 +282,7 @@ struct Decoder {
                 for(int i=0;i<D;i++)x[i]+=b[i];
             }
         }
-        norm();memcpy(hidden,h,sizeof(h));if(logits)linear(h,D,logits,vocab);
+        norm();memcpy(hidden,h,D*sizeof(float));if(logits)linear(h,D,logits,vocab);
         cached=n;memcpy(prev,ids,n*sizeof(int));
     }
 
@@ -262,13 +362,22 @@ extern "C" JNIEXPORT jlong JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_openNative(
     auto p=static_cast<uint8_t*>(e->GetDirectBufferAddress(buf));
     auto size=e->GetDirectBufferCapacity(buf);
     if(!p||size<20)return 0;
-    try{return reinterpret_cast<jlong>(new Decoder(p,size));}catch(...){return 0;}
+    try{
+        auto model=std::make_unique<Decoder>(p,size,true);
+        if(model->mapped){
+            model->owner=e->NewGlobalRef(buf);
+            if(!model->owner)return 0;
+        }
+        return reinterpret_cast<jlong>(model.release());
+    }catch(...){return 0;}
 }
 extern "C" JNIEXPORT void JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_resetNative(JNIEnv*,jobject,jlong handle){
     fxlang::clearSearch(handle);
 }
-extern "C" JNIEXPORT void JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_closeNative(JNIEnv*,jobject,jlong handle){
-    delete reinterpret_cast<Decoder*>(handle);
+extern "C" JNIEXPORT void JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_closeNative(JNIEnv* e,jobject,jlong handle){
+    auto model=reinterpret_cast<Decoder*>(handle);
+    if(model && model->owner)e->DeleteGlobalRef(model->owner);
+    delete model;
 }
 extern "C" JNIEXPORT jfloatArray JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_logitsNative(JNIEnv* e,jobject,jlong handle,jintArray ids){
     auto* model=reinterpret_cast<Decoder*>(handle);int n=e->GetArrayLength(ids);
@@ -317,7 +426,8 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
     auto& model=*reinterpret_cast<Decoder*>(handle);
     auto& cache=model.branches;
     if(cache.size()+std::min<size_t>(3,prefixes.size())>96)cache.clear();
-    float hidden[3][D];
+    const int D=model.D;
+    float hidden[3][MaxDim];
     const float* inputs[3];
     float* outputs[3];
     int count=0;

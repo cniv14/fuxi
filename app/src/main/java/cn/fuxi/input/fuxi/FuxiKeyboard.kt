@@ -76,6 +76,31 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private var direct=false
     private var latin=false
     private val literalInput get()=direct || latin
+    private val spaceOnly get()=!direct && !pure && searchPanel==null && prefs.flag("space_only_commit",false)
+    private fun roomFor(keys:Int,extraChars:Int=1):Boolean{
+        val locked=fixed.sumOf{it.text.codePointCount(0,it.text.length)}
+        val tail=choices?.text.orEmpty()
+        val size=locked+tail.codePointCount(0,tail.length)
+        if(groups.size+keys<=MAX_SENTENCE_KEYS && size+extraChars<=128)return true
+        toast("整句已达上限，请按空格确认或退格修改")
+        return false
+    }
+    // Literal segments never become dictionary queries or reopen as Chinese codes.
+    private fun stageLiteral(text:String){
+        if(text.isEmpty())return
+        if(waiting || resolvingGlide){deferredInput.add { stageLiteral(text) };return}
+        if(!roomFor(text.length,text.codePointCount(0,text.length)))return
+        if(pending.isNotEmpty())commit()
+        var at=0
+        while(at<text.length){
+            val end=text.offsetByCodePoints(at,1)
+            val part=text.substring(at,end)
+            fixed.add(Segment(part,part,"literal"))
+            groups.addAll(part.map { it.toString() })
+            at=end
+        }
+        refresh()
+    }
     private var upperQuery=false
     private val uppercaseLookup get()=!literalInput && draft==null && searchPanel==null &&
         prefs.flag("reverse_code",false) && prefs.flag("reverse_upper",false) &&
@@ -609,7 +634,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             directEnglish(if(upper) code.replaceFirstChar { it.uppercase() } else code)
             return
         }
-        if(englishRun || pending.length+code.length>48 && !nativeInput) commit()
+        if(englishRun)commit()
+        if(!nativeInput && !roomFor(code.length))return
         if(nativeInput && composing) { afterNativeCommit { shifted=upper;spell(code) };return }
         if(upper) upperQuery=true
         if(nativeInput) { action("code:"+code);return }
@@ -672,7 +698,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(simple || !ThemeParts.wheel(ime) || !prefs.flag("symbol_wheel"))return null
         val forms=numberForms(digit)
         val shell=Orbit(source,forms.keys.toList(),prefs,numbers=forms.values.toList(),digit=digit) {
-            ime.commitText(forms.values.flatten()[it])
+            if(spaceOnly)stageLiteral(forms.values.flatten()[it]) else ime.commitText(forms.values.flatten()[it])
         }
         numberMenu=shell.takeIf { it.open(x,y) }
         return numberMenu
@@ -933,7 +959,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             options.all { it.length==1 }
         val fusion=if(prefs.localLang && prefs.flag("lang_search",false) && prefs.student &&
             personal && !upperQuery && !english && index==null && !latin &&
-            code.length in 2..48 && code.all{it in 'a'..'z'} && selection.all{it.scheme!=null} &&
+            code.length in 2..MAX_SENTENCE_KEYS && code.all{it in 'a'..'z'} && selection.all{it.scheme!=null} &&
             boundaries.isEmpty() && activeJoins.isEmpty() && glided.isEmpty() && options.all{it.length==1} &&
             ime.currentInputEditorInfo?.let{permitsHistory(it) &&
                 it.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS==0}==true)System.nanoTime() else 0L
@@ -1192,7 +1218,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val offline=prefs.localLang
         val model=if(offline && prefs.student)files.language(prefs.string("lang_file")) else null
         val cloud=CloudProtocol.eligible(code,if(offline)model!=null else prefs.flag("cloud_on",false),personal,latin) && !prefs.pure && fieldAllowed()
-        val localAllowed=model!=null && code.matches(Regex("[a-z]{1,40}")) && personal && !latin && !upperQuery && !prefs.pure && fieldAllowed()
+        val localAllowed=model!=null && code.isNotEmpty() && code.length<=MAX_SENTENCE_KEYS && code.all{it in 'a'..'z'} && personal && !latin && !upperQuery && !prefs.pure && fieldAllowed()
         if(offline && !localAllowed)return
         if(!offline && !cloud && prefs.string("rank_mode","local")=="local")return
         val menu=RankedMenu(choices ?: return,priorities)
@@ -1313,6 +1339,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     }
 
     private fun edit(index:Int) {
+        if(fixed.getOrNull(index)?.scheme=="literal")return
         if(englishRun) { beginCodeEdit(index); return }
         if(nativeInput) return
         if(index !in (fixed+choices?.sentence.orEmpty()).indices || waiting) return
@@ -1388,6 +1415,12 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             typing.chinese && key=="'" -> if(nextSingleClose) "’" else "‘"
             else -> typing.key(key,numbers && !editing)
         }
+        if(spaceOnly && key!=" "){
+            stageLiteral(value)
+            if(key=="\"")nextDoubleClose=!nextDoubleClose
+            if(key=="'")nextSingleClose=!nextSingleClose
+            return
+        }
         if(ime.commitText(value)) {
             if(key=="\"") nextDoubleClose=!nextDoubleClose
             if(key=="'") nextSingleClose=!nextSingleClose
@@ -1409,25 +1442,36 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         edits=0
     }
 
-    private fun commit(raw:Boolean=false,partial:Boolean=false) {
+    private fun commit(raw:Boolean=false,partial:Boolean=false,confirm:Boolean=false) {
         if (!composing) return
         if(nativeInput) { nativeSend(RimeSession.COMMIT); return }
         if (partial && !raw && !englishRun && custom && pending.isNotEmpty()) {
             val first=choices!!.sentence.first()
             if(choices!!.sentence.size==1 && first.code.length<pending.length) { lock(first,false); return }
         }
-        val code=fixed.joinToString("") { it.code }+pending
-        val parts=if(englishRun && (raw || choices==null)) listOf(Segment(code,code,"english")) else if(raw) listOf(Segment(code,code,"raw")) else fixed+choices?.sentence.orEmpty().let { parts ->
-            val tail=pending.drop(parts.sumOf { it.code.length })
-            if(tail.isEmpty()) parts else parts+Segment(tail,tail,"raw")
+        val tail=when {
+            pending.isEmpty() -> emptyList()
+            englishRun && (raw || choices==null) -> listOf(Segment(pending,pending,"english"))
+            raw -> listOf(Segment(pending,pending,"raw"))
+            else -> choices?.sentence.orEmpty().let { parts ->
+                val rest=pending.drop(parts.sumOf { it.code.length })
+                if(rest.isEmpty())parts else parts+Segment(rest,rest,"raw")
+            }
         }
-        val text=parts.joinToString("") { it.text }
-        val output=if(raw || englishRun) text else typing.text(text)
+        if(spaceOnly && !confirm){
+            fixed.addAll(tail)
+            pending=""
+            refresh()
+            return
+        }
+        val parts=fixed+tail
+        val output=if(raw && !spaceOnly)parts.joinToString(""){it.code}
+            else parts.joinToString("") { if(it.scheme=="literal" || englishRun || raw)it.text else typing.text(it.text) }
         if(ime.commitText(output)) {
             nextAfter(output)
             logOutput(output,if(raw) "raw" else "conversion",parts)
             if(!raw || englishRun) record(parts)
-        }
+        }else return
         if(raw) { prior=emptyList(); elapsed=0; edits=0; previous=0 }
         fixed.clear()
         original=emptyList()
@@ -1512,7 +1556,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             return
         }
         if(nativeInput && composing) { afterNativeCommit { englishSwipe(value) }; return }
-        if(!englishRun || pending.length>=48) {
+        if(!roomFor(value.length,value.codePointCount(0,value.length)))return
+        if(!englishRun) {
             commit()
             prior=emptyList()
             englishRun=true
@@ -1525,6 +1570,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
 
     private fun beginCodeEdit(index:Int) {
         if(waiting || nativeInput || !composing) return
+        if(fixed.any{it.scheme=="literal"}){toast("混合文本请用退格修改");return}
         val code=fixed.joinToString("") { it.code }+pending
         val parts=fixed+choices?.sentence.orEmpty()
         val caret=if(index in parts.indices) parts.take(index+1).sumOf { it.code.length } else code.length
@@ -1608,6 +1654,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
         if(waiting || deferredInput.isNotEmpty()) deferredInput.add { directEnglish(value) }
         else if(nativeInput) afterNativeCommit { insert() }
+        else if(spaceOnly)stageLiteral(value)
         else { commit(); insert() }
     }
 
@@ -1873,7 +1920,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             return
         }
         if(!nativeInput && letter && Bindings.blocked(key[0],wubiOnly,literalInput)) return
-        if (resolvingGlide || deferredInput.isNotEmpty() || waiting && nativeInput || (waiting && !((letter || groupKey) && pending.length<48) &&
+        if (resolvingGlide || deferredInput.isNotEmpty() || waiting && nativeInput || (waiting && !((letter || groupKey) && groups.size<MAX_SENTENCE_KEYS) &&
                 key !in listOf("⌫","Esc","↵","⇧"))) {
             deferredInput.add { action(key) }
             return
@@ -1967,22 +2014,22 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     showGroup(letters,true)
                     return
                 }
-                if(pending.length>=48) commit()
+                if(!roomFor(1))return
                 groups.add(letters)
                 pending+=letters.first()
                 refresh()
             }
             key.startsWith("code:") -> {
                 val value=key.drop(5)
-                if(literalInput) ime.commitText(value)
-                else if(value.isNotEmpty() && pending.length+value.length<=48 &&
+                if(literalInput){if(spaceOnly)stageLiteral(value) else ime.commitText(value)}
+                else if(value.isNotEmpty() && roomFor(value.length) &&
                     value.none { Bindings.blocked(it,wubiOnly,false) }) {
                     groups.addAll(value.map { it.toString() })
                     pending+=value
                     refresh()
                 }
             }
-            key.startsWith("text:") -> { commit(); prior=emptyList(); ime.commitText(key.drop(5)) }
+            key.startsWith("text:") -> if(spaceOnly)stageLiteral(key.drop(5)) else { commit(); prior=emptyList(); ime.commitText(key.drop(5)) }
             key.startsWith("mode:") -> { commit(); switchMode(key.drop(5)) }
             key=="language" -> switchLanguage()
             key=="reload" -> reloadSchemes()
@@ -1992,7 +2039,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             key=="hide" -> ime.requestHideSelf(0)
             key in listOf("Left","Right","Up","Down") -> cursor(Direction.valueOf(key))
             key.length == 1 && key[0] in 'a'..'z' -> {
-                if (pending.length >= 48) commit()
+                if(!roomFor(1))return
                 // Rime always receives ASCII, even when the keycap is full width.
                 groups.add(key)
                 pending += key
@@ -2010,13 +2057,17 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                         joins.removeAll { it.end>groups.size }
                         pending = pending.dropLast(1)
                     }
-                    fixed.isNotEmpty() -> pending = fixed.removeAt(fixed.lastIndex).code
+                    fixed.isNotEmpty() -> {
+                        val last=fixed.removeAt(fixed.lastIndex)
+                        if(last.scheme=="literal")repeat(last.code.length){ groups.removeAt(groups.lastIndex) }
+                        else pending=last.code
+                    }
                     else -> { record(emptyList()); return ime.handleBackspaceDirectly() }
                 }
                 refresh()
             }
             key == "Esc" && composing -> reset()
-            key == " " && composing -> commit(partial=true)
+            key == " " && composing -> commit(partial=!spaceOnly,confirm=true)
             key == "↵" && composing -> commit(raw = true)
             key == "Tab" && pending.isNotEmpty() -> lock(choices!!.sentence.first(), false)
             key == "123" || key == "ABC" -> {
@@ -2142,7 +2193,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         if(!keepContext)nextContext=""
     }
     fun editorCaretMoved(start:Int,end:Int){
-        history.moved(start,end)
+        if(!history.moved(start,end))return
         freezeRank()
         if(!nextSnapshotActive)return
         val visible=nextWords.isNotEmpty()
@@ -2166,9 +2217,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             // Wait for the editor to apply commitText. Never request monitoring.
             kotlinx.coroutines.delay(32)
             if(epoch!=predictionEpoch || !personal || composing || !prefs.flag("next_enabled") || connection!==ime.currentInputConnection)return@launch
-            nextSnapshotActive=true
             val suffix=value.takeLast(10)
-            val left=editorPrefix(connection)
+            var left=editorPrefix(connection)
+            // Some apps update the text after the cursor notification. Never reuse another field.
+            for(delayMs in listOf(40L,80L,120L)){
+                if(left.endsWith(suffix))break
+                kotlinx.coroutines.delay(delayMs)
+                if(epoch!=predictionEpoch || composing || connection!==ime.currentInputConnection || !personal)return@launch
+                left=editorPrefix(connection)
+            }
+            nextSnapshotActive=true
             if(epoch!=predictionEpoch || !personal || composing || !prefs.flag("next_enabled") || connection!==ime.currentInputConnection)return@launch
             if(!left.endsWith(suffix) || left.takeLast(128).none{it in '一'..'鿿' || (prefs.localLang && it in 'a'..'z') || (prefs.localLang && it in 'A'..'Z')})return@launch
             val predictorRevision=ModelFiles.predictors.revision
@@ -2183,14 +2241,18 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                     runCatching{predictor(id)}.getOrNull() else null
                 val words=try {
                     when {
-                        model!=null -> OfflineLM.generate(model,left,"",emptyList(),{c,_->files.reverse(c,Scheme.Pinyin)}){job.isActive}
+                        model!=null -> OfflineLM.generate(model,left,"",emptyList(),{c,_->
+                            runCatching { files.reverse(c,Scheme.Pinyin) }.getOrNull()
+                        }){job.isActive}
                         loaded!=null -> loaded.localPrediction(left,"",mode=="shared"){job.isActive}
                         else -> files.dictionaryNext(left)
                     }
                 }catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
-                loaded to words
+                val fallback=if(words.isEmpty() && useOffline && job.isActive)
+                    runCatching { files.dictionaryNext(left) }.getOrDefault(emptyList()) else words
+                loaded to fallback
             }
-            if(langId!=prefs.string("lang_file") || !nextSnapshotActive || preview.touching || preview.browsing)return@launch
+            if(langId!=prefs.string("lang_file") || !nextSnapshotActive)return@launch
             if(epoch!=predictionEpoch || !prefs.flag("next_enabled"))return@launch
             if(predictorRevision!==ModelFiles.predictors.revision || id!=prefs.string("next_model","large") || mode!=prefs.string("predict_mode"))return@launch
             if(!personal || composing || context!=nextContext || connection!==ime.currentInputConnection || !isShown)return@launch
@@ -2244,6 +2306,20 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             removeCallbacks(expireTip);postDelayed(expireTip,remaining+10)
             return
         }
+        if(nextWords.isNotEmpty() && personal && !editing && !panel && !waiting && prefs.flag("next_enabled")){
+            strip.visibility=GONE
+            preview.visibility=VISIBLE
+            preview.nativeFrame=null
+            val words=nextWords.map { Segment(it,"","prediction") }
+            preview.render(emptyList(),"",Choices(emptyList(),words),pick={ item ->
+                if(!composing && personal && prefs.flag("next_enabled") && item.text in nextWords &&
+                    (predictionPermission==null || predictionPermission==AiProfiles(ime).predictGrant &&
+                        prefs.string("predict_mode") in listOf("llm","auto")) && (spaceOnly || ime.commitText(item.text))){
+                    if(spaceOnly)stageLiteral(item.text) else {nextAfter(item.text);render()}
+                }
+            },cancel={forgetNext();render()},prediction=true)
+            return
+        }
         val tip=RecentClip.current()
         if(tip!=null && !panel && !editing && prefs.flag("clip_suggest") && !prefs.flag("private",false)
             && ime.currentInputEditorInfo?.let { clipAllowed(it) }==true) {
@@ -2268,21 +2344,6 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             icon(R.drawable.ic_clip_close,"关闭复制提示") { RecentClip.consume(tip);render() }
             removeCallbacks(expireTip)
             postDelayed(expireTip,(tip.at+120001-System.currentTimeMillis()).coerceAtLeast(100))
-            return
-        }
-        if(nextWords.isNotEmpty() && personal && !editing && !panel && !waiting && prefs.flag("next_enabled")){
-            strip.visibility=GONE
-            preview.visibility=VISIBLE
-            preview.nativeFrame=null
-            val words=nextWords.map { Segment(it,"","prediction") }
-            preview.render(emptyList(),"",Choices(emptyList(),words),pick={ item ->
-                if(!composing && personal && prefs.flag("next_enabled") && item.text in nextWords &&
-                    (predictionPermission==null || predictionPermission==AiProfiles(ime).predictGrant &&
-                        prefs.string("predict_mode") in listOf("llm","auto")) && ime.commitText(item.text)){
-                    nextAfter(item.text)
-                    render()
-                }
-            },cancel={forgetNext();render()},prediction=true)
             return
         }
         val items=if(painter.polar && personal && panelTools.isNotEmpty())panelTools else layout.toolbar
@@ -2706,7 +2767,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         } else {
             commit()
             prior=emptyList()
-            if(ime.commitText(value) && value.length<=8) logOutput(value,"palette")
+            if(spaceOnly)stageLiteral(value) else if(ime.commitText(value) && value.length<=8) logOutput(value,"palette")
         }
     }
 

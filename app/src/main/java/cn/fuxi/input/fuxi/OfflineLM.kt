@@ -51,7 +51,7 @@ internal object OfflineLM {
     private fun open(file:File):Triple<Long,String,Int>{
         System.loadLibrary("fuxi")
         return file.inputStream().channel.use {
-            require(it.size() in 20L..100L*1024*1024)
+            require(it.size() in 20L..512L*1024*1024)
             val bytes=it.map(FileChannel.MapMode.READ_ONLY,0,it.size()).order(ByteOrder.LITTLE_ENDIAN)
             val n=bytes.getInt(4)
             require(n in 64..16384 && 20+2*n<=bytes.limit())
@@ -148,7 +148,7 @@ internal object OfflineLM {
             }
             for(i in scores.best(all,8))complete.add(Beam(alphabet[i].toString(),0,scores[i]))
         }else{
-            if(code.length>40)return emptyList()
+            if(code.length>MAX_SENTENCE_KEYS)return emptyList()
             for(scheme in schemes){
                 val index=spellings[scheme] ?: run {
                     val map=mutableMapOf<String,MutableList<Int>>()
@@ -161,7 +161,7 @@ internal object OfflineLM {
                     map
                 }
                 var beam=listOf(Beam("",0,0f))
-                for(depth in 0 until 10){
+                for(depth in 0 until 128){
                     val next=mutableListOf<Beam>()
                     for(b in beam){
                         if(!active())return emptyList()
@@ -184,7 +184,7 @@ internal object OfflineLM {
         for((i,b) in ranked.take(8).withIndex()){
             if(!active())return emptyList()
             out.add(b.text)
-            if(i<(if(code.isEmpty())3 else 1)){
+            if(code.isEmpty() && i<3){
                 var text=b.text
                 var word=""
                 for(j in 1..4){
