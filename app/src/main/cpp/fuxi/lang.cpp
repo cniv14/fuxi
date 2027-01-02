@@ -162,7 +162,8 @@ struct Decoder {
 
     // Read each FP32 weight row once for the entire uncached block. Keep the
     // causal attention loop ordered so no token can attend to a later token.
-    void prefillRows(const int* ids,int begin,int count,float* logits){
+    void prefillRows(const int* ids,int begin,int count,float* logits,
+                     Branch** siblings=nullptr,float (*states)[MaxDim]=nullptr){
         constexpr int Batch=32;
         float* x=scratch.data();
         float* h=x+Batch*D;
@@ -170,7 +171,7 @@ struct Decoder {
         int offset=(vocab+window)*D;
         for(int i=0;i<count;i++){
             for(int j=0;j<D;j++)
-                x[i*D+j]=mapped[ids[begin+i]*D+j]+mapped[(vocab+begin+i)*D+j];
+                x[i*D+j]=mapped[ids[siblings?i:begin+i]*D+j]+mapped[(vocab+begin+(siblings?0:i))*D+j];
         }
         auto normalize=[&](){
             for(int i=0;i<count;i++){
@@ -197,10 +198,16 @@ struct Decoder {
             normalize();
             linear(h,D,u,3*D);
             for(int i=0;i<count;i++){
-                const int t=begin+i;
+                // Siblings all attend to the same parent. Only their last KV
+                // row differs, and must be saved before the next sibling runs.
+                const int t=begin+(siblings?0:i);
                 auto q=u+i*3*D;
                 std::copy_n(q+D,D,k[l][t]);
                 std::copy_n(q+2*D,D,v[l][t]);
+                if(siblings){
+                    std::copy_n(q+D,D,siblings[i]->k[l]);
+                    std::copy_n(q+2*D,D,siblings[i]->v[l]);
+                }
                 for(int r=0;r<D;r+=32){
                     float scores[T],peak=-INFINITY,z=0;
                     for(int j=0;j<=t;j++){
@@ -224,6 +231,7 @@ struct Decoder {
         {
             normalize();
             std::copy_n(h+(count-1)*D,D,hidden);
+            if(states)for(int i=0;i<count;i++)std::copy_n(h+i*D,D,states[i]);
             if(logits){
                 const float* input=hidden;
                 project(headOffset,&input,&logits,1,D,vocab);
@@ -422,15 +430,54 @@ static Tokens windowIds(const Decoder& model,const Tokens& text){
     ids.insert(ids.end(),text.end()-std::min<size_t>(text.size(),model.window-1),text.end());
     return ids;
 }
+int missingRows(intptr_t handle,const std::vector<Tokens>& prefixes){
+    auto& model=*reinterpret_cast<Decoder*>(handle);
+    int count=0;
+    for(const auto& text:prefixes)
+        if(!model.branches.count(windowIds(model,text)))++count;
+    // A wholesale eviction will make previously cached rows cold too.
+    return model.branches.size()+count>96?int(prefixes.size()):count;
+}
 void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
     auto& model=*reinterpret_cast<Decoder*>(handle);
     auto& cache=model.branches;
-    if(cache.size()+std::min<size_t>(3,prefixes.size())>96)cache.clear();
+    if(cache.size()+std::min<size_t>(3,prefixes.size())>96 &&
+       cache.size()+missingRows(handle,prefixes)>96)cache.clear();
     const int D=model.D;
     float hidden[3][MaxDim];
     const float* inputs[3];
     float* outputs[3];
     int count=0;
+    // Batch the entire transformer, not just the final projection, when
+    // several legal continuations branch from a resident KV prefix.
+    if(model.mapped && prefixes.size()>1 && prefixes.size()<=3){
+        std::vector<Tokens> rows;
+        for(const auto& text:prefixes){
+            auto ids=windowIds(model,text);
+            if(cache.count(ids) || std::find(rows.begin(),rows.end(),ids)!=rows.end())continue;
+            rows.push_back(std::move(ids));
+        }
+        if(rows.size()>1 && std::all_of(rows.begin(),rows.end(),[&](const Tokens& ids){
+            return ids.size()==rows.front().size() && int(ids.size())-1<=model.cached &&
+                   std::equal(ids.begin(),ids.end()-1,model.prev);
+        })){
+            Decoder::Branch* nodes[3];
+            int tokens[3];
+            for(auto& ids:rows){
+                auto& node=cache[ids];
+                node.pending=true;
+                node.probs.resize(model.vocab);
+                nodes[count]=&node;
+                tokens[count]=ids.back();
+                inputs[count]=hidden[count];
+                outputs[count++]=node.probs.data();
+            }
+            const int pos=int(rows.back().size())-1;
+            model.prefillRows(tokens,pos,count,nullptr,nodes,hidden);
+            model.cached=pos+1;
+            model.prev[pos]=tokens[count-1];
+        }
+    }
     for(const auto& text:prefixes){
         if(count==3)break;
         auto ids=windowIds(model,text);

@@ -6,6 +6,7 @@
 #ifndef REAL_FXL
 namespace fxlang {
 Tokens tokenize(intptr_t,const std::string& s){return Tokens(s.begin(),s.end());}
+int missingRows(intptr_t,const std::vector<Tokens>& rows){return int(rows.size());}
 void prefill(intptr_t,const std::vector<Tokens>&){}
 Tokens edgeTokens(intptr_t h,const std::string& s){return tokenize(h,s);}
 const std::vector<float>& distribution(intptr_t,const Tokens& s,bool& hit){
@@ -42,6 +43,25 @@ int main(){
     assert(guidedSearch(graph,"ab",1,"",{},stats).front().path.size()==1);
     assert(guidedSearch(graph,"ab",1,"",{{"wubi86","a","a",5,false}},stats).front().path.size()==2);
     assert(guidedSearch(graph,"ab",1,"",{},stats,0).empty());
+    Lattice crowded(3);
+    for(int i=0;i<32;++i)crowded[0].push_back({0,2,"aa","wubi86","full",1.1});
+    crowded[0].push_back({0,1,"x","pinyin","full",.1});
+    crowded[1]={{1,2,"x","pinyin","full",0}};
+    crowded[2]={{2,3,"z","wubi86","full",1}};
+    SearchStats limited;
+    auto partial=guidedSearch(crowded,"abc",1,"",{},limited,1000,1);
+    assert(limited.expired && limited.rounds==1 && limited.completedByDP>0);
+    bool alternate=false;
+    for(const auto& path:partial){
+        size_t end=0;
+        for(auto* edge:path.path){assert(edge->begin==end);end=edge->end;}
+        assert(end==3 && path.text.size()==3);
+        alternate|=path.path.front()->text=="x";
+    }
+    assert(alternate);
+    SearchStats none;
+    assert(guidedSearch(crowded,"abc",1,"",{},none,1000,0).empty());
+    std::cout<<"OK: crowded prefix diversity and complete paths on budget exhaustion\n";
     graph[1].clear();graph[0].pop_back();
     assert(guidedSearch(graph,"ab",1,"",{},stats).empty());
     assert(guidedSearch(graph,"ab",1,"",{{"wubi86","ab","az",2,true}},stats).size()==1);

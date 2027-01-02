@@ -1033,7 +1033,17 @@ struct Engine {
         out << "]}";
         result = out.str();
 #ifdef FX_CAPTURE_GRAPH
-        if(capture && !start && !phrases && !grouped)captured=std::move(graph);
+        if(capture && !start && !phrases && !grouped){
+            // The guided decoder uses this graph for both its forward estimates
+            // and its deadline tail. Calibrate ambiguous Wubi spans once, on
+            // the private capture only. Composed words already carry this prior.
+            for(auto& row:graph)for(auto& e:row){
+                if(e.scheme!="wubi86" || (e.type!="short" && e.type!="full") ||
+                   (e.begin==0 && e.end==n) || e.learned)continue;
+                e.score+=0.65*prior_score(e);
+            }
+            captured=std::move(graph);
+        }
 #endif
     }
 };

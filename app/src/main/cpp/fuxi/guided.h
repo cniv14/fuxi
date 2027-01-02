@@ -9,7 +9,7 @@ struct Preference {
     int frequency;
     bool custom;
 };
-struct SearchStats { int evaluations=0,hits=0,visited=0; bool expired=false; };
+struct SearchStats { int evaluations=0,hits=0,visited=0,rounds=0,completedByDP=0; bool expired=false; };
 using Lattice=std::vector<std::vector<Edge>>;
 struct Guided {
     double decoder=0,language=0,user=0;
@@ -21,6 +21,7 @@ struct Guided {
 static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,intptr_t model,
         const std::string& left,const std::vector<Preference>& preferences,SearchStats& stats,
         int milliseconds=95,int maxEvaluations=384){
+    stats=SearchStats{};
     using Clock=std::chrono::steady_clock;
     const auto until=Clock::now()+std::chrono::milliseconds(milliseconds);
     const size_t n=code.size();
@@ -47,9 +48,11 @@ static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,i
     }
     struct Arc {const Edge* e;double user;fxlang::Tokens tokens;};
     std::vector<std::vector<Arc>> arcs(n);
+    std::vector<const Arc*> bestTail(n,nullptr);
     std::vector<double> suffix(n+1,-INFINITY);
     suffix[n]=0;
     for(size_t i=n;i-->0;){
+        size_t bestIndex=0;
         for(auto& e:graph[i]){
             if(e.begin!=i||e.end<=i||e.end>n||!std::isfinite(suffix[e.end])||
                e.scheme=="raw"||e.scheme=="literal"||e.type=="correction"||
@@ -60,9 +63,12 @@ static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,i
             // A frequent one-key character is weak evidence for the entire
             // composition. Do not reward a path merely for using many short edges.
             double u=it==bonus.end()?0:it->second*double(e.end-i)/n;
-            suffix[i]=std::max(suffix[i],e.score+u+suffix[e.end]);
+            const double tail=e.score+u+suffix[e.end];
+            if(tail>suffix[i]){suffix[i]=tail;bestIndex=arcs[i].size();}
             arcs[i].push_back({&e,u,std::move(tokens)});
         }
+        // Take pointers only after this row has stopped growing.
+        if(!arcs[i].empty())bestTail[i]=&arcs[i][bestIndex];
     }
     if(!std::isfinite(suffix[0]))return {};
     // Up to 128 editor tokens. Remaining positions are reserved for the draft.
@@ -80,18 +86,29 @@ static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,i
     };
     // Token-synchronous expansion. Each prefix distribution scores every outgoing
     // edge before pruning. An unfinished word must emit all its remaining tokens.
+    Clock::duration perRow{};
     for(int depth=0;depth<128 && !beam.empty();++depth){
-        if(Clock::now()>=until){stats.expired=true;return {};}
+        if(Clock::now()>=until){stats.expired=true;break;}
         std::vector<fxlang::Tokens> batch;
         for(const auto& b:beam){
-            if(batch.size()>=3 || int(batch.size())>=maxEvaluations-stats.evaluations)break;
-            auto& prefix=batch.emplace_back(context);
+            auto prefix=context;
             prefix.insert(prefix.end(),b.text.begin(),b.text.end());
+            if(std::find(batch.begin(),batch.end(),prefix)==batch.end())batch.push_back(std::move(prefix));
+        }
+        // Never evaluate only the first segmentation in a round. Prefixes
+        // with identical text share the distribution even at different offsets.
+        const int missing=fxlang::missingRows(model,batch);
+        const auto roundStart=Clock::now();
+        // Cache hits consume neither model passes nor the estimated cost of a
+        // cold row. Only stop between rounds, never midway through a beam.
+        if(missing>maxEvaluations-stats.evaluations ||
+           (missing && perRow.count()>0 && roundStart+perRow*missing>=until)){
+            stats.expired=true;
+            break;
         }
         if(batch.size()>1)fxlang::prefill(model,batch);
         std::vector<State> next;
         for(const auto& b:beam){
-            if(Clock::now()>=until||stats.evaluations>=maxEvaluations){stats.expired=true;return {};}
             fxlang::Tokens prefix=context;
             prefix.insert(prefix.end(),b.text.begin(),b.text.end());
             bool hit=false;
@@ -107,7 +124,7 @@ static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,i
                 const double delta=token<4?0:std::clamp(double(logp[token])+(latin?2.7:5.4),-4.,4.)*(latin?.42:1.);
                 const bool first=!b.inside;
                 const double estimate=b.decoder+b.user+(first?e.score+arc.user:0)+1.10*(b.language+delta)/(2.+b.text.size())+suffix[e.end];
-                if(next.size()>=24 && estimate<next.back().estimate && (e.end!=n || b.offset+1<arc.tokens.size()))return;
+                if(next.size()>=9 && estimate<next.back().estimate && (e.end!=n || b.offset+1<arc.tokens.size()))return;
                 State s=b;
                 if(first){s.path.push_back(&e);s.decoder+=e.score;s.user+=arc.user;s.position=e.end;}
                 s.language+=delta;s.text.push_back(token);s.estimate=estimate;
@@ -116,13 +133,25 @@ static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,i
                 if(!s.inside&&s.position==n){
                     finished.push_back(s);
                 }else{
+                    // Cap siblings before the global cut. A flood of segmentations
+                    // emitting one common character cannot evict every other root.
+                    int siblings=0;
+                    auto last=next.end();
+                    for(auto it=next.begin();it!=next.end();++it)
+                        if(it->text==s.text){last=it;++siblings;}
+                    if(siblings==3){
+                        if(!better(s,*last))return;
+                        next.erase(last);
+                    }
                     auto where=std::upper_bound(next.begin(),next.end(),s,better);
-                    if(where!=next.end()||next.size()<24)next.insert(where,std::move(s));
-                    if(next.size()>24)next.pop_back();
+                    next.insert(where,std::move(s));
+                    if(next.size()>9)next.pop_back();
                 }
             };
             if(b.inside)extend(*b.inside);else for(auto& a:arcs[b.position])extend(a);
         }
+        if(missing)perRow=(Clock::now()-roundStart)/missing;
+        ++stats.rounds;
         beam.clear();
         // One model evaluation per distinct text prefix. Keep several legal
         // segmentations even when they share the first emitted character.
@@ -133,7 +162,27 @@ static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,i
             beam.push_back(std::move(s));
         }
     }
-    if(Clock::now()>=until||!beam.empty()){stats.expired=true;return {};}
+    if(stats.expired && stats.rounds>0){
+        // Complete only legal spans from the last fully scored frontier. A
+        // partially emitted word has already paid its D and U exactly once.
+        // Unscored tokens contribute zero centered evidence, not invented logits.
+        for(auto& b:beam){
+            if(b.inside)b.text.insert(b.text.end(),b.inside->tokens.begin()+b.offset,b.inside->tokens.end());
+            while(b.position<n && b.text.size()<=128){
+                auto* a=bestTail[b.position];
+                if(!a)break;
+                b.path.push_back(a->e);
+                b.decoder+=a->e->score;
+                b.user+=a->user;
+                b.text.insert(b.text.end(),a->tokens.begin(),a->tokens.end());
+                b.position=a->e->end;
+            }
+            if(b.position==n && b.text.size()<=128){
+                finished.push_back(b);
+                ++stats.completedByDP;
+            }
+        }
+    }
     std::stable_sort(finished.begin(),finished.end(),[](const Guided& a,const Guided& b){return a.score()>b.score();});
     // Keep distinct surface forms ahead of alternate segmentations of the
     // same text, without merging paths on token ids (OOV words can collide).

@@ -8,8 +8,34 @@ static std::vector<uint8_t> readFile(const std::string& p){
 }
 int main(int argc,char** argv){
     auto data=readFile(argv[1]);
-    auto model=std::make_unique<Decoder>(data.data(),data.size());
+    auto model=std::make_unique<Decoder>(data.data(),data.size(),true);
     auto id=reinterpret_cast<intptr_t>(model.get());
+    if(argc==3 && std::string(argv[2])=="--batch"){
+        for(const int len:{0,5,128}){
+            fxlang::clearSearch(id);
+            fxlang::Tokens parent(len,6);
+            bool hit=false;
+            fxlang::distribution(id,parent,hit);
+            std::vector<fxlang::Tokens> siblings;
+            for(int t:{7,8,9}){siblings.push_back(parent);siblings.back().push_back(t);}
+            fxlang::prefill(id,siblings);
+            for(auto ids:siblings){
+                for(int step=0;step<2;++step){
+                    auto z=fxlang::distribution(id,ids,hit);
+                    std::vector<float> raw(model->vocab);
+                    fxlang::Tokens full{1};
+                    full.insert(full.end(),ids.begin(),ids.end());
+                    model->cached=0;
+                    model->eval(full.data(),int(full.size()),raw.data());
+                    for(int j=1;j<model->vocab;++j)
+                        assert(std::abs((raw[j]-raw[0])-(z[j]-z[0]))<1e-4);
+                    ids.push_back(10);
+                }
+            }
+            std::cout<<"batch parity "<<len<<" OK"<<std::endl;
+        }
+        return 0;
+    }
     std::string root="app/src/main/res/raw/";
     auto f=readFile(root+"fuxi_pinyin.fxd");
     auto engine=std::make_unique<Engine>();auto& e=*engine;
@@ -21,6 +47,29 @@ int main(int argc,char** argv){
             e.load("wubi86",combined);continue;
         }
         e.load(std::string(w)=="fuxi_english"?"english":std::string(w)=="extra_pinyin"?"pinyin":"wubi86",file);
+    }
+    if(argc==3 && std::string(argv[2])=="--mixed"){
+        const std::string base="qjbfkcqriijsj";
+        for(const auto& code:{base+"pingguo",base+"agjs",std::string("yij"),std::string("woaishanglexuexi")}){
+            const std::string want=code=="yij"?"就是":code=="woaishanglexuexi"?"我爱上了学习":"我最喜欢的水果是苹果";
+            e.decode(code.c_str(),0,"",SIZE_MAX,true);
+            for(int budget:{1,4,384}){
+                fxlang::clearSearch(id);
+                SearchStats stats;
+                auto paths=guidedSearch(e.captured,code,id,"",{},stats,60000,budget);
+                if(paths.empty())return 2;
+                std::string result;
+                size_t end=0;
+                for(auto* edge:paths.front().path){
+                    if(edge->begin!=end || edge->end<=end)return 3;
+                    result+=edge->text;end=edge->end;
+                }
+                std::cout<<code<<" budget="<<budget<<" rounds="<<stats.rounds
+                    <<" dp="<<stats.completedByDP<<" "<<result<<std::endl;
+                if(result!=want || end!=code.size() || !stats.rounds)return 4;
+            }
+        }
+        return 0;
     }
     if(argc==3 && std::string(argv[2])=="--next"){
         std::string text;
