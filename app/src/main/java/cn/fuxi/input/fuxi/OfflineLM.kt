@@ -14,6 +14,7 @@ internal object OfflineLM {
         if(handle!=0L)resetNative(handle)
     }
     private external fun closeNative(handle:Long)
+    private external fun warmRootsNative(handle:Long,parent:IntArray,roots:IntArray)
     private external fun logitsNative(handle:Long,ids:IntArray):FloatArray
     private external fun adaptNative(bytes:ByteBuffer,sample:String):Int
     private external fun searchNative(handle:Long,ticket:Long,input:String,left:ByteArray,personal:Array<String>,session:Long):ByteArray?
@@ -99,9 +100,12 @@ internal object OfflineLM {
         hanPool=(4 until alphabet.length).filter{alphabet[it] in '一'..'鿿' || alphabet[it] in "，。？！、；："}
         latinPool=(4 until alphabet.length).filter{alphabet[it] in 'a'..'z'}
     }
-    private fun logp(context:String):FloatArray{
+    private fun inputIds(context:String):IntArray{
         val text=context.takeLast(window-1)
-        val z=logitsNative(handle,IntArray(1+text.length){if(it==0)1 else ids[text[it-1].code]})
+        return IntArray(1+text.length){if(it==0)1 else ids[text[it-1].code]}
+    }
+    private fun logp(context:String):FloatArray{
+        val z=logitsNative(handle,inputIds(context))
         val high=z.maxOrNull()!!
         var total=0.0
         for(f in z)total+=exp((f-high).toDouble())
@@ -138,10 +142,17 @@ internal object OfflineLM {
         val roots=first.best(pool,8)
         firstPass(roots.map{prefix+alphabet[it]})
         val candidates=roots.map{prefix+alphabet[it] to first[it]}.toMutableList()
-        for(i in roots.take(if(latin)8 else 3)){
-            if(!latin && alphabet[i] !in '一'..'鿿')continue
-            // Keep unlikely roots as single characters without spending more passes on them.
-            if(!latin && first[i]<first[roots.first()]-ln(20f))continue
+        val extensions=if(latin)roots else roots.take(3).filter {
+            alphabet[it] in '一'..'鿿' && first[it]>=first[roots.first()]-ln(20f)
+        }
+        if(!active())return emptyList()
+        // First characters are already visible. Only prefill eligible, uncached
+        // Chinese continuations; the native path requires an exact resident KV.
+        if(!latin && extensions.size>=2 && context.length+1<window){
+            val missing=extensions.filterNot{cache.contains(context+alphabet[it])}
+            if(missing.size>=2)warmRootsNative(handle,inputIds(context),missing.toIntArray())
+        }
+        for(i in extensions){
             var text=prefix+alphabet[i]
             var score=first[i]
             for(step in 1..(if(latin)10 else 4)){

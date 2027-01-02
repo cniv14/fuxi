@@ -196,7 +196,7 @@ struct Decoder {
 #endif
     int widths[L]{};
     std::array<int,65536> tokenId;
-    struct Branch { bool pending=false; float k[L][MaxDim],v[L][MaxDim];std::vector<float> probs; };
+    struct Branch { bool pending=false; float k[L][MaxDim],v[L][MaxDim];std::vector<float> probs,raw; };
     std::map<fxlang::Tokens,Branch> branches;
     float hidden[MaxDim];
     std::vector<float> w;
@@ -431,6 +431,32 @@ struct Decoder {
     }
 
 
+    bool sharedPrediction()const{return mapped && D>=576;}
+    void prediction(const int* ids,int n,float* logits){
+        if(!sharedPrediction() || ids[0]!=1){eval(ids,n,logits);return;}
+        // Preserve the unnormalized head for Kotlin's double-precision softmax.
+        // Only exact BOS + full window keys are reusable, including after edits.
+        fxlang::Tokens key(ids,ids+n);
+        auto handle=reinterpret_cast<intptr_t>(this);
+        if(!branches.count(key))fxlang::prefill(handle,{fxlang::Tokens(ids+1,ids+n)});
+        auto& node=branches.at(key);
+        std::copy_n(node.raw.data(),vocab,logits);
+        node.pending=false;
+    }
+    void warmRoots(const int* parent,int n,const int* roots,int count){
+        // Do not force a cold parent pass or evict the cache for speculation.
+        if(!sharedPrediction() || n<1 || n>=window || parent[0]!=1 ||
+           count<2 || count>3 || n>cached || !std::equal(parent,parent+n,prev))return;
+        std::vector<fxlang::Tokens> paths;
+        for(int i=0;i<count;++i){
+            fxlang::Tokens key(parent,parent+n);
+            key.push_back(roots[i]);
+            if(!branches.count(key))paths.emplace_back(key.begin()+1,key.end());
+        }
+        if(paths.size()>=2 && branches.size()+paths.size()<=96)
+            fxlang::prefill(reinterpret_cast<intptr_t>(this),paths);
+    }
+
     void eval(const int* ids,int n,float* logits){
         int start=0;
         while(start<cached && start<n-1 && prev[start]==ids[start])++start;
@@ -585,7 +611,20 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_logit
     for(int i=0;i<n;i++)if(input[i]<0||input[i]>=model->vocab)return nullptr;
     auto out=e->NewFloatArray(model->vocab);if(!out)return nullptr;
     auto* z=e->GetFloatArrayElements(out,nullptr);if(!z)return nullptr;
-    model->eval(input,n,z);e->ReleaseFloatArrayElements(out,z,0);return out;
+    model->prediction(input,n,z);e->ReleaseFloatArrayElements(out,z,0);return out;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_warmRootsNative(
+        JNIEnv* e,jobject,jlong handle,jintArray parent,jintArray roots){
+    auto* m=reinterpret_cast<Decoder*>(handle);
+    if(!m || !m->sharedPrediction())return;
+    int n=e->GetArrayLength(parent),count=e->GetArrayLength(roots);
+    if(n<1 || n>=m->window || count<2 || count>3)return;
+    int ids[T],tokens[3];
+    e->GetIntArrayRegion(parent,0,n,ids);
+    e->GetIntArrayRegion(roots,0,count,tokens);
+    for(int i=0;i<count;++i)if(tokens[i]<0 || tokens[i]>=m->vocab)return;
+    m->warmRoots(ids,n,tokens,count);
 }
 
 #endif
@@ -638,6 +677,7 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
     float hidden[3][MaxDim];
     const float* inputs[3];
     float* outputs[3];
+    Decoder::Branch* projected[3];
     int count=0;
     // Batch the entire transformer, not just the final projection, when
     // several legal continuations branch from a resident KV prefix.
@@ -658,7 +698,7 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
                 auto& node=cache[ids];
                 node.pending=true;
                 node.probs.resize(model.vocab);
-                nodes[count]=&node;
+                nodes[count]=projected[count]=&node;
                 tokens[count]=ids.back();
                 inputs[count]=hidden[count];
                 outputs[count++]=node.probs.data();
@@ -696,6 +736,7 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
         node.pending=true;
         std::copy_n(model.hidden,D,hidden[count]);
         inputs[count]=hidden[count];
+        projected[count]=&node;
         outputs[count++]=z.data();
         for(int l=0;l<model.layers;l++){
             std::memcpy(node.k[l],model.k[l][n-1],D*sizeof(float));
@@ -707,6 +748,7 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
     model.project(offset,inputs,outputs,count,D,model.vocab);
     for(int i=0;i<count;i++){
         auto z=outputs[i];
+        if(model.sharedPrediction())projected[i]->raw.assign(z,z+model.vocab);
         float high=*std::max_element(z,z+model.vocab),sum=0;
         for(int j=0;j<model.vocab;j++)sum+=std::exp(z[j]-high);
         float norm=high+std::log(sum);

@@ -16,6 +16,8 @@ internal class PredictionCache {
         }
     }
 
+    fun contains(text:String)=rows.containsKey(text)
+
     fun scores(text:String,compute:(String)->FloatArray):FloatArray {
         if(text.length>EditorHistory.LIMIT)return compute(text)
         rows[text]?.let{return it}
