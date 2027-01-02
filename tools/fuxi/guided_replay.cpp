@@ -10,6 +10,30 @@ int main(int argc,char** argv){
     auto data=readFile(argv[1]);
     auto model=std::make_unique<Decoder>(data.data(),data.size(),true);
     auto id=reinterpret_cast<intptr_t>(model.get());
+    if(argc==3 && std::string(argv[2])=="--interrupt"){
+        using Clock=std::chrono::steady_clock;
+        bool hit=false;
+        fxlang::Tokens root={4,5};
+        auto reference=fxlang::distribution(id,root,hit);
+        std::vector<fxlang::Tokens> branches{{4,5,6},{4,5,7},{4,5,8}};
+        fxlang::SearchControl deadline;
+        deadline.deadline=Clock::now()+std::chrono::milliseconds(1);
+        if(fxlang::tryPrefill(id,branches,deadline))return 2;
+        if(model->control || model->branches.size()!=1 || fxlang::missingRows(id,branches)!=3)return 3;
+        if(fxlang::distribution(id,root,hit)!=reference || !hit)return 4;
+        if(!fxlang::tryPrefill(id,branches,{}))return 5;
+        for(auto& t:branches){
+            auto z=fxlang::distribution(id,t,hit);
+            auto full=fxlang::windowIds(*model,t);
+            std::vector<float> raw(model->vocab);
+            model->cached=0;
+            model->eval(full.data(),int(full.size()),raw.data());
+            for(int j=1;j<model->vocab;++j)
+                if(std::abs((raw[j]-raw[0])-(z[j]-z[0]))>=1e-4)return 6;
+        }
+        std::cout<<"OK: interrupted sibling batch, retained parent, clean retry, logit parity"<<std::endl;
+        return 0;
+    }
     if(argc==3 && std::string(argv[2])=="--batch"){
         for(const int len:{0,5,128}){
             fxlang::clearSearch(id);
@@ -47,6 +71,20 @@ int main(int argc,char** argv){
             e.load("wubi86",combined);continue;
         }
         e.load(std::string(w)=="fuxi_english"?"english":std::string(w)=="extra_pinyin"?"pinyin":"wubi86",file);
+    }
+    if(argc==3 && std::string(argv[2])=="--warm-root"){
+        fxlang::clearSearch(id);
+        bool hit=false;
+        fxlang::distribution(id,{},hit);
+        const std::string code="liangzijiuchan";
+        e.decode(code.c_str(),0,"",SIZE_MAX,true);
+        SearchStats stats;
+        auto paths=guidedSearch(e.captured,code,id,"",{},stats,95);
+        if(paths.empty())return 7;
+        std::string result;
+        for(auto* edge:paths.front().path)result+=edge->text;
+        std::cout<<"cached root: "<<result<<" new="<<stats.evaluations<<" hits="<<stats.hits<<std::endl;
+        return stats.evaluations>0 && stats.hits>0 && result=="量子纠缠"?0:8;
     }
     if(argc==3 && std::string(argv[2])=="--mixed"){
         const std::string base="qjbfkcqriijsj";

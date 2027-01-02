@@ -64,7 +64,14 @@ struct QBlock {
 static_assert(sizeof(QBlock)==D+4);
 
 
+struct SearchInterrupted {};
 struct Decoder {
+    // Access to this decoder is serialized by OfflineLM. This pointer is
+    // scoped to a guided prefill; other inference never inherits its budget.
+    const fxlang::SearchControl* control=nullptr;
+    void checkpoint(int row)const{
+        if(control && !(row%128) && control->stop())throw SearchInterrupted{};
+    }
     int vocab,window,layers,headOffset;
     const int D;
     const float* mapped=nullptr;
@@ -142,6 +149,7 @@ struct Decoder {
     void project(int offset,const float* const* inputs,float* const* outputs,int batch,int width,int rows) const{
         if(quant.empty()){
             for(int j=0;j<rows;++j){
+                checkpoint(j);
                 auto row=(mapped?mapped:w.data())+offset+j*width;
                 for(int b=0;b<batch;b++)outputs[b][j]=dot(inputs[b],row,width);
             }
@@ -151,6 +159,7 @@ struct Decoder {
             for(int b=0;b<batch;b++)for(int k=0;k<blocks;k++)q[b][k].pack(inputs[b]+k*D);
             auto row=quant.data()+offset/D;
             for(int j=0;j<rows;j++,row+=blocks){
+                checkpoint(j);
                 for(int b=0;b<batch;b++){
                     float sum=0;
                     for(int k=0;k<blocks;k++)sum+=row[k].product(q[b][k]);
@@ -521,6 +530,35 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
         float norm=high+std::log(sum);
         for(int j=0;j<model.vocab;j++)z[j]-=norm;
     }
+}
+bool tryPrefill(intptr_t handle,const std::vector<Tokens>& prefixes,const SearchControl& control){
+    if(control.stop())return false;
+    auto& model=*reinterpret_cast<Decoder*>(handle);
+    // Pre-evict here so the rollback list also covers entries evicted on this call.
+    if(model.branches.size()+missingRows(handle,prefixes)>96)model.branches.clear();
+    std::vector<Tokens> fresh;
+    for(const auto& t:prefixes){
+        auto key=windowIds(model,t);
+        if(!model.branches.count(key))fresh.push_back(std::move(key));
+    }
+    if(fresh.empty())return true;
+    struct Scope {
+        Decoder& m;
+        std::vector<Tokens>& keys;
+        bool done=false;
+        ~Scope(){
+            m.control=nullptr;
+            if(done)return;
+            m.cached=0;
+            for(const auto& key:keys)m.branches.erase(key);
+        }
+    } scope{model,fresh};
+    model.control=&control;
+    try{
+        prefill(handle,prefixes);
+        scope.done=true;
+        return true;
+    }catch(const SearchInterrupted&){return false;}
 }
 const std::vector<float>& distribution(intptr_t handle,const Tokens& text,bool& hit){
     auto& model=*reinterpret_cast<Decoder*>(handle);

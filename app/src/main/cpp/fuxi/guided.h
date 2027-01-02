@@ -20,12 +20,12 @@ struct Guided {
 };
 static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,intptr_t model,
         const std::string& left,const std::vector<Preference>& preferences,SearchStats& stats,
-        int milliseconds=95,int maxEvaluations=384){
+        int milliseconds=95,int maxEvaluations=384,fxlang::SearchControl control={}){
     stats=SearchStats{};
     using Clock=std::chrono::steady_clock;
     const auto until=Clock::now()+std::chrono::milliseconds(milliseconds);
     const size_t n=code.size();
-    if(!model || n<2 || n>1024 || graph.size()!=n)return {};
+    if(control.stale() || !model || n<2 || n>1024 || graph.size()!=n)return {};
     // D is the original edge score. U is a bounded prior local to this request.
     std::unordered_map<std::string,double> bonus;
     for(const auto& p:preferences){
@@ -106,7 +106,16 @@ static std::vector<Guided> guidedSearch(Lattice& graph,const std::string& code,i
             stats.expired=true;
             break;
         }
-        if(batch.size()>1)fxlang::prefill(model,batch);
+        // Replaying only the cached root can starve ambiguous prefixes on
+        // slow CPUs. Allow one fresh batch if the request is still current.
+        // Superseded requests remain interruptible from the first layer.
+        if(control.stale())return {};
+        if(stats.evaluations>0)control.deadline=until;
+        if(missing && !fxlang::tryPrefill(model,batch,control)){
+            if(control.stale())return {};
+            stats.expired=true;
+            break;
+        }
         std::vector<State> next;
         for(const auto& b:beam){
             fxlang::Tokens prefix=context;

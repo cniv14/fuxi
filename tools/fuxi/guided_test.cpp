@@ -8,6 +8,7 @@ namespace fxlang {
 Tokens tokenize(intptr_t,const std::string& s){return Tokens(s.begin(),s.end());}
 int missingRows(intptr_t,const std::vector<Tokens>& rows){return int(rows.size());}
 void prefill(intptr_t,const std::vector<Tokens>&){}
+bool tryPrefill(intptr_t,const std::vector<Tokens>&,const SearchControl& control){return !control.stop();}
 Tokens edgeTokens(intptr_t h,const std::string& s){return tokenize(h,s);}
 const std::vector<float>& distribution(intptr_t,const Tokens& s,bool& hit){
     static std::vector<float> p(256);
@@ -48,7 +49,11 @@ int main(){
     crowded[0].push_back({0,1,"x","pinyin","full",.1});
     crowded[1]={{1,2,"x","pinyin","full",0}};
     crowded[2]={{2,3,"z","wubi86","full",1}};
+    std::atomic<int64_t> active{21};
     SearchStats limited;
+    assert(guidedSearch(crowded,"abc",1,"",{},limited,95,384,{&active,20}).empty());
+    assert(limited.evaluations==0 && limited.visited==0);
+    assert(!guidedSearch(crowded,"abc",1,"",{},limited,95,384,{&active,21}).empty());
     auto partial=guidedSearch(crowded,"abc",1,"",{},limited,1000,1);
     assert(limited.expired && limited.rounds==1 && limited.completedByDP>0);
     bool alternate=false;

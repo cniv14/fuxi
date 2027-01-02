@@ -13,6 +13,7 @@ std::string builtin;
 const char *exclusive = "";
 bool queried = false;
 jlong graphTicket=0;
+std::atomic<int64_t> latestCapture{0};
 std::string graphCode;
 
 // Port of the Windows fork's ParallelTranslator. The same query produces
@@ -81,6 +82,7 @@ Java_cn_fuxi_input_fuxi_FuxiEngine_decode(
     if (!decoder || mode < 0 || mode >= 5) return nullptr;
     const char *raw = env->GetStringUTFChars(input, nullptr);
     if (!raw) return nullptr;
+    latestCapture.store(capture,std::memory_order_relaxed);
     decoder->capture=capture!=0;
     if(capture){
         decoder->captured.clear();
@@ -208,8 +210,9 @@ Java_cn_fuxi_input_fuxi_OfflineLM_searchNative(JNIEnv* env,jobject,jlong handle,
             if(in>>item.scheme>>item.code>>item.text>>item.frequency>>item.custom)prefs.push_back(item);
         }
         SearchStats stats;
-        auto paths=guidedSearch(graph,raw,handle,left,prefs,stats);
-        if(paths.empty())return nullptr;
+        fxlang::SearchControl control{&latestCapture,ticket};
+        auto paths=guidedSearch(graph,raw,handle,left,prefs,stats,95,384,control);
+        if(control.stale() || paths.empty())return nullptr;
         auto json=guidedJson(paths);
         auto bytes=env->NewByteArray(json.size());
         if(bytes)env->SetByteArrayRegion(bytes,0,json.size(),reinterpret_cast<const jbyte*>(json.data()));
