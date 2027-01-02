@@ -12,6 +12,10 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <thread>
+#include <system_error>
+#include <condition_variable>
+#include <mutex>
 #ifdef __aarch64__
 #include <arm_neon.h>
 #endif
@@ -65,7 +69,66 @@ static_assert(sizeof(QBlock)==D+4);
 
 
 struct SearchInterrupted {};
+// OfflineLM serializes calls. Helpers own disjoint output rows and sleep
+// between projections. Never return borrowed tensors before the last worker.
+class ProjectionPool {
+    std::mutex lock;
+    std::condition_variable wake,done;
+    std::thread threads[2];
+    unsigned count=0,active=0;
+    uint64_t epoch=0;
+    bool quit=false;
+    void* task=nullptr;
+    void (*invoke)(void*)=nullptr;
+    void worker(){
+        uint64_t seen=0;
+        std::unique_lock<std::mutex> guard(lock);
+        for(;;){
+            wake.wait(guard,[&]{return quit || epoch!=seen;});
+            if(quit)return;
+            seen=epoch;
+            guard.unlock();
+            invoke(task);
+            guard.lock();
+            if(!--active)done.notify_one();
+        }
+    }
+public:
+    ProjectionPool(){
+        auto cores=std::thread::hardware_concurrency();
+        try{
+            while(count<2 && count+1<cores){
+                threads[count]=std::thread([this]{worker();});
+                ++count;
+            }
+        }catch(const std::system_error&){ /* retain available workers */ }
+    }
+    ~ProjectionPool(){
+        {std::lock_guard<std::mutex> guard(lock);quit=true;}
+        wake.notify_all();
+        for(unsigned i=0;i<count;i++)threads[i].join();
+    }
+    template<class Job> void run(Job& job){
+        if(!count){job();return;}
+        std::unique_lock<std::mutex> guard(lock);
+        task=&job;
+        invoke=[](void* p){(*static_cast<Job*>(p))();};
+        active=count;
+        ++epoch;
+        guard.unlock();
+        wake.notify_all();
+        job();
+        guard.lock();
+        done.wait(guard,[&]{return !active;});
+        task=nullptr;
+    }
+};
+
 struct Decoder {
+    mutable std::unique_ptr<ProjectionPool> pool;
+#ifdef FXL_BENCH
+    bool serial=false;
+#endif
     // Access to this decoder is serialized by OfflineLM. This pointer is
     // scoped to a guided prefill; other inference never inherits its budget.
     const fxlang::SearchControl* control=nullptr;
@@ -148,6 +211,32 @@ struct Decoder {
     // Batch traverses each row only once for all active hypotheses.
     void project(int offset,const float* const* inputs,float* const* outputs,int batch,int width,int rows) const{
         if(quant.empty()){
+#ifdef FXL_BENCH
+            if(!serial)
+#endif
+            if(mapped && D>=576 && rows>=512){
+                if(!pool)pool=std::make_unique<ProjectionPool>();
+                std::atomic<int> next{0};
+                std::atomic<bool> stopped{false};
+                const int tile=width>1024 || batch>=4 ? 16 : 32;
+                auto work=[&]() noexcept {
+                    for(;;){
+                        int first=next.fetch_add(tile,std::memory_order_relaxed);
+                        if(first>=rows)return;
+                        if(control && control->stop()){
+                            stopped.store(true,std::memory_order_relaxed);
+                            return;
+                        }
+                        for(int j=first;j<std::min(rows,first+tile);++j){
+                            auto row=mapped+offset+j*width;
+                            for(int b=0;b<batch;++b)outputs[b][j]=dot(inputs[b],row,width);
+                        }
+                    }
+                };
+                pool->run(work);
+                if(stopped.load(std::memory_order_relaxed))throw SearchInterrupted{};
+                return;
+            }
             for(int j=0;j<rows;++j){
                 checkpoint(j);
                 auto row=(mapped?mapped:w.data())+offset+j*width;
