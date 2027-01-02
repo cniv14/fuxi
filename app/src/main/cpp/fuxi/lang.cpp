@@ -126,8 +126,41 @@ public:
 
 struct Decoder {
     mutable std::unique_ptr<ProjectionPool> pool;
+    mutable std::vector<float> packedInputs;
+
+    // Interleave eight token vectors. One weight feeds all eight positions.
+    // Preserve dot()'s eight independent lanes on ARM, including final reduction.
+    static void projectEight(const float* packed,const float* row,int width,
+                             float* const* out,int j){
+#ifdef __aarch64__
+        float32x4_t lo[8]{},hi[8]{};
+        for(int k=0;k<width;k+=8){
+#pragma clang loop unroll(full)
+            for(int r=0;r<8;++r){
+                auto x=packed+(k+r)*8;
+                lo[r]=vfmaq_n_f32(lo[r],vld1q_f32(x),row[k+r]);
+                hi[r]=vfmaq_n_f32(hi[r],vld1q_f32(x+4),row[k+r]);
+            }
+        }
+        for(int r=0;r<4;++r){
+            lo[r]=vaddq_f32(lo[r],lo[r+4]);
+            hi[r]=vaddq_f32(hi[r],hi[r+4]);
+        }
+        auto reduce=[](const float32x4_t* v){
+            return vaddq_f32(vaddq_f32(v[0],v[1]),vaddq_f32(v[2],v[3]));
+        };
+        float values[8];
+        vst1q_f32(values,reduce(lo));
+        vst1q_f32(values+4,reduce(hi));
+#else
+        float values[8]{};
+        for(int k=0;k<width;++k)
+            for(int b=0;b<8;++b)values[b]+=packed[k*8+b]*row[k];
+#endif
+        for(int b=0;b<8;++b)out[b][j]=values[b];
+    }
 #ifdef FXL_BENCH
-    bool serial=false;
+    bool serial=false, legacy=false;
 #endif
     // Access to this decoder is serialized by OfflineLM. This pointer is
     // scoped to a guided prefill; other inference never inherits its budget.
@@ -216,6 +249,17 @@ struct Decoder {
 #endif
             if(mapped && D>=576 && rows>=512){
                 if(!pool)pool=std::make_unique<ProjectionPool>();
+                int grouped=batch-batch%8;
+#ifdef FXL_BENCH
+                if(legacy)grouped=0;
+#endif
+                if(grouped){
+                    packedInputs.resize(grouped*width);
+                    for(int b=0;b<grouped;b+=8)
+                        for(int k=0;k<width;++k)
+                            for(int t=0;t<8;++t)
+                                packedInputs[b*width+8*k+t]=inputs[b+t][k];
+                }
                 std::atomic<int> next{0};
                 std::atomic<bool> stopped{false};
                 const int tile=width>1024 || batch>=4 ? 16 : 32;
@@ -229,7 +273,9 @@ struct Decoder {
                         }
                         for(int j=first;j<std::min(rows,first+tile);++j){
                             auto row=mapped+offset+j*width;
-                            for(int b=0;b<batch;++b)outputs[b][j]=dot(inputs[b],row,width);
+                            for(int b=0;b<grouped;b+=8)
+                                projectEight(packedInputs.data()+b*width,row,width,outputs+b,j);
+                            for(int b=grouped;b<batch;++b)outputs[b][j]=dot(inputs[b],row,width);
                         }
                     }
                 };
