@@ -42,8 +42,12 @@ internal class EditorHistory {
         recent=predictionPrefix(before,recent,commit)
         return recent
     }
-    fun localSnapshot(before:String?):String =
-        if(before.isNullOrEmpty() || recent.endsWith(before))recent else tail(before)
+    // A later post-commit read may time out or return only the latest word.
+    // Retain the confirmed editor prefix for that same session.
+    fun localSnapshot(before:String?):String {
+        if(!before.isNullOrEmpty() && !recent.endsWith(before))recent=tail(before)
+        return recent
+    }
 
     companion object {
         const val LIMIT=128

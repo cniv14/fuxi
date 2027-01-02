@@ -2264,6 +2264,10 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                         if(job.isActive)postDelayed({
                             if(nextWords.isEmpty() && nextJob===request && request?.isActive==true)display(batch)
                         },32L)
+                    },preview={words->
+                        if(job.isActive)post {
+                            if(nextJob===request && request?.isActive==true)display(words)
+                        }
                     }){job.isActive}
                 }catch(e:CancellationException){throw e}
                 catch(e:Exception){

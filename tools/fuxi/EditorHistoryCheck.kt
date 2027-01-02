@@ -11,6 +11,14 @@ fun main(){
     check(h.moved(1,1)) { "real backtrack must invalidate predictions" }
     check(h.snapshot(null).isEmpty())
 
+    h.reset(4)
+    check(h.localSnapshot("我最喜欢")=="我最喜欢")
+    h.committed("的水果")
+    check(h.localPrefix(null,"的水果")=="我最喜欢的水果")
+    h.committed("是")
+    check(h.localPrefix("是","是")=="我最喜欢的水果是")
+    h.committed("苹果")
+    check(h.localPrefix(null,"苹果")=="我最喜欢的水果是苹果")
     h.reset(5)
     h.committed("是")
     check(h.localPrefix("世界最高峰是","是")=="世界最高峰是")

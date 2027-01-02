@@ -126,7 +126,7 @@ internal object OfflineLM {
     }
     private data class Beam(val text:String,val pos:Int,val score:Float)
     // No code graph, reverse lookup or dictionary backoff after a commit.
-    @Synchronized fun predict(file:File,left:String,cache:PredictionCache,firstPass:(List<String>)->Unit,active:()->Boolean):List<String>{
+    @Synchronized fun predict(file:File,left:String,cache:PredictionCache,firstPass:(List<String>)->Unit,preview:(List<String>)->Unit,active:()->Boolean):List<String>{
         if(!active() || left.isEmpty())return emptyList()
         load(file)
         val context=EditorHistory.modelText(left)
@@ -152,30 +152,23 @@ internal object OfflineLM {
             val missing=extensions.filterNot{cache.contains(context+alphabet[it])}
             if(missing.size>=2)warmRootsNative(handle,inputIds(context),missing.toIntArray())
         }
-        for(i in extensions){
+        if(!latin)return phrasePredictions(alphabet,roots,first,extensions,active,preview){text->
+            cache.scores(context+text,::logp)
+        }
+        for((index,i) in roots.withIndex()){
             var text=prefix+alphabet[i]
             var score=first[i]
-            for(step in 1..(if(latin)10 else 4)){
+            for(step in 1..10){
                 if(!active())return emptyList()
                 val next=cache.scores(context+text,::logp)
                 if(!active())return emptyList()
                 val id=next.indices.maxBy{next[it]}
-                if(if(latin)alphabet[id] !in 'a'..'z' else alphabet[id] !in '一'..'鿿')break
-                if(!latin){
-                    // Extend only on a confident next token. Further steps need clearer evidence.
-                    if(next[id]<ln(if(step==1).15f else .35f))break
-                    var runner=Float.NEGATIVE_INFINITY
-                    for(j in next.indices)if(j!=id && next[j]>runner)runner=next[j]
-                    if(next[id]-runner<ln(1.5f))break
-                }
+                if(alphabet[id] !in 'a'..'z')break
                 text+=alphabet[id]
                 score+=next[id]
             }
-            if(text.length>prefix.length+1){
-                val normalized=score/(text.length-prefix.length).toFloat().pow(.65f)
-                if(latin)candidates[roots.indexOf(i)]=text to normalized
-                else candidates.add(text to normalized)
-            }
+            if(text.length>prefix.length+1)
+                candidates[index]=text to score/(text.length-prefix.length).toFloat().pow(.65f)
         }
         return candidates.sortedByDescending{it.second}.take(8).map{it.first}
     }

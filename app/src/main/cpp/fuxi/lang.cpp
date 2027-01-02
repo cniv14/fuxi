@@ -147,6 +147,51 @@ struct Decoder {
     }
 #endif
 
+    // Four output rows per tile. Share the input reads across independent
+    // dot products without changing the accumulation order of any output.
+#ifdef __aarch64__
+    static void projectTile(const float* const* x,const float* row,int width,
+                            float* const* out,int j){
+        // Two rows x four tokens keep 16 accumulators live. Use the
+        // original contiguous inputs; no transposed scratch on this path.
+        for(int r=0;r<4;r+=2)for(int t=0;t<8;t+=4){
+            float32x4_t lo[2][4]{},hi[2][4]{};
+            for(int k=0;k<width;k+=8){
+                const float* w=row+r*width+k;
+                auto a=vld1q_f32(w),b=vld1q_f32(w+4);
+                auto c=vld1q_f32(w+width),d=vld1q_f32(w+width+4);
+#pragma clang loop unroll(full)
+                for(int u=0;u<4;u++){
+                    auto l=vld1q_f32(x[t+u]+k),h=vld1q_f32(x[t+u]+k+4);
+                    lo[0][u]=vfmaq_f32(lo[0][u],l,a);
+                    hi[0][u]=vfmaq_f32(hi[0][u],h,b);
+                    lo[1][u]=vfmaq_f32(lo[1][u],l,c);
+                    hi[1][u]=vfmaq_f32(hi[1][u],h,d);
+                }
+            }
+            for(int v=0;v<2;v++)for(int u=0;u<4;u++)
+                out[t+u][j+r+v]=vaddvq_f32(vaddq_f32(lo[v][u],hi[v][u]));
+        }
+    }
+#else
+    static void projectTile(const float* x,const float* row,int width,
+                            float* const* out,int j){
+        float a[8]{},b[8]{},c[8]{},d[8]{};
+        for(int k=0;k<width;++k){
+            for(int i=0;i<8;++i){
+                float v=x[8*k+i];
+                a[i]+=v*row[k];
+                b[i]+=v*row[width+k];
+                c[i]+=v*row[2*width+k];
+                d[i]+=v*row[3*width+k];
+            }
+        }
+        for(int i=0;i<8;++i){
+            out[i][j]=a[i];out[i][j+1]=b[i];
+            out[i][j+2]=c[i];out[i][j+3]=d[i];
+        }
+    }
+#endif
     // Interleave eight token vectors. One weight feeds all eight positions.
     // Preserve dot()'s eight independent lanes on ARM, including final reduction.
     static void projectEight(const float* packed,const float* row,int width,
@@ -179,7 +224,7 @@ struct Decoder {
         for(int b=0;b<8;++b)out[b][j]=values[b];
     }
 #ifdef FXL_BENCH
-    bool serial=false, legacy=false, oldTail=false;
+    bool serial=false, legacy=false, oldTail=false, oldRows=false;
 #endif
     // Access to this decoder is serialized by OfflineLM. This pointer is
     // scoped to a guided prefill; other inference never inherits its budget.
@@ -303,7 +348,14 @@ struct Decoder {
 #ifdef FXL_BENCH
                 if(legacy || oldTail)tail=0;
 #endif
+                bool tiled=grouped>=8 && rows%4==0;
+#ifdef FXL_BENCH
+                if(oldRows)tiled=false;
+#endif
                 int packed=grouped;
+#ifdef __aarch64__
+                if(tiled)packed=0;
+#endif
 #ifndef __aarch64__
                 // Desktop SIMD uses an eight-wide vector with unused lanes.
                 if(tail>=2)packed+=8;
@@ -326,9 +378,22 @@ struct Decoder {
                             stopped.store(true,std::memory_order_relaxed);
                             return;
                         }
-                        for(int j=first;j<std::min(rows,first+tile);++j){
+                        const int end=std::min(rows,first+tile);
+                        if(tiled){
+                            for(int b=0;b<grouped;b+=8){
+#ifdef __aarch64__
+                                auto x=inputs+b;
+#else
+                                auto x=packedInputs.data()+b*width;
+#endif
+                                for(int j=first;j<end;j+=4)
+                                    projectTile(x,mapped+offset+j*width,width,outputs+b,j);
+                            }
+                            if(grouped==batch)continue;
+                        }
+                        for(int j=first;j<end;++j){
                             auto row=mapped+offset+j*width;
-                            for(int b=0;b<grouped;b+=8)
+                            for(int b=0;!tiled && b<grouped;b+=8)
                                 projectEight(packedInputs.data()+b*width,row,width,outputs+b,j);
                             if(tail>=2){
 #ifdef __aarch64__

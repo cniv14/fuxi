@@ -1,5 +1,5 @@
-// g++ -std=c++17 -O2 -march=native -pthread projection_bench.cpp -o bench
-// Run: bench /path/to/100m.fxlm
+// g++ -std=c++17 -O2 -march=native -ffp-contract=off -pthread projection_bench.cpp -o bench
+// Run: bench /path/to/100m.fxlm --tiles (disable contraction for bitwise comparisons)
 #define FXL_DESKTOP
 #define FXL_BENCH
 #include "../../app/src/main/cpp/fuxi/lang.cpp"
@@ -11,7 +11,8 @@ int main(int argc,char** argv){
     bool comparePacked=argc==3 && std::string(argv[2])=="--packed";
     bool compareTail=argc==3 && std::string(argv[2])=="--short";
     bool siblings=argc==3 && std::string(argv[2])=="--siblings";
-    if(argc==3 && !comparePacked && !compareTail && !siblings)return 1;
+    bool tiles=argc==3 && std::string(argv[2])=="--tiles";
+    if(argc==3 && !tiles && !comparePacked && !compareTail && !siblings)return 1;
     std::ifstream file(argv[1],std::ios::binary|std::ios::ate);
     if(!file)return 1;
     std::vector<uint8_t> bytes(file.tellg());
@@ -61,14 +62,17 @@ int main(int argc,char** argv){
         }
         return 0;
     }
-    for(int n:{1,2,3,4,5,6,7,8,19,128,-1}){
+    for(int n:{1,2,3,4,5,6,7,8,19,32,64,128,-1}){
+        if(tiles && n<8)continue;
+        if(!tiles && (n==32 || n==64))continue;
         if(compareTail && (n==128 || n<0))continue;
         if(comparePacked && n>0 && n<8)continue;
         std::vector<double> times[2];
         for(int i=0;i<(n==128?3:9);++i){
             for(int a=0;a<2;++a){
                 int mode=a^(i%2);
-                m->serial=!comparePacked && !compareTail && mode==0;
+                m->oldRows=tiles && mode==0;
+                m->serial=!tiles && !comparePacked && !compareTail && mode==0;
                 m->oldTail=compareTail && mode==0;
                 m->legacy=comparePacked && mode==0;
                 if(n>0)m->cached=0;
@@ -81,7 +85,7 @@ int main(int argc,char** argv){
                 std::cerr<<"logit mismatch "<<n<<std::endl;return 2;
             }
         }
-        std::cout<<"tokens "<<n<<(compareTail?" previous/short median ms":comparePacked?" parallel/packed median ms":" serial/parallel median ms");
+        std::cout<<"tokens "<<n<<(tiles?" previous/tiled median ms":compareTail?" previous/short median ms":comparePacked?" parallel/packed median ms":" serial/parallel median ms");
         for(auto& v:times){
             std::sort(v.begin(),v.end());
             std::cout<<" "<<v[v.size()/2];
