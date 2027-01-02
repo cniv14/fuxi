@@ -196,8 +196,35 @@ struct Decoder {
 #endif
     int widths[L]{};
     std::array<int,65536> tokenId;
-    struct Branch { bool pending=false; float k[L][MaxDim],v[L][MaxDim];std::vector<float> probs,raw; };
+    struct Branch { uint64_t used=0; bool pending=false; float k[L][MaxDim],v[L][MaxDim];std::vector<float> probs,raw; };
     std::map<fxlang::Tokens,Branch> branches;
+    static constexpr size_t BranchLimit=96;
+    uint64_t clockTick=0;
+    // New rows are provisional until projection finishes. Delaying eviction
+    // means a cancelled round can discard just its own incomplete entries.
+    void trimBranches(){
+        while(branches.size()>BranchLimit){
+            auto oldest=std::min_element(branches.begin(),branches.end(),
+                [](const auto& a,const auto& b){return a.second.used<b.second.used;});
+            branches.erase(oldest);
+        }
+    }
+    int restoreParent(const fxlang::Tokens& ids){
+        int keep=0,limit=int(ids.size())-1;
+        while(keep<cached && keep<limit && prev[keep]==ids[keep])++keep;
+        // Each saved KV row belongs to the entire prefix, including BOS.
+        for(;keep<limit;++keep){
+            auto saved=branches.find(fxlang::Tokens(ids.begin(),ids.begin()+keep+1));
+            if(saved==branches.end())break;
+            saved->second.used=++clockTick;
+            for(int l=0;l<layers;l++){
+                std::memcpy(k[l][keep],saved->second.k[l],D*sizeof(float));
+                std::memcpy(v[l][keep],saved->second.v[l],D*sizeof(float));
+            }
+            prev[keep]=ids[keep];
+        }
+        return cached=keep;
+    }
     float hidden[MaxDim];
     std::vector<float> w;
     std::vector<QBlock> quant;
@@ -441,10 +468,11 @@ struct Decoder {
         if(!branches.count(key))fxlang::prefill(handle,{fxlang::Tokens(ids+1,ids+n)});
         auto& node=branches.at(key);
         std::copy_n(node.raw.data(),vocab,logits);
+        node.used=++clockTick;
         node.pending=false;
     }
     void warmRoots(const int* parent,int n,const int* roots,int count){
-        // Do not force a cold parent pass or evict the cache for speculation.
+        // Never force a cold parent pass for speculative continuations.
         if(!sharedPrediction() || n<1 || n>=window || parent[0]!=1 ||
            count<2 || count>3 || n>cached || !std::equal(parent,parent+n,prev))return;
         std::vector<fxlang::Tokens> paths;
@@ -453,7 +481,7 @@ struct Decoder {
             key.push_back(roots[i]);
             if(!branches.count(key))paths.emplace_back(key.begin()+1,key.end());
         }
-        if(paths.size()>=2 && branches.size()+paths.size()<=96)
+        if(paths.size()>=2)
             fxlang::prefill(reinterpret_cast<intptr_t>(this),paths);
     }
 
@@ -645,7 +673,7 @@ Tokens tokenize(intptr_t handle,const std::string& text){
 }
 void clearSearch(intptr_t handle){
     auto& model=*reinterpret_cast<Decoder*>(handle);
-    model.branches.clear();model.edges.clear();
+    model.branches.clear();model.edges.clear();model.clockTick=0;
     model.cached=0;
 }
 Tokens edgeTokens(intptr_t handle,const std::string& text){
@@ -662,17 +690,17 @@ static Tokens windowIds(const Decoder& model,const Tokens& text){
 }
 int missingRows(intptr_t handle,const std::vector<Tokens>& prefixes){
     auto& model=*reinterpret_cast<Decoder*>(handle);
-    int count=0;
-    for(const auto& text:prefixes)
-        if(!model.branches.count(windowIds(model,text)))++count;
-    // A wholesale eviction will make previously cached rows cold too.
-    return model.branches.size()+count>96?int(prefixes.size()):count;
+    std::vector<Tokens> missing;
+    for(const auto& text:prefixes){
+        auto key=windowIds(model,text);
+        if(!model.branches.count(key) && std::find(missing.begin(),missing.end(),key)==missing.end())
+            missing.push_back(std::move(key));
+    }
+    return int(missing.size());
 }
 void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
     auto& model=*reinterpret_cast<Decoder*>(handle);
     auto& cache=model.branches;
-    if(cache.size()+std::min<size_t>(3,prefixes.size())>96 &&
-       cache.size()+missingRows(handle,prefixes)>96)cache.clear();
     const int D=model.D;
     float hidden[3][MaxDim];
     const float* inputs[3];
@@ -689,9 +717,9 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
             rows.push_back(std::move(ids));
         }
         if(rows.size()>1 && std::all_of(rows.begin(),rows.end(),[&](const Tokens& ids){
-            return ids.size()==rows.front().size() && int(ids.size())-1<=model.cached &&
-                   std::equal(ids.begin(),ids.end()-1,model.prev);
-        })){
+            return ids.size()==rows.front().size() &&
+                   std::equal(ids.begin(),ids.end()-1,rows.front().begin());
+        }) && model.restoreParent(rows.front())==int(rows.front().size())-1){
             Decoder::Branch* nodes[3];
             int tokens[3];
             for(auto& ids:rows){
@@ -713,23 +741,8 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
         if(count==3)break;
         auto ids=windowIds(model,text);
         if(cache.count(ids))continue;
-        // Restore shared K/V rows when returning to a sibling branch. A row is
-        // reusable only if every preceding id, including BOS, is identical.
-        int keep=0;
         const int n=int(ids.size());
-        while(keep<model.cached&&keep<n-1&&model.prev[keep]==ids[keep])++keep;
-        for(;keep<n-1;++keep){
-            auto saved=cache.find(Tokens(ids.begin(),ids.begin()+keep+1));
-            if(saved==cache.end())break;
-            for(int l=0;l<model.layers;l++){
-                std::memcpy(model.k[l][keep],saved->second.k[l],D*sizeof(float));
-                std::memcpy(model.v[l][keep],saved->second.v[l],D*sizeof(float));
-            }
-            model.prev[keep]=ids[keep];
-        }
-        // A missing parent may be part of the initial editor context. In that case
-        // normal prefix evaluation fills it. Preserve intermediate context rows.
-        model.cached=keep;
+        model.restoreParent(ids);
         auto& node=cache[ids];auto& z=node.probs;
         z.resize(model.vocab);
         model.eval(ids.data(),n,nullptr);
@@ -754,12 +767,16 @@ void prefill(intptr_t handle,const std::vector<Tokens>& prefixes){
         float norm=high+std::log(sum);
         for(int j=0;j<model.vocab;j++)z[j]-=norm;
     }
+    // Keep all requested rows, including hits in a mixed hot/cold batch.
+    for(const auto& text:prefixes){
+        auto it=cache.find(windowIds(model,text));
+        if(it!=cache.end())it->second.used=++model.clockTick;
+    }
+    model.trimBranches();
 }
 bool tryPrefill(intptr_t handle,const std::vector<Tokens>& prefixes,const SearchControl& control){
     if(control.stop())return false;
     auto& model=*reinterpret_cast<Decoder*>(handle);
-    // Pre-evict here so the rollback list also covers entries evicted on this call.
-    if(model.branches.size()+missingRows(handle,prefixes)>96)model.branches.clear();
     std::vector<Tokens> fresh;
     for(const auto& t:prefixes){
         auto key=windowIds(model,t);
@@ -789,6 +806,7 @@ const std::vector<float>& distribution(intptr_t handle,const Tokens& text,bool& 
     auto ids=windowIds(model,text);
     if(!model.branches.count(ids))prefill(handle,{text});
     auto& node=model.branches.at(ids);
+    node.used=++model.clockTick;
     hit=!node.pending;
     node.pending=false;
     return node.probs;
