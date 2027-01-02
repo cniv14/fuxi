@@ -9,6 +9,9 @@
 int main(int argc,char** argv){
     if(argc<2 || argc>3)return 1;
     bool comparePacked=argc==3 && std::string(argv[2])=="--packed";
+    bool compareTail=argc==3 && std::string(argv[2])=="--short";
+    bool siblings=argc==3 && std::string(argv[2])=="--siblings";
+    if(argc==3 && !comparePacked && !compareTail && !siblings)return 1;
     std::ifstream file(argv[1],std::ios::binary|std::ios::ate);
     if(!file)return 1;
     std::vector<uint8_t> bytes(file.tellg());
@@ -21,13 +24,52 @@ int main(int argc,char** argv){
     std::vector<float> z[2];
     for(auto& row:z)row.resize(m->vocab);
     using Clock=std::chrono::steady_clock;
-    for(int n:{1,6,8,19,128,-1}){
+    if(siblings){
+        auto handle=reinterpret_cast<intptr_t>(m.get());
+        fxlang::Tokens prefix{4,5,6,7,8};
+        fxlang::prefill(handle,{prefix});
+        for(int count:{2,3}){
+            std::vector<fxlang::Tokens> paths(count,prefix);
+            for(int i=0;i<count;++i)paths[i].push_back(9+i);
+            std::vector<double> times[2];
+            std::vector<float> scores[2];
+            for(int round=0;round<15;++round){
+                for(int a=0;a<2;++a){
+                    int mode=a^(round%2);
+                    m->oldTail=mode==0;
+                    m->branches.clear(); // Keep the parent KV, drop all branch scores.
+                    scores[mode].clear();
+                    auto start=Clock::now();
+                    fxlang::prefill(handle,paths);
+                    times[mode].push_back(std::chrono::duration<double,std::milli>(Clock::now()-start).count());
+                    for(auto& path:paths){
+                        if(!m->branches.count(fxlang::windowIds(*m,path)))return 5;
+                        bool hit=false; // First consumption of a pending row is a miss.
+                        auto& dist=fxlang::distribution(handle,path,hit);
+                        if(hit || dist.size()!=size_t(m->vocab))return 4;
+                        scores[mode].insert(scores[mode].end(),dist.begin(),dist.end());
+                    }
+                }
+                if(memcmp(scores[0].data(),scores[1].data(),scores[0].size()*sizeof(float)))return 2;
+            }
+            std::cout<<"siblings "<<count<<" previous/short median ms";
+            for(auto& v:times){
+                std::sort(v.begin(),v.end());
+                std::cout<<" "<<v[v.size()/2];
+            }
+            std::cout<<" distributions identical"<<std::endl;
+        }
+        return 0;
+    }
+    for(int n:{1,2,3,4,5,6,7,8,19,128,-1}){
+        if(compareTail && (n==128 || n<0))continue;
         if(comparePacked && n>0 && n<8)continue;
         std::vector<double> times[2];
         for(int i=0;i<(n==128?3:9);++i){
             for(int a=0;a<2;++a){
                 int mode=a^(i%2);
-                m->serial=!comparePacked && mode==0;
+                m->serial=!comparePacked && !compareTail && mode==0;
+                m->oldTail=compareTail && mode==0;
                 m->legacy=comparePacked && mode==0;
                 if(n>0)m->cached=0;
                 else if(m->cached<127)return 3;
@@ -39,7 +81,7 @@ int main(int argc,char** argv){
                 std::cerr<<"logit mismatch "<<n<<std::endl;return 2;
             }
         }
-        std::cout<<"tokens "<<n<<(comparePacked?" parallel/packed median ms":" serial/parallel median ms");
+        std::cout<<"tokens "<<n<<(compareTail?" previous/short median ms":comparePacked?" parallel/packed median ms":" serial/parallel median ms");
         for(auto& v:times){
             std::sort(v.begin(),v.end());
             std::cout<<" "<<v[v.size()/2];

@@ -128,6 +128,25 @@ struct Decoder {
     mutable std::unique_ptr<ProjectionPool> pool;
     mutable std::vector<float> packedInputs;
 
+#ifdef __aarch64__
+    // Short suffixes and sibling branches: load each weight vector once,
+    // keeping the same two FMA accumulators per position as dot().
+    template<int N>
+    static void projectShort(const float* const* x,const float* row,int width,
+                             float* const* out,int j){
+        float32x4_t lo[N]{},hi[N]{};
+        for(int k=0;k<width;k+=8){
+            auto a=vld1q_f32(row+k),b=vld1q_f32(row+k+4);
+#pragma clang loop unroll(full)
+            for(int t=0;t<N;t++){
+                lo[t]=vfmaq_f32(lo[t],vld1q_f32(x[t]+k),a);
+                hi[t]=vfmaq_f32(hi[t],vld1q_f32(x[t]+k+4),b);
+            }
+        }
+        for(int t=0;t<N;t++)out[t][j]=vaddvq_f32(vaddq_f32(lo[t],hi[t]));
+    }
+#endif
+
     // Interleave eight token vectors. One weight feeds all eight positions.
     // Preserve dot()'s eight independent lanes on ARM, including final reduction.
     static void projectEight(const float* packed,const float* row,int width,
@@ -160,7 +179,7 @@ struct Decoder {
         for(int b=0;b<8;++b)out[b][j]=values[b];
     }
 #ifdef FXL_BENCH
-    bool serial=false, legacy=false;
+    bool serial=false, legacy=false, oldTail=false;
 #endif
     // Access to this decoder is serialized by OfflineLM. This pointer is
     // scoped to a guided prefill; other inference never inherits its budget.
@@ -253,12 +272,21 @@ struct Decoder {
 #ifdef FXL_BENCH
                 if(legacy)grouped=0;
 #endif
-                if(grouped){
-                    packedInputs.resize(grouped*width);
-                    for(int b=0;b<grouped;b+=8)
+                int tail=batch-grouped;
+#ifdef FXL_BENCH
+                if(legacy || oldTail)tail=0;
+#endif
+                int packed=grouped;
+#ifndef __aarch64__
+                // Desktop SIMD uses an eight-wide vector with unused lanes.
+                if(tail>=2)packed+=8;
+#endif
+                if(packed){
+                    packedInputs.resize(packed*width);
+                    for(int b=0;b<packed;b+=8)
                         for(int k=0;k<width;++k)
                             for(int t=0;t<8;++t)
-                                packedInputs[b*width+8*k+t]=inputs[b+t][k];
+                                packedInputs[b*width+8*k+t]=b+t<batch ? inputs[b+t][k] : 0.f;
                 }
                 std::atomic<int> next{0};
                 std::atomic<bool> stopped{false};
@@ -275,7 +303,26 @@ struct Decoder {
                             auto row=mapped+offset+j*width;
                             for(int b=0;b<grouped;b+=8)
                                 projectEight(packedInputs.data()+b*width,row,width,outputs+b,j);
-                            for(int b=grouped;b<batch;++b)outputs[b][j]=dot(inputs[b],row,width);
+                            if(tail>=2){
+#ifdef __aarch64__
+                                switch(tail){
+                                    case 2: projectShort<2>(inputs+grouped,row,width,outputs+grouped,j);break;
+                                    case 3: projectShort<3>(inputs+grouped,row,width,outputs+grouped,j);break;
+                                    case 4: projectShort<4>(inputs+grouped,row,width,outputs+grouped,j);break;
+                                    case 5: projectShort<5>(inputs+grouped,row,width,outputs+grouped,j);break;
+                                    case 6: projectShort<6>(inputs+grouped,row,width,outputs+grouped,j);break;
+                                    case 7: projectShort<7>(inputs+grouped,row,width,outputs+grouped,j);break;
+                                }
+#else
+                                float tmp[8]{};
+                                for(int k=0;k<width;k++)
+                                    for(int t=0;t<8;t++)
+                                        tmp[t]+=packedInputs[grouped*width+k*8+t]*row[k];
+                                for(int t=0;t<tail;t++)outputs[grouped+t][j]=tmp[t];
+#endif
+                            }else{
+                                for(int b=grouped;b<batch;++b)outputs[b][j]=dot(inputs[b],row,width);
+                            }
                         }
                     }
                 };
