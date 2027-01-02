@@ -94,8 +94,14 @@ internal class LiquidScene(c:Context):FrameLayout(c){
             MotionEvent.ACTION_CANCEL->canvasFx?.event("release")
         }
         (background as? LiveWallpaper)?.touch(e)
-        if(art.mode==1 && (e.actionMasked==0||e.actionMasked==2||e.actionMasked==5))
-            art.splash(e.x,e.y)
+        if(art.mode==1)when(e.actionMasked){
+            MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->
+                art.splash(e.getX(e.actionIndex),e.getY(e.actionIndex))
+            MotionEvent.ACTION_MOVE->for(i in 0 until e.pointerCount){
+                if(e.historySize==0 || e.getX(i)!=e.getHistoricalX(i,0) || e.getY(i)!=e.getHistoricalY(i,0))
+                    art.splash(e.getX(i),e.getY(i),.14f)
+            }
+        }
     }
     private fun playbackFailed(){
         Toast.makeText(context,"壁纸播放失败，请改用 H.264 MP4 或 WebP",Toast.LENGTH_SHORT).show()
@@ -233,31 +239,67 @@ internal class SceneArt(context:Context):View(context){
     private var accumulated=0L
     private val brush=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val n=112
-    private val rows=64
-    private val volume=WaterVolume(n,rows)
-    private val pixels=IntArray(n*rows)
-    private val field=Bitmap.createBitmap(n,rows,Bitmap.Config.ARGB_8888)
+    private var rows=64
+    private var volume:WaterVolume?=null
+    private var depth=12
+    private var pixels=IntArray(n*rows)
+    private var field=Bitmap.createBitmap(n,rows,Bitmap.Config.ARGB_8888)
+    private fun fitSurface(){
+        if(width<=0 || height<=0 || mode!=1)return
+        val target=(n*height.toFloat()/width).roundToInt().coerceIn(24,96)
+        if(target==rows)return
+        rows=target
+        pixels=IntArray(n*rows)
+        field=Bitmap.createBitmap(n,rows,Bitmap.Config.ARGB_8888)
+        volume=WaterVolume(n,rows,depth)
+        accumulated=0
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+        super.onSizeChanged(w,h,oldw,oldh)
+        fitSurface()
+    }
     fun configure(scene:Int,p:FuxiPrefs,skin:KeyboardSkin){
         mode=scene;accent=skin.accent;base=skin.base
         period=1000L/p.number("scene_rate",30).coerceIn(12,48)
-        volume.clear();accumulated=0;last=0;invalidate()
+        val cm=p.number("water_depth",12).coerceIn(2,30)
+        if(mode!=1)volume=null
+        else if(volume==null || cm!=depth)volume=WaterVolume(n,rows,cm)
+        depth=cm
+        fitSurface()
+        volume?.clear();accumulated=0;last=0;invalidate()
     }
-    fun splash(x:Float,y:Float){
+    fun splash(x:Float,y:Float,strength:Float=1f){
+        val volume=volume ?: return
         if(width==0||height==0)return
         if(volume.left==0)last=SystemClock.uptimeMillis()
-        volume.impulse((x*n/width).toInt(),(y*rows/height).toInt())
+        volume.impulse((x*n/width).toInt(),(y*rows/height).toInt(),strength)
         invalidate()
     }
-    private fun water(c:Canvas){
+    private fun water(c:Canvas,volume:WaterVolume){
+        val optical=depth/30f
+        val gain=2.8f+optical*1.8f
+        val fade=min(1f,volume.left/24f)
         for(y in 0 until rows)for(x in 0 until n){
             val i=y*n+x
-            val nx=(volume.sample(x-1,y)-volume.sample(x+1,y))*3f
-            val ny=(volume.sample(x,y-1)-volume.sample(x,y+1))*3f
+            val h=volume.sample(x,y)
+            val l=volume.sample(x-1,y);val r=volume.sample(x+1,y)
+            val u=volume.sample(x,y-1);val d=volume.sample(x,y+1)
+            val nx=(l-r)*gain
+            val ny=(u-d)*gain
             val nz=1f/sqrt(1f+nx*nx+ny*ny)
-            val spec=max(0f,(nx*.41f+ny*.35f+.84f)*nz).pow(26)*min(1f,(1-nz)*500)
-            val shine=(spec*225+(1-nz)*190).toInt().coerceIn(0,240)
-            pixels[i]=Color.argb(shine, min(255,Color.red(accent)+ (spec*165).toInt()),
-                min(255,Color.green(accent)+ (spec*125).toInt()),255)
+            val slope=1f-nz
+            val focus=((4*h-l-r-u-d)*(3f+optical*5f)).coerceIn(-1f,1f)
+            val caustic=(focus+volume.subsurface(x,y)*2f).coerceIn(-1f,1f)
+            val light=((nx*.32f-ny*.41f+.85f)*nz).coerceIn(0f,1f)
+            val q=light*light
+            val q4=q*q
+            val q8=q4*q4
+            val spec=q8*q8*q8*min(1f,slope*180f)
+            val glint=(spec*205+max(caustic,0f)*120).toInt()
+            val alpha=((spec*205+slope*160+abs(caustic)*92)*fade).toInt().coerceIn(0,230)
+            val tint=if(caustic<0 && spec<.12f)base else accent
+            pixels[i]=Color.argb(alpha,min(255,Color.red(tint)+glint),
+                min(255,Color.green(tint)+glint),min(255,Color.blue(tint)+glint+(optical*35).toInt()))
         }
         field.setPixels(pixels,0,n,0,0,n,rows)
         c.drawBitmap(field,null,Rect(0,0,width,height),brush)
@@ -265,6 +307,7 @@ internal class SceneArt(context:Context):View(context){
     override fun onDraw(canvas:Canvas){
         if(mode==0 || mode==2)return
         if(mode==4){canvas.drawColor((base and 0xffffff) or (shade shl 24));return}
+        val volume=volume ?: return
         val now=SystemClock.uptimeMillis()
         if(volume.left==0)return
         accumulated+=(now-last).coerceIn(0,100)*60
@@ -273,7 +316,7 @@ internal class SceneArt(context:Context):View(context){
         if(volume.left==0)return
         brush.color=Color.WHITE
         if(mode!=1)return
-        water(canvas)
+        water(canvas,volume)
         if(isShown)postInvalidateDelayed(period)
     }
 }

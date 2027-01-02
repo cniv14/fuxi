@@ -3,6 +3,7 @@
 #include <jni.h>
 #endif
 #include <map>
+#include <limits>
 #include "fxscore.h"
 #include <vector>
 #include <array>
@@ -124,6 +125,33 @@ public:
     }
 };
 
+// Magnitude bits of IEEE binary32 are ordered. NaNs and infinities are
+// above the finite limit as well. Bound each scan to reject corrupt files early.
+static bool validMappedWeights(const float* data,size_t count){
+    static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
+    constexpr uint32_t limit=0x43000000u; // 128.0f
+    for(size_t base=0;base<count;base+=16384){
+        const auto end=std::min(count,base+16384);
+        size_t i=base;
+#ifdef __aarch64__
+        uint32x4_t peak=vdupq_n_u32(0);
+        for(;i+4<=end;i+=4){
+            auto bits=vreinterpretq_u32_f32(vabsq_f32(vld1q_f32(data+i)));
+            peak=vmaxq_u32(peak,bits);
+        }
+        if(vmaxvq_u32(peak)>limit)return false;
+#endif
+        uint32_t high=0;
+        for(;i<end;++i){
+            uint32_t bits;
+            std::memcpy(&bits,data+i,4);
+            high=std::max(high,bits&0x7fffffffu);
+        }
+        if(high>limit)return false;
+    }
+    return true;
+}
+
 struct Decoder {
     mutable std::unique_ptr<ProjectionPool> pool;
     mutable std::vector<float> packedInputs;
@@ -224,7 +252,7 @@ struct Decoder {
         for(int b=0;b<8;++b)out[b][j]=values[b];
     }
 #ifdef FXL_BENCH
-    bool serial=false, legacy=false, oldTail=false, oldRows=false;
+    bool serial=false, legacy=false, oldTail=false, oldRows=false, fixedBatch=false;
 #endif
     // Access to this decoder is serialized by OfflineLM. This pointer is
     // scoped to a guided prefill; other inference never inherits its budget.
@@ -235,6 +263,7 @@ struct Decoder {
     int vocab,window,layers,headOffset;
     const int D;
     const float* mapped=nullptr;
+    static constexpr int MaxBatch=40;
     std::vector<float> scratch;
 #ifndef FXL_DESKTOP
     jobject owner=nullptr;
@@ -317,9 +346,9 @@ struct Decoder {
                 throw std::runtime_error("invalid quantized weight");
         }else if(borrow && D>192 && (20+vocab*2)%alignof(float)==0){
             // The JNI handle holds the read-only mapping alive until closeNative.
-            scratch.resize(32*D*8);
+            scratch.resize(MaxBatch*D*8);
             mapped=reinterpret_cast<const float*>(data+20+vocab*2);
-            for(size_t i=0;i<count;i++)if(!std::isfinite(mapped[i])||std::abs(mapped[i])>128)
+            if(!validMappedWeights(mapped,count))
                 throw std::runtime_error("weights");
         }else{
             w.resize(count);memcpy(w.data(),data+20+vocab*2,count*4);
@@ -447,7 +476,7 @@ struct Decoder {
     // causal attention loop ordered so no token can attend to a later token.
     void prefillRows(const int* ids,int begin,int count,float* logits,
                      Branch** siblings=nullptr,float (*states)[MaxDim]=nullptr){
-        constexpr int Batch=32;
+        constexpr int Batch=MaxBatch;
         float* x=scratch.data();
         float* h=x+Batch*D;
         float* u=h+Batch*D;
@@ -554,9 +583,17 @@ struct Decoder {
         int start=0;
         while(start<cached && start<n-1 && prev[start]==ids[start])++start;
         if(mapped && n-start>1){
-            for(int at=start;at<n;at+=32){
-                int count=std::min(32,n-at);
+            // Fold a short tail (often the BOS token at 128+1) into the
+            // last block rather than scanning every layer's weights again.
+            bool fold=sharedPrediction();
+#ifdef FXL_BENCH
+            if(fixedBatch)fold=false;
+#endif
+            for(int at=start;at<n;){
+                const int left=n-at;
+                const int count=fold && left<=MaxBatch?left:std::min(32,left);
                 prefillRows(ids,at,count,at+count==n?logits:nullptr);
+                at+=count;
             }
             cached=n;
             memcpy(prev,ids,n*sizeof(int));

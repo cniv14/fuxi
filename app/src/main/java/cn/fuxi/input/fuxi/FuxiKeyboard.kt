@@ -2232,7 +2232,9 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 nextContext==committed
             if(!current())return@launch
             nextSnapshotActive=true
-            val before=if(readEditor){
+            // Once the editor-local history fills the model window, a Binder
+            // read cannot add earlier text. Cursor and field changes reset it.
+            val before=if(readEditor && committed.codePointCount(0,committed.length)<EditorHistory.LIMIT){
                 // Binder reads can block well past the first prediction frame.
                 val read=ime.serviceScope.async(Dispatchers.IO){
                     try{connection.getTextBeforeCursor(2*EditorHistory.LIMIT,0)?.toString()}

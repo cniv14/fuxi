@@ -11,6 +11,10 @@ fun main(){
     }
     check(result.first()==path && "珠" in result && result.distinct().size==8)
     check(previews.first().first()==path)
+    val tied=phrasePredictions(alphabet,roots,first,roots.take(1),{true},{}) {
+        FloatArray(alphabet.length){if(alphabet[it] in "穆中")-.95f else -8f}
+    }
+    check(tied.take(3).toSet()==setOf("珠","珠穆","珠中") && tied.size==8)
     val weak=phrasePredictions(alphabet,roots,first,roots.take(3),{true},{error("weak")}){FloatArray(alphabet.length){-3f}}
     check(weak==roots.map{alphabet[it].toString()})
     check(phrasePredictions(alphabet,roots,first,roots,{false},{}){error("cancel")}.isEmpty())

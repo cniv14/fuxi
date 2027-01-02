@@ -2023,6 +2023,10 @@ class ControlCenter : ComponentActivity() {
                     }
                 }
             }
+            if(scene==1){
+                slider("模拟水深（厘米）","water_depth",2,30,12)
+                note("浅水波纹较慢，深水传播更快。轻点或滑动上方预览试试。")
+            }
             if(scene==5)note("以磁北为基准。设备缺少方向传感器时显示静态表盘。")
             if(scene==6)note("使用系统本地时间，秒针连续走动。")
             if(scene==2)note((SolidMesh.choices[p.string("solid_id","cube4")] ?: "四维超立方体")+"    ·    点超立方体切换形状。正六面体保留原效果，其余展示四维旋转投影。")

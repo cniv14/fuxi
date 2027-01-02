@@ -16,7 +16,9 @@ internal fun phrasePredictions(
         if(words.isEmpty())return singles
         return (listOf(words.first(),singles.first())+words.drop(1).take(2)+singles).distinct().take(8)
     }
+    val alternatives=mutableListOf<Pair<String,Float>>()
     var passes=0
+    var shown=false
     for(root in extensions){
         var text=alphabet[root].toString()
         var score=first[root]
@@ -26,12 +28,29 @@ internal fun phrasePredictions(
             passes++
             if(!active())return emptyList()
             var best=-1
-            var runner=Float.NEGATIVE_INFINITY
+            var second=-1
             for(j in next.indices){
                 if(best<0 || next[j]>next[best]){
-                    if(best>=0)runner=next[best]
+                    second=best
                     best=j
-                }else if(next[j]>runner)runner=next[j]
+                }else if(second<0 || next[j]>next[second])second=j
+            }
+            val runner=if(second<0)Float.NEGATIVE_INFINITY else next[second]
+            // Two credible endings for the same first character are useful
+            // even when neither wins by enough for automatic continuation.
+            if(text.length<=3 && second>=0 && runner>=ln(.16f) &&
+                next[best]-runner<ln(1.5f) && alphabet[best] in '一'..'鿿' &&
+                alphabet[second] in '一'..'鿿' && root==extensions.first()){
+                for(id in listOf(best,second)){
+                    val option=text+alphabet[id]
+                    if(!option.endsWith(alphabet[id].toString().repeat(3)))
+                        alternatives.add(option to (score+next[id])/option.length.toFloat().pow(.7f))
+                }
+                if(alternatives.size==2 && active()){
+                    preview((listOf(alternatives[0].first,singles.first(),alternatives[1].first)+singles).distinct().take(8))
+                    shown=true
+                }
+                break
             }
             val minProb=when(text.length){1->.15f;2,3->.30f;else->.45f}
             if(best<0 || alphabet[best] !in '一'..'鿿' || next[best]<ln(minProb) ||
@@ -46,9 +65,16 @@ internal fun phrasePredictions(
             val utility=score/text.length.toFloat().pow(.7f)+.3f*ln(text.length.toFloat())
             if(utility>=first[roots.first()]-2.5f){
                 phrases.add(text to utility)
-                if(phrases.size==1 && extensions.size>1 && active())preview(ranked())
+                if(!shown && extensions.size>1 && active()){
+                    preview(ranked())
+                    shown=true
+                }
             }
         }
+    }
+    if(alternatives.isNotEmpty()){
+        val options=alternatives.sortedByDescending{it.second}.map{it.first}
+        return (listOf(options.first(),singles.first(),options.last())+ranked()+singles).distinct().take(8)
     }
     return ranked()
 }

@@ -17,7 +17,7 @@ internal object SkinPack {
     private val limits=mapOf("wall_shade" to 0..80,"scene" to 0..6,"glass" to 15..85,"radius" to 0..40,
         "keyboard_top" to 0..40,"keyboard_bottom" to 0..40,"height" to 180..340,"wheel_scale" to WheelSettings.scale,
         "wheel_dx" to WheelSettings.horizontal,"wheel_dy" to WheelSettings.vertical,"wheel_travel" to 20..100,
-        "wheel_alpha" to 40..100,"wheel_gap" to 0..8,"wheel_line" to 0..4,"scene_rate" to 12..48,
+        "wheel_alpha" to 40..100,"wheel_gap" to 0..8,"wheel_line" to 0..4,"scene_rate" to 12..48,"water_depth" to 2..30,
         "gradient" to 0..100,"night/gradient" to 0..100,"key_opacity" to 0..100,"night/key_opacity" to 0..100)
     private val colors=(0..8).flatMap { listOf("color$it","night/color$it") }+listOf("wheel_bg","wheel_fg","wheel_highlight")
     private val fields=flags+limits.keys+colors+setOf("word_wheel","solid_id")

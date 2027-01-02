@@ -12,7 +12,8 @@ int main(int argc,char** argv){
     bool compareTail=argc==3 && std::string(argv[2])=="--short";
     bool siblings=argc==3 && std::string(argv[2])=="--siblings";
     bool tiles=argc==3 && std::string(argv[2])=="--tiles";
-    if(argc==3 && !tiles && !comparePacked && !compareTail && !siblings)return 1;
+    bool fold=argc==3 && std::string(argv[2])=="--fold";
+    if(argc==3 && !fold && !tiles && !comparePacked && !compareTail && !siblings)return 1;
     std::ifstream file(argv[1],std::ios::binary|std::ios::ate);
     if(!file)return 1;
     std::vector<uint8_t> bytes(file.tellg());
@@ -20,8 +21,8 @@ int main(int argc,char** argv){
     if(!file.read((char*)bytes.data(),bytes.size()))return 1;
     auto m=std::make_unique<Decoder>(bytes.data(),bytes.size(),true);
     if(!m->mapped || m->D<576 || m->window<128)return 1;
-    int ids[128];
-    for(int i=0;i<128;i++)ids[i]=4+i;
+    int ids[144];
+    for(int i=0;i<144;i++)ids[i]=4+i;
     std::vector<float> z[2];
     for(auto& row:z)row.resize(m->vocab);
     using Clock=std::chrono::steady_clock;
@@ -62,17 +63,19 @@ int main(int argc,char** argv){
         }
         return 0;
     }
-    for(int n:{1,2,3,4,5,6,7,8,19,32,64,128,-1}){
+    if(fold && m->window<136)return 1;
+    for(int n:fold?std::vector<int>{33,40,65,129,136}:std::vector<int>{1,2,3,4,5,6,7,8,19,32,64,128,-1}){
         if(tiles && n<8)continue;
         if(!tiles && (n==32 || n==64))continue;
         if(compareTail && (n==128 || n<0))continue;
         if(comparePacked && n>0 && n<8)continue;
         std::vector<double> times[2];
-        for(int i=0;i<(n==128?3:9);++i){
+        for(int i=0;i<(n>=128?3:fold?5:9);++i){
             for(int a=0;a<2;++a){
                 int mode=a^(i%2);
                 m->oldRows=tiles && mode==0;
-                m->serial=!tiles && !comparePacked && !compareTail && mode==0;
+                m->fixedBatch=fold && mode==0;
+                m->serial=!fold && !tiles && !comparePacked && !compareTail && mode==0;
                 m->oldTail=compareTail && mode==0;
                 m->legacy=comparePacked && mode==0;
                 if(n>0)m->cached=0;
@@ -85,7 +88,7 @@ int main(int argc,char** argv){
                 std::cerr<<"logit mismatch "<<n<<std::endl;return 2;
             }
         }
-        std::cout<<"tokens "<<n<<(tiles?" previous/tiled median ms":compareTail?" previous/short median ms":comparePacked?" parallel/packed median ms":" serial/parallel median ms");
+        std::cout<<"tokens "<<n<<(fold?" fixed/folded median ms":tiles?" previous/tiled median ms":compareTail?" previous/short median ms":comparePacked?" parallel/packed median ms":" serial/parallel median ms");
         for(auto& v:times){
             std::sort(v.begin(),v.end());
             std::cout<<" "<<v[v.size()/2];
