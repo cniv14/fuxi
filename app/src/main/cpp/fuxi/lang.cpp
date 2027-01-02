@@ -175,35 +175,76 @@ struct Decoder {
     }
 #endif
 
+    // Single-token decode: stream four output rows while the input vector
+    // is resident in registers. Preserve the existing FP32 reduction order.
+    static void projectOne(const float* x,const float* w,int width,float* out){
+#ifdef __aarch64__
+        float32x4_t lo[4]{},hi[4]{};
+        for(int k=0;k<width;k+=8){
+            auto a=vld1q_f32(x+k),b=vld1q_f32(x+k+4);
+#pragma clang loop unroll(full)
+            for(int r=0;r<4;r++){
+                auto p=w+k+r*width;
+                lo[r]=vfmaq_f32(lo[r],a,vld1q_f32(p));
+                hi[r]=vfmaq_f32(hi[r],b,vld1q_f32(p+4));
+            }
+        }
+        for(int r=0;r<4;r++)out[r]=vaddvq_f32(vaddq_f32(lo[r],hi[r]));
+#else
+        float a=0,b=0,c=0,d=0;
+        for(int k=0;k<width;k++){
+            const float v=x[k];
+            a+=v*w[k];b+=v*w[k+width];c+=v*w[k+2*width];d+=v*w[k+3*width];
+        }
+        out[0]=a;out[1]=b;out[2]=c;out[3]=d;
+#endif
+    }
     // Four output rows per tile. Share the input reads across independent
     // dot products without changing the accumulation order of any output.
 #ifdef __aarch64__
-    static void projectTile(const float* const* x,const float* row,int width,
+    template<int N> static void projectPair(const float* const* x,const float* row,int width,
                             float* const* out,int j){
-        // Two rows x four tokens keep 16 accumulators live. Use the
+        // Two rows x up to four tokens keep at most 16 accumulators live. Use the
         // original contiguous inputs; no transposed scratch on this path.
-        for(int r=0;r<4;r+=2)for(int t=0;t<8;t+=4){
-            float32x4_t lo[2][4]{},hi[2][4]{};
+        for(int r=0;r<4;r+=2){
+            float32x4_t lo[2][N]{},hi[2][N]{};
             for(int k=0;k<width;k+=8){
                 const float* w=row+r*width+k;
                 auto a=vld1q_f32(w),b=vld1q_f32(w+4);
                 auto c=vld1q_f32(w+width),d=vld1q_f32(w+width+4);
 #pragma clang loop unroll(full)
-                for(int u=0;u<4;u++){
-                    auto l=vld1q_f32(x[t+u]+k),h=vld1q_f32(x[t+u]+k+4);
+                for(int u=0;u<N;u++){
+                    auto l=vld1q_f32(x[u]+k),h=vld1q_f32(x[u]+k+4);
                     lo[0][u]=vfmaq_f32(lo[0][u],l,a);
                     hi[0][u]=vfmaq_f32(hi[0][u],h,b);
                     lo[1][u]=vfmaq_f32(lo[1][u],l,c);
                     hi[1][u]=vfmaq_f32(hi[1][u],h,d);
                 }
             }
-            for(int v=0;v<2;v++)for(int u=0;u<4;u++)
-                out[t+u][j+r+v]=vaddvq_f32(vaddq_f32(lo[v][u],hi[v][u]));
+            for(int v=0;v<2;v++)for(int u=0;u<N;u++)
+                out[u][j+r+v]=vaddvq_f32(vaddq_f32(lo[v][u],hi[v][u]));
+        }
+    }
+    static void projectTile(const float* const* x,const float* row,int width,
+                            float* const* out,int j){
+        projectPair<4>(x,row,width,out,j);
+        projectPair<4>(x+4,row,width,out+4,j);
+    }
+    static void projectRemainder(const float* const* x,const float* row,int width,
+                                 float* const* out,int j,int count){
+        if(count>4){
+            projectPair<3>(x,row,width,out,j);
+            count-=3;x+=3;out+=3;
+        }
+        switch(count){
+            case 2:projectPair<2>(x,row,width,out,j);break;
+            case 3:projectPair<3>(x,row,width,out,j);break;
+            case 4:projectPair<4>(x,row,width,out,j);break;
         }
     }
 #else
     static void projectTile(const float* x,const float* row,int width,
-                            float* const* out,int j){
+                            float* const* out,int j,int valid=8){
         float a[8]{},b[8]{},c[8]{},d[8]{};
         for(int k=0;k<width;++k){
             for(int i=0;i<8;++i){
@@ -214,7 +255,7 @@ struct Decoder {
                 d[i]+=v*row[3*width+k];
             }
         }
-        for(int i=0;i<8;++i){
+        for(int i=0;i<valid;++i){
             out[i][j]=a[i];out[i][j+1]=b[i];
             out[i][j+2]=c[i];out[i][j+3]=d[i];
         }
@@ -252,7 +293,7 @@ struct Decoder {
         for(int b=0;b<8;++b)out[b][j]=values[b];
     }
 #ifdef FXL_BENCH
-    bool serial=false, legacy=false, oldTail=false, oldRows=false, fixedBatch=false;
+    bool serial=false, legacy=false, oldTail=false, oldRows=false, fixedBatch=false, oldSingle=false, oldRemainder=false;
 #endif
     // Access to this decoder is serialized by OfflineLM. This pointer is
     // scoped to a guided prefill; other inference never inherits its budget.
@@ -377,9 +418,17 @@ struct Decoder {
 #ifdef FXL_BENCH
                 if(legacy || oldTail)tail=0;
 #endif
+                bool single=batch==1;
+#ifdef FXL_BENCH
+                if(oldSingle)single=false;
+#endif
                 bool tiled=grouped>=8 && rows%4==0;
 #ifdef FXL_BENCH
                 if(oldRows)tiled=false;
+#endif
+                bool fuseTail=tail>0 && rows%4==0 && batch>1 && (grouped==0 || tiled);
+#ifdef FXL_BENCH
+                if(oldRemainder)fuseTail=false;
 #endif
                 int packed=grouped;
 #ifdef __aarch64__
@@ -408,6 +457,13 @@ struct Decoder {
                             return;
                         }
                         const int end=std::min(rows,first+tile);
+                        if(single){
+                            int j=first;
+                            for(;j+4<=end;j+=4)
+                                projectOne(inputs[0],mapped+offset+j*width,width,outputs[0]+j);
+                            for(;j<end;++j)outputs[0][j]=dot(inputs[0],mapped+offset+j*width,width);
+                            continue;
+                        }
                         if(tiled){
                             for(int b=0;b<grouped;b+=8){
 #ifdef __aarch64__
@@ -419,6 +475,20 @@ struct Decoder {
                                     projectTile(x,mapped+offset+j*width,width,outputs+b,j);
                             }
                             if(grouped==batch)continue;
+                        }
+                        // A partial tile is common for 2-3 sibling candidates
+                        // and for the BOS position after a full history window.
+                        if(fuseTail){
+                            for(int j=first;j<end;j+=4){
+                                const float* row=mapped+offset+j*width;
+                                if(tail==1)projectOne(inputs[grouped],row,width,outputs[grouped]+j);
+#ifdef __aarch64__
+                                else projectRemainder(inputs+grouped,row,width,outputs+grouped,j,tail);
+#else
+                                else projectTile(packedInputs.data()+grouped*width,row,width,outputs+grouped,j,tail);
+#endif
+                            }
+                            continue;
                         }
                         for(int j=first;j<end;++j){
                             auto row=mapped+offset+j*width;
@@ -553,19 +623,27 @@ struct Decoder {
 
 
     bool sharedPrediction()const{return mapped && D>=576;}
-    void prediction(const int* ids,int n,float* logits){
-        if(!sharedPrediction() || ids[0]!=1){eval(ids,n,logits);return;}
+    bool prediction(const int* ids,int n,float* logits,const fxlang::SearchControl* request=nullptr){
+        if(request && request->stop())return false;
+        if(!sharedPrediction() || ids[0]!=1){eval(ids,n,logits);return true;}
         // Preserve the unnormalized head for Kotlin's double-precision softmax.
         // Only exact BOS + full window keys are reusable, including after edits.
         fxlang::Tokens key(ids,ids+n);
         auto handle=reinterpret_cast<intptr_t>(this);
-        if(!branches.count(key))fxlang::prefill(handle,{fxlang::Tokens(ids+1,ids+n)});
+        if(!branches.count(key)){
+            std::vector<fxlang::Tokens> paths{fxlang::Tokens(ids+1,ids+n)};
+            if(request){
+                if(!fxlang::tryPrefill(handle,paths,*request))return false;
+            }else fxlang::prefill(handle,paths);
+        }
         auto& node=branches.at(key);
         std::copy_n(node.raw.data(),vocab,logits);
         node.used=++clockTick;
         node.pending=false;
+        return true;
     }
-    void warmRoots(const int* parent,int n,const int* roots,int count){
+    void warmRoots(const int* parent,int n,const int* roots,int count,
+                   const fxlang::SearchControl* request=nullptr){
         // Never force a cold parent pass for speculative continuations.
         if(!sharedPrediction() || n<1 || n>=window || parent[0]!=1 ||
            count<2 || count>3 || n>cached || !std::equal(parent,parent+n,prev))return;
@@ -575,8 +653,11 @@ struct Decoder {
             key.push_back(roots[i]);
             if(!branches.count(key))paths.emplace_back(key.begin()+1,key.end());
         }
-        if(paths.size()>=2)
-            fxlang::prefill(reinterpret_cast<intptr_t>(this),paths);
+        if(paths.size()>=2){
+            auto handle=reinterpret_cast<intptr_t>(this);
+            if(request)fxlang::tryPrefill(handle,paths,*request);
+            else fxlang::prefill(handle,paths);
+        }
     }
 
     void eval(const int* ids,int n,float* logits){
@@ -734,18 +815,28 @@ extern "C" JNIEXPORT void JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_closeNative(
     if(model && model->owner)e->DeleteGlobalRef(model->owner);
     delete model;
 }
-extern "C" JNIEXPORT jfloatArray JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_logitsNative(JNIEnv* e,jobject,jlong handle,jintArray ids){
+// Independent from the code-graph ticket. The UI never dereferences a
+// decoder handle or waits for the inference lock to invalidate predictions.
+static std::atomic<int64_t> predictionEpoch{1};
+extern "C" JNIEXPORT jlong JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_epochNative(JNIEnv*,jobject,jboolean cancel){
+    if(cancel)return predictionEpoch.fetch_add(1,std::memory_order_relaxed)+1;
+    return predictionEpoch.load(std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT jfloatArray JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_logitsNative(JNIEnv* e,jobject,jlong handle,jintArray ids,jlong ticket){
     auto* model=reinterpret_cast<Decoder*>(handle);int n=e->GetArrayLength(ids);
     if(!model||n<1||n>model->window)return nullptr;
     int input[T];e->GetIntArrayRegion(ids,0,n,input);
     for(int i=0;i<n;i++)if(input[i]<0||input[i]>=model->vocab)return nullptr;
     auto out=e->NewFloatArray(model->vocab);if(!out)return nullptr;
     auto* z=e->GetFloatArrayElements(out,nullptr);if(!z)return nullptr;
-    model->prediction(input,n,z);e->ReleaseFloatArrayElements(out,z,0);return out;
+    fxlang::SearchControl request{&predictionEpoch,ticket};
+    bool valid=model->prediction(input,n,z,ticket?&request:nullptr);
+    e->ReleaseFloatArrayElements(out,z,valid?0:JNI_ABORT);
+    return valid?out:nullptr;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_warmRootsNative(
-        JNIEnv* e,jobject,jlong handle,jintArray parent,jintArray roots){
+        JNIEnv* e,jobject,jlong handle,jintArray parent,jintArray roots,jlong ticket){
     auto* m=reinterpret_cast<Decoder*>(handle);
     if(!m || !m->sharedPrediction())return;
     int n=e->GetArrayLength(parent),count=e->GetArrayLength(roots);
@@ -754,7 +845,8 @@ extern "C" JNIEXPORT void JNICALL Java_cn_fuxi_input_fuxi_OfflineLM_warmRootsNat
     e->GetIntArrayRegion(parent,0,n,ids);
     e->GetIntArrayRegion(roots,0,count,tokens);
     for(int i=0;i<count;++i)if(tokens[i]<0 || tokens[i]>=m->vocab)return;
-    m->warmRoots(ids,n,tokens,count);
+    fxlang::SearchControl request{&predictionEpoch,ticket};
+    m->warmRoots(ids,n,tokens,count,&request);
 }
 
 #endif

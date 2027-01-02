@@ -16,7 +16,7 @@ internal object ThemeParts {
         "candidate_top" to 0..16,"candidate_bottom" to 0..16,"radius" to 0..40,"glass" to 15..85,
         "key_opacity" to 0..100,"gradient" to 0..100,"night/key_opacity" to 0..100,"night/gradient" to 0..100)
     private val styleKeys=flags+ranges.keys
-    private val scoped=wheelKeys+styleKeys+setOf("key_layout","last_layout","scene","solid_id","scene_rate","water_depth","wall_file","wall_video","wall_fit","wall_shade","wall_live")
+    private val scoped=wheelKeys+styleKeys+setOf("key_layout","last_layout","scene","solid_id","scene_rate","water_depth","water_seconds","water_force","wall_file","wall_video","wall_fit","wall_shade","wall_live")
     fun hasDefault(name:String)=name in styleKeys || name in wheelKeys
     fun key(c:Context,name:String):String {
         if(name !in scoped)return name

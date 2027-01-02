@@ -2025,6 +2025,8 @@ class ControlCenter : ComponentActivity() {
             }
             if(scene==1){
                 slider("模拟水深（厘米）","water_depth",2,30,12)
+                slider("触水力度（%）","water_force",25,180,100)
+                slider("余波时长（秒）","water_seconds",1,5,3)
                 note("浅水波纹较慢，深水传播更快。轻点或滑动上方预览试试。")
             }
             if(scene==5)note("以磁北为基准。设备缺少方向传感器时显示静态表盘。")

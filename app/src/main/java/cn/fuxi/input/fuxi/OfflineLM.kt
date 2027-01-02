@@ -14,8 +14,11 @@ internal object OfflineLM {
         if(handle!=0L)resetNative(handle)
     }
     private external fun closeNative(handle:Long)
-    private external fun warmRootsNative(handle:Long,parent:IntArray,roots:IntArray)
-    private external fun logitsNative(handle:Long,ids:IntArray):FloatArray
+    @Volatile private var nativeReady=false
+    private external fun epochNative(cancel:Boolean):Long
+    fun interruptPrediction(){if(nativeReady)epochNative(true)}
+    private external fun warmRootsNative(handle:Long,parent:IntArray,roots:IntArray,ticket:Long)
+    private external fun logitsNative(handle:Long,ids:IntArray,ticket:Long):FloatArray?
     private external fun adaptNative(bytes:ByteBuffer,sample:String):Int
     private external fun searchNative(handle:Long,ticket:Long,input:String,left:ByteArray,personal:Array<String>,session:Long):ByteArray?
     @Synchronized fun search(file:File,ticket:Long,code:String,left:String,personal:Array<String>,session:Long,
@@ -56,6 +59,7 @@ internal object OfflineLM {
     }
     private fun open(file:File):Triple<Long,String,Int>{
         System.loadLibrary("fuxi")
+        nativeReady=true
         return file.inputStream().channel.use {
             require(it.size() in 20L..512L*1024*1024)
             val bytes=it.map(FileChannel.MapMode.READ_ONLY,0,it.size()).order(ByteOrder.LITTLE_ENDIAN)
@@ -97,15 +101,15 @@ internal object OfflineLM {
         handle=native;current=file;alphabet=chars;window=positions;english=chars.contains("abcdefghijklmnopqrstuvwxyz")
         ids.fill(3)
         for(i in 4 until alphabet.length)ids[alphabet[i].code]=i
-        hanPool=(4 until alphabet.length).filter{alphabet[it] in '一'..'鿿' || alphabet[it] in "，。？！、；："}
+        hanPool=continuationPool(alphabet)
         latinPool=(4 until alphabet.length).filter{alphabet[it] in 'a'..'z'}
     }
     private fun inputIds(context:String):IntArray{
         val text=context.takeLast(window-1)
         return IntArray(1+text.length){if(it==0)1 else ids[text[it-1].code]}
     }
-    private fun logp(context:String):FloatArray{
-        val z=logitsNative(handle,inputIds(context))
+    private fun logp(context:String,ticket:Long=0L):FloatArray{
+        val z=logitsNative(handle,inputIds(context),ticket) ?: throw java.util.concurrent.CancellationException()
         val high=z.maxOrNull()!!
         var total=0.0
         for(f in z)total+=exp((f-high).toDouble())
@@ -131,46 +135,46 @@ internal object OfflineLM {
         load(file)
         val context=EditorHistory.modelText(left)
         if(!active())return emptyList()
+        val ticket=epochNative(false)
+        fun infer(text:String):FloatArray{
+            if(!active())throw java.util.concurrent.CancellationException()
+            return logp(text,ticket)
+        }
         cache.begin(generation,context)
-        val scores=cache.scores(context,::logp)
+        val scores=cache.scores(context,::infer)
         if(!active())return emptyList()
         val latin=english && context.trimEnd().lastOrNull()?.let{it in 'a'..'z'}==true
         val pool=if(latin)latinPool else hanPool
         if(pool.isEmpty())return emptyList()
         val prefix=if(latin && context.last()!=' ' && scores[ids[' '.code]]>pool.maxOf{scores[it]})" " else ""
-        val first=if(prefix.isEmpty())scores else cache.scores(context+prefix,::logp)
+        val first=if(prefix.isEmpty())scores else cache.scores(context+prefix,::infer)
         val roots=first.best(pool,8)
         firstPass(roots.map{prefix+alphabet[it]})
-        val candidates=roots.map{prefix+alphabet[it] to first[it]}.toMutableList()
-        val extensions=if(latin)roots else roots.take(3).filter {
-            alphabet[it] in '一'..'鿿' && first[it]>=first[roots.first()]-ln(20f)
+        if(latin){
+            val parent=context+prefix
+            val likely=roots.take(3).filter { first[it]>=first[roots.first()]-ln(40f) &&
+                !cache.contains(parent+alphabet[it]) }
+            if(active() && likely.size>=2 && parent.length+1<window)
+                warmRootsNative(handle,inputIds(parent),likely.toIntArray(),ticket)
+            return latinPredictions(alphabet,roots,first,prefix,active,preview){text->
+                cache.scores(context+text,::infer)
+            }
         }
+        val extensions=continuationRoots(alphabet,roots,first)
         if(!active())return emptyList()
         // First characters are already visible. Only prefill eligible, uncached
         // Chinese continuations; the native path requires an exact resident KV.
-        if(!latin && extensions.size>=2 && context.length+1<window){
+        if(extensions.size>=2 && context.length+1<window){
             val missing=extensions.filterNot{cache.contains(context+alphabet[it])}
-            if(missing.size>=2)warmRootsNative(handle,inputIds(context),missing.toIntArray())
+            if(missing.size>=2)warmRootsNative(handle,inputIds(context),missing.toIntArray(),ticket)
         }
-        if(!latin)return phrasePredictions(alphabet,roots,first,extensions,active,preview){text->
-            cache.scores(context+text,::logp)
+        return phrasePredictions(alphabet,roots,first,extensions,active,preview,context=context,warm={stem,pair->
+            val parent=context+stem
+            if(active() && parent.length+1<window && pair.none{cache.contains(parent+alphabet[it])})
+                warmRootsNative(handle,inputIds(parent),pair,ticket)
+        }){text->
+            cache.scores(context+text,::infer)
         }
-        for((index,i) in roots.withIndex()){
-            var text=prefix+alphabet[i]
-            var score=first[i]
-            for(step in 1..10){
-                if(!active())return emptyList()
-                val next=cache.scores(context+text,::logp)
-                if(!active())return emptyList()
-                val id=next.indices.maxBy{next[it]}
-                if(alphabet[id] !in 'a'..'z')break
-                text+=alphabet[id]
-                score+=next[id]
-            }
-            if(text.length>prefix.length+1)
-                candidates[index]=text to score/(text.length-prefix.length).toFloat().pow(.65f)
-        }
-        return candidates.sortedByDescending{it.second}.take(8).map{it.first}
     }
 
     @Synchronized fun generate(file:File,left:String,code:String,schemes:List<String>,

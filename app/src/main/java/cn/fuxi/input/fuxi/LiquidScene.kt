@@ -94,14 +94,7 @@ internal class LiquidScene(c:Context):FrameLayout(c){
             MotionEvent.ACTION_CANCEL->canvasFx?.event("release")
         }
         (background as? LiveWallpaper)?.touch(e)
-        if(art.mode==1)when(e.actionMasked){
-            MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->
-                art.splash(e.getX(e.actionIndex),e.getY(e.actionIndex))
-            MotionEvent.ACTION_MOVE->for(i in 0 until e.pointerCount){
-                if(e.historySize==0 || e.getX(i)!=e.getHistoricalX(i,0) || e.getY(i)!=e.getHistoricalY(i,0))
-                    art.splash(e.getX(i),e.getY(i),.14f)
-            }
-        }
+        if(art.mode==1)art.disturb(e)
     }
     private fun playbackFailed(){
         Toast.makeText(context,"壁纸播放失败，请改用 H.264 MP4 或 WebP",Toast.LENGTH_SHORT).show()
@@ -242,16 +235,23 @@ internal class SceneArt(context:Context):View(context){
     private var rows=64
     private var volume:WaterVolume?=null
     private var depth=12
+    private var duration=3
+    private var strength=1f
+    private val waterRect=Rect()
+    private var newWave=true
     private var pixels=IntArray(n*rows)
     private var field=Bitmap.createBitmap(n,rows,Bitmap.Config.ARGB_8888)
+    private val px=IntArray(32){-1}
+    private val py=IntArray(32)
     private fun fitSurface(){
         if(width<=0 || height<=0 || mode!=1)return
         val target=(n*height.toFloat()/width).roundToInt().coerceIn(24,96)
         if(target==rows)return
+        px.fill(-1)
         rows=target
         pixels=IntArray(n*rows)
         field=Bitmap.createBitmap(n,rows,Bitmap.Config.ARGB_8888)
-        volume=WaterVolume(n,rows,depth)
+        volume=WaterVolume(n,rows,depth,duration)
         accumulated=0
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
@@ -262,24 +262,65 @@ internal class SceneArt(context:Context):View(context){
         mode=scene;accent=skin.accent;base=skin.base
         period=1000L/p.number("scene_rate",30).coerceIn(12,48)
         val cm=p.number("water_depth",12).coerceIn(2,30)
+        duration=p.number("water_seconds",3).coerceIn(1,5)
+        strength=p.number("water_force",100).coerceIn(25,180)*.01f
         if(mode!=1)volume=null
-        else if(volume==null || cm!=depth)volume=WaterVolume(n,rows,cm)
+        else if(volume==null || cm!=depth || volume?.duration!=duration*60)volume=WaterVolume(n,rows,cm,duration)
+        px.fill(-1)
         depth=cm
         fitSurface()
         volume?.clear();accumulated=0;last=0;invalidate()
     }
-    fun splash(x:Float,y:Float,strength:Float=1f){
-        val volume=volume ?: return
-        if(width==0||height==0)return
-        if(volume.left==0)last=SystemClock.uptimeMillis()
-        volume.impulse((x*n/width).toInt(),(y*rows/height).toInt(),strength)
-        invalidate()
+    fun disturb(e:MotionEvent){
+        val v=volume ?: return
+        if(width==0 || height==0)return
+        val action=e.actionMasked
+        if(action==MotionEvent.ACTION_CANCEL){px.fill(-1);return}
+        if(action==MotionEvent.ACTION_DOWN)px.fill(-1)
+        val idle=v.left==0
+        for(i in 0 until e.pointerCount){
+            val id=e.getPointerId(i)
+            if(id !in px.indices)continue
+            val x=(e.getX(i)*n/width).toInt().coerceIn(0,n-1)
+            val y=(e.getY(i)*rows/height).toInt().coerceIn(0,rows-1)
+            if(i==e.actionIndex && (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_POINTER_DOWN)){
+                v.impulse(x,y,strength)
+            }else if(px[id]>=0){
+                // Follow coalesced samples through bends instead of cutting
+                // across the gesture. Bound the work for slow touch dispatch.
+                val step=max(1,(e.historySize+5)/6)
+                for(h in 0 until e.historySize step step){
+                    val hx=(e.getHistoricalX(i,h)*n/width).toInt().coerceIn(0,n-1)
+                    val hy=(e.getHistoricalY(i,h)*rows/height).toInt().coerceIn(0,rows-1)
+                    v.trail(px[id],py[id],hx,hy,strength)
+                    px[id]=hx;py[id]=hy
+                }
+                v.trail(px[id],py[id],x,y,strength)
+            }
+            px[id]=x;py[id]=y
+            if(i==e.actionIndex && (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_POINTER_UP))px[id]=-1
+        }
+        if(idle && v.left>0){
+            newWave=true
+            last=SystemClock.uptimeMillis()
+            accumulated=0
+            postInvalidateOnAnimation()
+        }
     }
     private fun water(c:Canvas,volume:WaterVolume){
         val optical=depth/30f
         val gain=2.8f+optical*1.8f
         val fade=min(1f,volume.left/24f)
-        for(y in 0 until rows)for(x in 0 until n){
+        val bend=2f+optical*5f
+        val left=volume.visibleLeft
+        val right=volume.visibleRight
+        val top=volume.visibleTop
+        val bottom=volume.visibleBottom
+        if(newWave){
+            field.eraseColor(Color.TRANSPARENT)
+            newWave=false
+        }
+        for(y in top..bottom)for(x in left..right){
             val i=y*n+x
             val h=volume.sample(x,y)
             val l=volume.sample(x-1,y);val r=volume.sample(x+1,y)
@@ -289,7 +330,10 @@ internal class SceneArt(context:Context):View(context){
             val nz=1f/sqrt(1f+nx*nx+ny*ny)
             val slope=1f-nz
             val focus=((4*h-l-r-u-d)*(3f+optical*5f)).coerceIn(-1f,1f)
-            val caustic=(focus+volume.subsurface(x,y)*2f).coerceIn(-1f,1f)
+            // Refract the shallow pressure layer along the surface normal.
+            val rx=x+nx*nz*bend
+            val ry=y+ny*nz*bend
+            val caustic=(focus+volume.refracted(rx,ry)*2f).coerceIn(-1f,1f)
             val light=((nx*.32f-ny*.41f+.85f)*nz).coerceIn(0f,1f)
             val q=light*light
             val q4=q*q
@@ -301,8 +345,9 @@ internal class SceneArt(context:Context):View(context){
             pixels[i]=Color.argb(alpha,min(255,Color.red(tint)+glint),
                 min(255,Color.green(tint)+glint),min(255,Color.blue(tint)+glint+(optical*35).toInt()))
         }
-        field.setPixels(pixels,0,n,0,0,n,rows)
-        c.drawBitmap(field,null,Rect(0,0,width,height),brush)
+        field.setPixels(pixels,top*n+left,n,left,top,right-left+1,bottom-top+1)
+        waterRect.set(0,0,width,height)
+        c.drawBitmap(field,null,waterRect,brush)
     }
     override fun onDraw(canvas:Canvas){
         if(mode==0 || mode==2)return

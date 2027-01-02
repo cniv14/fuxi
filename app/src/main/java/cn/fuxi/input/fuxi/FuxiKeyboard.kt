@@ -2192,9 +2192,16 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         forgetNext()
         if(!composing && !group && isShown)render()
     }
+    private fun cancelNextJob(){
+        val job=nextJob ?: return
+        if(job.isActive){
+            job.cancel()
+            OfflineLM.interruptPrediction()
+        }
+    }
     private fun forgetNext(keepContext:Boolean=false){
         removeCallbacks(expireNext)
-        nextJob?.cancel()
+        cancelNextJob()
         nextJob=null
         nextSnapshotActive=false
         predictionPermission=null
@@ -2213,7 +2220,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
     private fun useLang(left:String)=prefs.localLang && (prefs.string("predict_mode")=="offline" ||
         left.substringAfterLast('\n').length>=prefs.number("predict_limit",4).coerceIn(1,128))
 
-    private fun predictLocal(value:String,epoch:Long){
+    private fun predictLocal(value:String,epoch:Long,chain:Boolean){
         val info=ime.currentInputEditorInfo ?: return
         if(!permitsHistory(info))return
         val connection=ime.currentInputConnection ?: return
@@ -2224,8 +2231,8 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         val committed=EditorHistory.predictionPrefix(null,history.snapshot(null),value)
         nextContext=committed
         nextJob=ime.serviceScope.launch {
-            // Allow commit() to clear the composition before publishing.
-            kotlinx.coroutines.delay(16)
+            // Resume after commit clears composition, without an extra frame timer.
+            kotlinx.coroutines.yield()
             fun current()=epoch==predictionEpoch && personal && !composing &&
                 connection===ime.currentInputConnection && prefs.flag("next_enabled") &&
                 mode==prefs.string("predict_mode") && langId==prefs.string("lang_file") &&
@@ -2265,7 +2272,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                         // gets tappable predictions before the longer phrases finish.
                         if(job.isActive)postDelayed({
                             if(nextWords.isEmpty() && nextJob===request && request?.isActive==true)display(batch)
-                        },32L)
+                        },if(chain)0L else 16L)
                     },preview={words->
                         if(job.isActive)post {
                             if(nextJob===request && request?.isActive==true)display(words)
@@ -2281,11 +2288,11 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
         }
     }
 
-    private fun nextAfter(value:String){
+    private fun nextAfter(value:String,chain:Boolean=false){
         val epoch=predictionEpoch
         forgetNext()
         if(!personal || !prefs.flag("next_enabled") || value.isEmpty())return
-        if(prefs.localLang)return predictLocal(value,epoch)
+        if(prefs.localLang)return predictLocal(value,epoch,chain)
         val context=EditorHistory.tail(value)
         nextContext=context
         val connection=ime.currentInputConnection ?: return
@@ -2380,7 +2387,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
                 if(!composing && personal && prefs.flag("next_enabled") && item.text in nextWords &&
                     (predictionPermission==null || predictionPermission==AiProfiles(ime).predictGrant &&
                         prefs.string("predict_mode") in listOf("llm","auto")) && (spaceOnly || ime.commitText(item.text))){
-                    if(spaceOnly)stageLiteral(item.text) else {nextAfter(item.text);render()}
+                    if(spaceOnly)stageLiteral(item.text) else {nextAfter(item.text,chain=true);render()}
                 }
             },cancel={forgetNext();render()},prediction=true)
             return
@@ -2503,7 +2510,7 @@ internal class FuxiKeyboard(private val ime:FuxiInputMethodService) : LinearLayo
             freezeRank()
             predictionEpoch++
             // Freeze visible predictions under the finger, including a pending network upgrade.
-            nextJob?.cancel()
+            cancelNextJob()
         }
         if(canAnimate)scene.touch(e)
         when(e.actionMasked) {
